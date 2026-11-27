@@ -6,8 +6,7 @@ import {
 } from '@/feature/chat-bot'
 
 export type IMockChatAdapterResponse =
-  | IChatItem[]
-  | ((req: IChatAdapterNextItemsReq) => IChatItem[] | Promise<IChatItem[]>)
+  IChatItem[] | ((req: IChatAdapterNextItemsReq) => IChatItem[] | Promise<IChatItem[]>)
 
 export interface IMockChatAdapterOptions {
   /**

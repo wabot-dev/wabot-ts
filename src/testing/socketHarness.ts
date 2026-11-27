@@ -1,5 +1,5 @@
 import { Server } from 'node:http'
-import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client'
+import type { Socket as ClientSocket } from 'socket.io-client'
 
 import { IConstructor } from '@/core/generics'
 import { container, Container, DependencyContainer } from '@/core/injection'
@@ -13,11 +13,15 @@ export interface ISocketHarnessOptions {
   register?: [any, any][]
 }
 
+type IoClient = typeof import('socket.io-client').io
+
 /**
  * Mounts `@socketController` classes on a private Socket.IO server (ephemeral
  * port) and lets a real socket.io-client connect to their namespaces. Exercises
  * the real pipeline: handshake middlewares, the `connection` handler, event
- * dispatch and argument binding.
+ * dispatch and argument binding. `socket.io-client` is a devDependency of the
+ * app (not a peer of the framework), loaded when a harness is created, so the
+ * testing entry works without it for apps that don't test sockets.
  */
 export class SocketHarness {
   readonly container: DependencyContainer
@@ -26,7 +30,10 @@ export class SocketHarness {
   private clients: ClientSocket[] = []
   private baseUrl = ''
 
-  private constructor(options: ISocketHarnessOptions) {
+  private constructor(
+    options: ISocketHarnessOptions,
+    private ioClient: IoClient,
+  ) {
     const child = container.createChildContainer()
     child.register(Container, { useValue: child })
     for (const [token, instance] of options.register ?? []) {
@@ -50,7 +57,8 @@ export class SocketHarness {
   }
 
   static async create(options: ISocketHarnessOptions): Promise<SocketHarness> {
-    const harness = new SocketHarness(options)
+    const { io } = await import('socket.io-client')
+    const harness = new SocketHarness(options, io)
     await harness.listen()
     return harness
   }
@@ -81,7 +89,7 @@ export class SocketHarness {
    */
   async connect(namespace = '', setup?: (socket: ClientSocket) => void): Promise<ClientSocket> {
     const ns = namespace && !namespace.startsWith('/') ? `/${namespace}` : namespace
-    const socket = ioClient(`${this.baseUrl}${ns === '/' ? '' : ns}`, { forceNew: true })
+    const socket = this.ioClient(`${this.baseUrl}${ns === '/' ? '' : ns}`, { forceNew: true })
     this.clients.push(socket)
     setup?.(socket)
     await new Promise<void>((resolve, reject) => {

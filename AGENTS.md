@@ -16,8 +16,8 @@ npm run test:multiprocess       # Multiprocess tests
 npm run test:bundle             # Bundles and runs a sample app (requires npm run build)
 
 # Building
-npm run build                   # Build with Rollup + tsup
-npm run types:check             # Type check without emitting
+npm run build                   # Build with Rollup (sources emitted by TypeScript 7's tsc)
+npm run types:check             # Type check with TypeScript 7 (see "TypeScript 7 toolchain")
 
 # Code Quality
 npm run fmt                     # Format with Prettier
@@ -314,6 +314,8 @@ export * from './@myChannel'
 export * from './MyChannel'
 ```
 
+**5. Publish it — root entry or its own subpath** (see "Integrations and dependencies" below): a channel that only needs Node and the framework's own dependencies is re-exported from `src/addon/chat-controller/index.ts`. One that needs a third-party SDK gets its own entry point instead and must never be re-exported from the root.
+
 ### Adding a New LLM Adapter
 
 ```typescript
@@ -333,6 +335,8 @@ export class MyProviderAdapter implements IChatAdapter {
   }
 }
 ```
+
+An adapter built on a provider SDK is an integration with its own entry point (see "Integrations and dependencies"). To have the runner pick it up from an API key, add it to `DEFAULT_ADAPTER_LOADERS` in `ProjectRunner.ts` with its `sdkPackage`, always through a lazy `import()`.
 
 ### Adding a REST Controller
 
@@ -533,16 +537,28 @@ ICronHandler: { handle(): Promise<void> }
 IMiddleware: { handle(req, res, container): Promise<void> }
 ```
 
-## Dependencies Note
+## Integrations and dependencies
 
-Framework uses **peer dependencies**. Install only what you need:
+The root entry (`@wabot-dev/framework`) must never load a third-party SDK an app may not use. `package.json` sorts every package into one of these groups:
 
-- `grammy` for Telegram
-- `@anthropic-ai/sdk` for Anthropic
-- `openai` for OpenAI
-- `@google/genai` for Google
-- `pg` for PostgreSQL
-- `socket.io` for WebSocket
+- **`dependencies`** — what the root entry always loads (`express`, `socket.io`, `jsonwebtoken`, `cron-parser`, `ws`, …) plus the `@types/*` its public declarations reference.
+- **required `peerDependencies`** — packages that must be a single copy shared with the app: `tsyringe`, `reflect-metadata` (the DI container), `preact` and friends (hooks), `pg` (the app build leaves it external and resolves it from the app at runtime).
+- **optional `peerDependencies`** — each integration's SDK (`grammy`, `@slack/bolt`, `@hubspot/api-client`, `wasenderapi`, `openai`, `@anthropic-ai/sdk`, `@google/genai`, `@openrouter/sdk`) and `@opentelemetry/api`. npm does not install these; the app adds them to its `dependencies`, only if it uses them.
+- **app tooling, never a peer** — `typescript`, `esbuild`, `@yucacodes/ts`, `socket.io-client` (socket test harness) and `@types/node` are the app's own devDependencies. Declaring one as a peer backfires: in the app it becomes `devOptional` (a devDependency that is also an optional peer of a production dependency) and `npm ci --omit=dev` keeps it in production installs. The framework code reaches them only lazily, except dev-only entries such as `./ui/css-loader`.
+
+Every peer and every piece of app tooling is also a `devDependency` here, so this repo builds and tests with everything installed.
+
+**Integration entry points.** An addon that needs an SDK is published as its own subpath (`@wabot-dev/framework/telegram`, `/slack`, `/hubspot`, `/wasender`, `/openai`, `/anthropic`, `/google`, `/openrouter`, `/deepseek`, `/xai`) and is never re-exported from `src/index.ts`. Adding one touches:
+
+1. `package.json` — the `exports` subpath (`types` → `./dist/src/<name>.d.ts`, `import` → the addon's `index.js`), the SDK as an optional peer (`peerDependenciesMeta`) and as a devDependency.
+2. `rollup.config.ts` — `integrationEntries`.
+3. `src/entryPoints.unit.test.ts` — `INTEGRATION_SDKS`, the SDKs that subpath is allowed to load.
+
+Framework code outside the integration reaches an SDK only through lazy `import()` (the runner's default LLM adapters, `@opentelemetry/api`), and treats a missing package as "not installed" (`isMissingPackageError`). `src/entryPoints.unit.test.ts` enforces all of this on the code `tsc` emits (decorator metadata included): no public entry statically loads an optional peer other than its own, and every package an entry can load is declared.
+
+**Rollup externals** are every package declared in `package.json` (dependencies, peers and devDependencies): nothing third-party is inlined into `dist/`. A new runtime import must be a dependency, a peer or app tooling (`APP_TOOLING` in the test above, which fails otherwise).
+
+**App build.** `dist/build/build.js` bundles everything except `pg`. An optional peer the framework reaches but the app did not install becomes a stub that throws `ERR_MODULE_NOT_FOUND` when loaded (`missingOptionalPeersPlugin`), so the build succeeds and the lazy loader reports which package to install.
 
 ## Testing System (`@wabot-dev/framework/testing`)
 
@@ -594,9 +610,18 @@ The built framework (`dist/`) must run under both **Node.js** and **Bun**. The f
 - **Do not use Node-only APIs that lack a Bun equivalent.** Avoid `node:cluster`, `node:v8`, `node:inspector`, `node:trace_events`, `node:domain`, native `.node` addons, and `pg-native`. The Node APIs used today (`node:crypto`, `node:async_hooks`, `node:http`, `node:fs`, `node:path`, `node:readline`, `Buffer`, `process.env/cwd/exit/hrtime/stdin/stdout`, `setTimeout`/`setInterval`) are all supported by Bun's Node compat layer.
 - **Test-only imports (`node:test`, `node:assert`, `node:child_process`) are allowed only in files that are NOT exported from `src/index.ts` or `src/testing/index.ts`** (e.g. `*.test.ts`, `__tests__/`, `testAsync.ts`, `testChatAdapter.ts`, `testAsyncHelpers.ts`, `pg-async-test-*.ts`). These must never reach `dist/` — note that `src/testing/` DOES ship to dist, so it must stay free of them.
 
-**Decorator stack note:** the framework relies on `tsyringe` + `reflect-metadata` with `experimentalDecorators` and `emitDecoratorMetadata`. Metadata is emitted at build time by Rollup's TS plugin, so consumers running Bun only need `reflect-metadata` imported at app entry — same as Node.
+**Decorator stack note:** the framework relies on `tsyringe` + `reflect-metadata` with `experimentalDecorators` and `emitDecoratorMetadata`. Metadata is emitted at build time by `tsc` (see below), so consumers running Bun only need `reflect-metadata` imported at app entry — same as Node.
+
+**TypeScript 7 toolchain:** TypeScript 7 (the native compiler) ships `tsc` but no JavaScript compiler API, so nothing here imports `typescript` at runtime:
+
+- `rollup.config.ts` emits the sources once with `tsc --noCheck --importHelpers` (its `tsc-emit` plugin) and Rollup bundles that output; `@rollup/plugin-typescript` cannot run on TypeScript 7. Node ≥ 22.18 loads the `.ts` config natively, hence `.nvmrc` 22.22.
+- `rollup-plugin-dts` still needs the TypeScript 6 API, which it takes from the `@typescript/typescript6` dev dependency.
+- `npm run types:check` runs `node_modules/typescript/bin/tsc` by path: `@typescript/typescript6` installs an aliased TypeScript 6 (`@typescript/old`) whose `tsc` bin wins the `node_modules/.bin/tsc` link ([npm/cli#9868](https://github.com/npm/cli/issues/9868)), so a bare `tsc` runs TypeScript 6 in this repo.
+- `src/build/build.ts` (the app build, shipped as `dist/build/build.js`) runs the app's own `tsc` through `node:child_process` for the decorator metadata pass. It is a CLI, not library code reachable from `src/index.ts`.
+- The dev/test loader `@yucacodes/ts` ≥ 0.2 detects TypeScript 7 and emits the project with `tsc --noCheck` into `node_modules/.cache/yts`, shared by every `node --test` worker.
 
 ## Documentation
 
-- Full docs: https://docs.wabot.dev
+The agent skills in `skills/` are the only documentation of the framework — there is no docs site. They ship in the package and apps install them with `wabot-skills sync` (`bin/skills.mjs`; a skill renamed or split is listed in `RETIRED_SKILLS` so the sync removes the old copy). Any change to a public API, an import path or a dependency the app must install updates the skill that covers it, in the same change.
+
 - Repository: https://github.com/wabot-dev/wabot-ts

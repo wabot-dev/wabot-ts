@@ -92,6 +92,12 @@ async function main() {
     for (const [agent, count] of byAgent) {
       console.log(`✓ synced ${count} skills into .${agent}/skills`)
     }
+    for (const removal of result.removals) {
+      console.log(
+        `✓ removed retired skill ${removal.skill} from .${removal.agent}/skills ` +
+          `(replaced by ${removal.replacedBy.join(', ')})`,
+      )
+    }
     return
   }
 

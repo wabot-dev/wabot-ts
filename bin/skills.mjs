@@ -22,6 +22,13 @@ const AGENT_DIRS = {
   agents: ['.agents', 'skills'],
 }
 
+// Skills a previous framework version shipped under another name, mapped to what
+// replaced them. A resync removes them from the project so the agent doesn't
+// read stale, duplicated guidance next to their replacements.
+export const RETIRED_SKILLS = {
+  'wabot-rest-socket': ['wabot-rest', 'wabot-socket'],
+}
+
 export function listSupportedAgents() {
   return Object.keys(AGENT_DIRS)
 }
@@ -75,7 +82,8 @@ function resolveSkills(skillNames) {
 
 // Copy skills into `<projectDir>/.<agent>/skills`. By default existing skills are
 // left untouched (bootstrap semantics). Pass `{ overwrite: true }` to refresh them
-// to the currently installed framework version (resync semantics).
+// to the currently installed framework version and remove retired ones (resync
+// semantics).
 export async function installSkillsInProject(projectDir, agents, skillNames, options = {}) {
   if (!projectDir) {
     throw new Error('installSkillsInProject: projectDir is required')
@@ -89,10 +97,20 @@ export async function installSkillsInProject(projectDir, agents, skillNames, opt
   const skills = resolveSkills(skillNames)
   const overwrite = options.overwrite === true
   const installations = []
+  const removals = []
 
   for (const agent of resolvedAgents) {
     const baseDir = path.join(projectDir, ...agentSkillsSegments(agent))
     await fs.mkdir(baseDir, { recursive: true })
+
+    if (overwrite) {
+      for (const [retired, replacedBy] of Object.entries(RETIRED_SKILLS)) {
+        const retiredDir = path.join(baseDir, retired)
+        if (!fss.existsSync(path.join(retiredDir, 'SKILL.md'))) continue
+        await fs.rm(retiredDir, { recursive: true, force: true })
+        removals.push({ agent, skill: retired, replacedBy, installDir: retiredDir })
+      }
+    }
 
     for (const skill of skills) {
       const installDir = path.join(baseDir, skill.name)
@@ -118,7 +136,12 @@ export async function installSkillsInProject(projectDir, agents, skillNames, opt
     }
   }
 
-  return { agents: resolvedAgents, skills: skills.map((skill) => skill.name), installations }
+  return {
+    agents: resolvedAgents,
+    skills: skills.map((skill) => skill.name),
+    installations,
+    removals,
+  }
 }
 
 // Copy a single skill into agent homes under `homeRoot` (defaults to $HOME).

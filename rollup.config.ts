@@ -2,18 +2,66 @@ import alias from '@rollup/plugin-alias'
 import commonjs from '@rollup/plugin-commonjs'
 import json from '@rollup/plugin-json'
 import { nodeResolve } from '@rollup/plugin-node-resolve'
-import tsc from '@rollup/plugin-typescript'
 import dts from 'rollup-plugin-dts'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { copyFile, mkdir } from 'node:fs/promises'
+import { relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Plugin, RollupOptions } from 'rollup'
 
-// Resolve the `@` / `@/*` tsconfig path alias to real files. The JS builds get
-// this from @rollup/plugin-typescript (tsconfig paths); rollup-plugin-dts needs
-// it spelled out so the emitted `.d.ts` inline internal types instead of leaking
-// unresolved `@/...` imports.
+const rootDir = fileURLToPath(new URL('.', import.meta.url))
 const srcDir = fileURLToPath(new URL('./src', import.meta.url))
-const dtsAlias = alias({ entries: [{ find: '@', replacement: srcDir }] })
+
+// TypeScript 7 ships no JavaScript compiler API, so @rollup/plugin-typescript
+// cannot run on it. The sources are emitted once with the native compiler
+// (`tsc --noCheck` over the whole program, so decorator metadata names the real
+// types) and every module is loaded from that output. `--importHelpers` keeps
+// the decorator helpers imported from tslib, as the plugin did. Type checking
+// is `npm run types:check`. (rollup-plugin-dts still needs the TypeScript 6
+// API, which it finds in @typescript/typescript6.)
+const tscOutDir = fileURLToPath(new URL('./node_modules/.cache/rollup-tsc/', import.meta.url))
+let tscEmitted = false
+const tscEmit = (): Plugin => ({
+  name: 'tsc-emit',
+  buildStart() {
+    if (tscEmitted) return
+    execFileSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL('./node_modules/typescript/bin/tsc', import.meta.url)),
+        '--project',
+        rootDir,
+        '--noCheck',
+        '--noEmit',
+        'false',
+        '--outDir',
+        tscOutDir,
+        '--rootDir',
+        rootDir,
+        '--declaration',
+        'false',
+        '--sourceMap',
+        'false',
+        '--importHelpers',
+      ],
+      { stdio: 'inherit' },
+    )
+    tscEmitted = true
+  },
+  load(id) {
+    if (!/\.tsx?$/.test(id) || id.endsWith('.d.ts')) return null
+    const output = `${tscOutDir}${relative(rootDir, id).replace(/\.tsx?$/, '.js')}`
+    return readFileSync(output, 'utf8')
+  },
+})
+
+// Resolve the `@` / `@/*` tsconfig path alias to real files, for the JS builds
+// and for rollup-plugin-dts (so the emitted `.d.ts` inline internal types
+// instead of leaking unresolved `@/...` imports). Extensionless imports resolve
+// to `.ts`/`.tsx` through node-resolve's `extensions`.
+const srcAlias = () => alias({ entries: [{ find: '@', replacement: srcDir }] })
+const sourceExtensions = ['.ts', '.tsx', '.mjs', '.js', '.json']
 
 // `css-modules.d.ts` is a pure ambient declaration file (no imports/exports), so
 // rollup-plugin-dts has nothing to bundle from it. Copy it verbatim into dist so
@@ -30,51 +78,47 @@ const copyCssTypes = (): Plugin => ({
   },
 })
 
-const sharedExternal = [
-  // Node built-ins are always external (they can't be bundled). Declaring them
-  // silences "Unresolved dependencies" — notably in the dts build, which has no
-  // node-resolve plugin, when a builtin type leaks into a public signature
-  // (e.g. http.Server, AsyncLocalStorage).
-  /^node:/,
-  'class-transformer',
-  'class-validator',
-  'tslib',
-  'reflect-metadata',
-  'express',
-  'tsyringe',
-  'uuid',
-  'openai',
-  'grammy',
-  'dotenv',
-  'sqlite',
-  'sqlite3',
-  'pg',
-  'short-uuid',
-  'socket.io',
-  'body-parser',
-  'socket.io-client',
-  'debug',
-  'html-to-text',
-  '@anthropic-ai/sdk',
-  'jsonwebtoken',
-  '@google/genai',
-  'big.js',
-  '@openrouter/sdk',
-  'preact',
-  'preact/hooks',
-  'preact/jsx-runtime',
-  'preact/jsx-dev-runtime',
-  'preact-render-to-string',
-  '@preact/signals',
-  'esbuild',
-  '@hubspot/api-client',
-  '@slack/bolt',
-]
+// Every package declared in package.json stays an import in dist, never inlined:
+// inlining would hide it from the app's own install (an optional peer would
+// always look installed) and duplicate packages that must be a single copy
+// (@opentelemetry/api). devDependencies count too: the tooling the app installs
+// itself (esbuild for the CSS loader and the UI bundler, socket.io-client for the
+// socket harness) is a devDependency here, not a peer. Which packages src may
+// import at all is checked by src/entryPoints.unit.test.ts. Node built-ins can't
+// be bundled; declaring them also silences "Unresolved dependencies" in the dts
+// build, which has no node-resolve plugin, when a builtin type leaks into a
+// public signature (e.g. http.Server).
+const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const declaredPackages = Object.keys({
+  ...packageJson.dependencies,
+  ...packageJson.peerDependencies,
+  ...packageJson.devDependencies,
+})
+const sharedExternal = (id: string) =>
+  id.startsWith('node:') ||
+  declaredPackages.some((name) => id === name || id.startsWith(`${name}/`))
+
+// Integrations whose SDK is an optional peer: each is its own public entry
+// (`@wabot-dev/framework/<name>` in package.json `exports`), never re-exported
+// from the root, so an app only loads the SDKs it imports.
+const integrationEntries: Record<string, string> = {
+  anthropic: 'src/addon/chat-bot/anthropic/index.ts',
+  deepseek: 'src/addon/chat-bot/deepseek/index.ts',
+  google: 'src/addon/chat-bot/google/index.ts',
+  hubspot: 'src/addon/chat-controller/hubspot/index.ts',
+  openai: 'src/addon/chat-bot/openia/index.ts',
+  openrouter: 'src/addon/chat-bot/openrouter/index.ts',
+  slack: 'src/addon/chat-controller/slack/index.ts',
+  telegram: 'src/addon/chat-controller/telegram/index.ts',
+  wasender: 'src/addon/chat-controller/whatsapp/wasender/index.ts',
+  xai: 'src/addon/chat-bot/xai/index.ts',
+}
 
 const libConfig: RollupOptions = {
   input: [
     'src/index.ts',
     'src/testing/index.ts',
+    ...Object.values(integrationEntries),
     'src/ui/index.ts',
     'src/ui/client.ts',
     'src/ui/jsx-runtime.ts',
@@ -93,11 +137,12 @@ const libConfig: RollupOptions = {
     'src/ui/cssModuleCompile.ts',
   ],
   plugins: [
-    tsc(),
-    alias(),
+    tscEmit(),
+    srcAlias(),
     commonjs(),
     nodeResolve({
       preferBuiltins: true,
+      extensions: sourceExtensions,
     }),
     json(),
   ],
@@ -119,13 +164,13 @@ const libConfig: RollupOptions = {
 const buildScriptConfig: RollupOptions = {
   input: 'src/build/build.ts',
   plugins: [
-    tsc({ declaration: false, declarationMap: false }),
-    alias(),
+    tscEmit(),
+    srcAlias(),
     commonjs(),
-    nodeResolve({ preferBuiltins: true }),
+    nodeResolve({ preferBuiltins: true, extensions: sourceExtensions }),
     json(),
   ],
-  external: [...sharedExternal, 'tsup', 'typescript'],
+  external: (id) => id === 'tsup' || sharedExternal(id),
   output: {
     file: 'dist/build/build.js',
     format: 'es',
@@ -151,10 +196,10 @@ const buildRuntimesConfig: RollupOptions = {
     navRuntime: 'src/feature/ui-controller/bundler/navRuntime.ts',
   },
   plugins: [
-    tsc({ declaration: false, declarationMap: false }),
-    alias(),
+    tscEmit(),
+    srcAlias(),
     commonjs(),
-    nodeResolve({ preferBuiltins: true }),
+    nodeResolve({ preferBuiltins: true, extensions: sourceExtensions }),
     json(),
   ],
   external: sharedExternal,
@@ -177,6 +222,7 @@ const dtsConfig: RollupOptions = {
   input: {
     index: 'src/index.ts',
     'testing/index': 'src/testing/index.ts',
+    ...integrationEntries,
     'ui/index': 'src/ui/index.ts',
     'ui/jsx-runtime': 'src/ui/jsx-runtime.ts',
     'ui/jsx-dev-runtime': 'src/ui/jsx-dev-runtime.ts',
@@ -191,7 +237,7 @@ const dtsConfig: RollupOptions = {
     chunkFileNames: '_dts/[name]-[hash].d.ts',
   },
   external: sharedExternal,
-  plugins: [dtsAlias, dts({ respectExternal: false }), copyCssTypes()],
+  plugins: [srcAlias(), dts({ respectExternal: false }), copyCssTypes()],
 }
 
 export default [libConfig, buildScriptConfig, buildRuntimesConfig, dtsConfig]

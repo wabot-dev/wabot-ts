@@ -7,8 +7,9 @@ export interface IJwtRefreshTokenValidateOptions {
   audience?: string
 }
 
-export interface IJwtRefreshTokenRepository<D extends object>
-  extends ICrudRepository<JwtRefreshToken<D>> {
+export interface IJwtRefreshTokenRepository<D extends object> extends ICrudRepository<
+  JwtRefreshToken<D>
+> {
   findAndValidate(
     secret: string,
     options?: IJwtRefreshTokenValidateOptions,

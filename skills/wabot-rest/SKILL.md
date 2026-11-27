@@ -1,11 +1,11 @@
 ---
-name: wabot-rest-socket
-description: Use when exposing HTTP endpoints or Socket.IO namespaces from a Wabot app. Covers @restController, @onGet / @onPost / @onPut / @onDelete, @middleware and IMiddleware, @rateLimit (fixed-window, 429 + rate-limit headers), the EXPRESS_REQ / EXPRESS_RES tokens, the RestRequest base for raw-request access, plus @socketController, @onSocketEvent, @handshakeMiddlewares and IHandshakeMiddleware. Argument validation is shared with wabot-validation.
+name: wabot-rest
+description: Use when exposing HTTP endpoints from a Wabot app. Covers @restController, @onGet / @onPost / @onPut / @onDelete, @middleware and IMiddleware, @rateLimit (fixed-window, 429 + rate-limit headers), the EXPRESS_REQ / EXPRESS_RES tokens, the RestRequest base for raw-request access, and RestHarness for tests. Argument validation is shared with wabot-validation. For Socket.IO namespaces see wabot-socket.
 ---
 
-# REST and Socket controllers
+# REST controllers
 
-Wabot's HTTP and Socket layers sit on top of Express and Socket.IO. You write controllers; the framework boots the server (default `PORT=3000`).
+Wabot's HTTP layer sits on top of Express. You write controllers; the framework boots the server (default `PORT=3000`). Socket.IO namespaces are a separate layer with their own skill (`wabot-socket`); a project can use either one, or both on the same server.
 
 ## REST controller
 
@@ -128,62 +128,16 @@ class CookieReader {
 
 These tokens live in the per-request child container only — never resolve them from the root.
 
-## Socket controller
-
-```typescript
-import {
-  handshakeMiddlewares,
-  IHandshakeMiddleware,
-  injectable,
-  isNumber,
-  onSocketEvent,
-  socketController,
-} from '@wabot-dev/framework'
-import { Socket } from 'socket.io'
-
-class JoinRoomReq {
-  @isNumber() roomId!: number
-}
-
-@injectable()
-class CookieAuthMw implements IHandshakeMiddleware {
-  async handle(socket: Socket, container) {
-    // throw CustomError to refuse the connection
-  }
-}
-
-@socketController('chat')
-@handshakeMiddlewares([CookieAuthMw])
-export class ChatSocketController {
-  @onSocketEvent('connection')
-  async onConnect(socket: Socket) {
-    socket.emit('hello', { ok: true })
-  }
-
-  @onSocketEvent('join')
-  async onJoin(req: JoinRoomReq, socket: Socket) {
-    socket.join(`room:${req.roomId}`)
-  }
-}
-```
-
-- `@socketController('chat')` → namespace `/chat`. Pass `undefined` or `''` for the default namespace `/`.
-- `@onSocketEvent('join')` registers a listener. Method signature: `(req, socket?)`. If the first arg type is `Socket`, no body validation is done. Otherwise the body is validated against that DTO class. A `connection` event handler runs once when the socket connects.
-- `@handshakeMiddlewares([Mw, ...])` runs the middlewares during the Socket.IO `use(...)` phase, before `connection`. Throw a `CustomError` to refuse the handshake.
-
-If the client uses `socket.emit('join', payload, ack)` the return value of the handler is passed to `ack`. Throwing produces `ack({ error: ... })`.
-
 ## Boot
 
-Both layers boot automatically when the project runner finds at least one `@restController` (REST) or `@socketController` (sockets). Manually they expose `runRestControllers([...])` / `runSocketControllers([...])`.
+The REST layer boots automatically when the project runner finds at least one `@restController`. Manually: `runRestControllers([...])`.
 
-Both share one Express + HTTP server via `ExpressProvider` / `HttpServerProvider` (singleton). Set `PORT` in `.env` to change the listen port.
+It runs on the shared Express + HTTP server (`ExpressProvider` / `HttpServerProvider`, singletons), the same one Socket.IO namespaces and UI controllers attach to. Set `PORT` in `.env` to change the listen port.
 
 ## Rules
 
-- Always type the endpoint/socket parameter — the framework relies on `design:paramtypes` reflection to bind it.
+- Always type the endpoint parameter — the framework relies on `design:paramtypes` reflection to bind it.
 - REST endpoints can have 0 or 1 parameter. More than one throws at boot.
-- Socket events can have up to 2 parameters: `(req, socket)`. The framework injects the active `Socket`.
 - Don't disable JSON parsing globally — disable per-endpoint via `@onPost({ path, disableJsonParser: true })` when you need raw bytes.
 - For auth, prefer `@jwtGuard()` / `@apiKeyGuard()` (see `wabot-auth`) over hand-rolled middleware.
 

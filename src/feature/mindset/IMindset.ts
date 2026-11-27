@@ -17,13 +17,7 @@ export interface IMindsetModelRef {
 }
 
 export type IMindsetModelKind =
-  | 'llm'
-  | 'visionLlm'
-  | 'audioLlm'
-  | 'speechToText'
-  | 'textToSpeech'
-  | 'imageGen'
-  | 'embedding'
+  'llm' | 'visionLlm' | 'audioLlm' | 'speechToText' | 'textToSpeech' | 'imageGen' | 'embedding'
 
 export interface IMindsetModels {
   llm?: IMindsetModelRef[]

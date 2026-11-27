@@ -110,7 +110,7 @@ const game: GameDto = mapper.map(rawRow, GameDto)
 - Every public DTO/Request field needs at least one type validator. Without it, the framework can't introspect the type at runtime (TypeScript types are erased).
 - Always pair `@description` with a type validator on mindset module request fields.
 - Prefer field defaults over `@isOptional()` when you have a sensible default; reserve `@isOptional()` for fields that may genuinely be absent.
-- Don't subclass `RestRequest` unless you want the raw Express `Request` injected into the endpoint — see `wabot-rest-socket`.
+- Don't subclass `RestRequest` unless you want the raw Express `Request` injected into the endpoint — see `wabot-rest`.
 
 ## Testing
 

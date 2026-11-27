@@ -4,13 +4,12 @@
 
 [![npm version](https://img.shields.io/npm/v/@wabot-dev/framework.svg?style=flat-square)](https://www.npmjs.com/package/@wabot-dev/framework)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-[![Documentation](https://img.shields.io/badge/docs-wabot.dev-blue.svg?style=flat-square)](https://docs.wabot.dev)
 
 **El framework TypeScript para pasar de un bot simple a una aplicación empresarial completa — sin cambiar de herramienta.**
 
 Chat multicanal con IA · REST · Socket.IO · UI web · voz por teléfono · jobs & crons · datos con migraciones · auth · observabilidad — todo en un solo proyecto, cableado por decoradores.
 
-[Documentación](https://docs.wabot.dev) • [Inicio Rápido](https://docs.wabot.dev/guides/start-new-project/)
+[Inicio rápido](#-quickstart) • [Skills](#-skills)
 
 </div>
 
@@ -25,7 +24,7 @@ npx wabot-skills sync          # instala/actualiza los skills en tu proyecto
 npx wabot-skills list          # ver los skills disponibles
 ```
 
-Se instalan 15 skills —persistencia, mindsets, agentes, chat, REST/Socket, UI, voz, async, auth, ops, testing, validación, DI/config, design system y una skill paraguas del framework— versionados junto al framework. Actualizas el framework, corres `sync`, y tu agente sigue al día. **Esto acelera tanto a las personas como a los agentes que construyen contigo.**
+Se instalan 16 skills —persistencia, mindsets, agentes, chat, REST, Socket.IO, UI, voz, async, auth, ops, testing, validación, DI/config, design system y una skill paraguas del framework— versionados junto al framework. Actualizas el framework, corres `sync`, y tu agente sigue al día. **Esto acelera tanto a las personas como a los agentes que construyen contigo.**
 
 ---
 
@@ -61,7 +60,7 @@ if (process.env.WABOT_BUNDLED !== '1') run(config)
 
 `run(config)` importa todo lo que encuentra en `src/` (los decoradores se registran como efecto de import) y levanta cada subsistema. **No hay listas de registro manuales.**
 
-> 📘 Para crear un proyecto nuevo con plantilla, sigue la **[guía de inicio](https://docs.wabot.dev/guides/start-new-project/)**.
+> 📘 Para crear un proyecto nuevo con plantilla: `npm create @wabot-dev my-wabot-app`.
 
 ---
 
@@ -104,6 +103,14 @@ Las **tool functions** son métodos con `@description(...)` sobre una clase `@to
 | Canales                                                                  | Proveedores de IA                                                     |
 | ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
 | Terminal (`@cmd`) · Socket.IO · Telegram · WhatsApp Cloud API · WaSender | OpenAI · Anthropic (Claude) · Google (Gemini) · OpenRouter · DeepSeek |
+
+Las integraciones que dependen de un SDK externo tienen su propio punto de entrada, y su SDK se instala solo si lo usas: `@wabot-dev/framework/telegram` (`grammy`), `/slack` (`@slack/bolt`), `/hubspot` (`@hubspot/api-client`), `/wasender` (`wasenderapi`), `/openai` (`openai`), `/anthropic` (`@anthropic-ai/sdk`), `/google` (`@google/genai`), `/openrouter` (`@openrouter/sdk`), `/deepseek` y `/xai` (`openai`). Lo que no importas no se instala, no entra al bundle y no se carga al arrancar.
+
+```typescript
+import { telegram } from '@wabot-dev/framework/telegram' // npm install grammy
+```
+
+Para los proveedores de IA basta con instalar el SDK y definir su API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …): el runner registra el adapter solo.
 
 ---
 
@@ -345,30 +352,30 @@ En dev, el framework descubre módulos escaneando disco. Para producción, empaq
 }
 ```
 
-El build genera imports estáticos (sin `readdir` ni imports dinámicos en el bundle) y arranca en modo `preloaded`. Los addons opcionales (`pg`, SDKs de IA) quedan como `peerDependencies` y solo entran al bundle si los usas. Ver la sección _Building for production_ en la **[documentación](https://docs.wabot.dev)**.
+El build genera imports estáticos (sin `readdir` ni imports dinámicos en el bundle) y arranca en modo `preloaded`. Solo `pg` queda fuera del bundle; los SDKs de las integraciones son dependencias opcionales y solo entran al bundle si los instalaste. La skill `wabot-framework` cubre el build y el arranque en producción.
 
 ---
 
-## 📚 Documentación y skills
+## 📚 Skills
 
-- 📖 **[Documentación oficial](https://docs.wabot.dev)** — guías completas en español.
-- 🧠 **[Mentalidad del bot](https://docs.wabot.dev/guides/mentality-of-your-bot/)** · ⚙️ **[Agregar funcionalidades](https://docs.wabot.dev/guides/add-functions-modules/)**
-- 🧩 **Skills del framework** (`skills/`) — la referencia que también consume tu agente de IA:
-  [framework](skills/wabot-framework/SKILL.md) ·
-  [persistencia](skills/wabot-persistence/SKILL.md) ·
-  [mindset](skills/wabot-mindset/SKILL.md) ·
-  [agentes](skills/wabot-agents/SKILL.md) ·
-  [chat](skills/wabot-chat/SKILL.md) ·
-  [rest & socket](skills/wabot-rest-socket/SKILL.md) ·
-  [ui](skills/wabot-ui/SKILL.md) ·
-  [voz](skills/wabot-voice/SKILL.md) ·
-  [async](skills/wabot-async/SKILL.md) ·
-  [auth](skills/wabot-auth/SKILL.md) ·
-  [ops](skills/wabot-ops/SKILL.md) ·
-  [testing](skills/wabot-testing/SKILL.md) ·
-  [validación](skills/wabot-validation/SKILL.md) ·
-  [di & config](skills/wabot-di-config/SKILL.md) ·
-  [design](skills/wabot-design/SKILL.md)
+Las skills (`skills/`) son la documentación del framework: se publican con cada versión, tu agente de IA las consume con `npx wabot-skills sync`, y también se leen aquí:
+
+[framework](skills/wabot-framework/SKILL.md) ·
+[persistencia](skills/wabot-persistence/SKILL.md) ·
+[mindset](skills/wabot-mindset/SKILL.md) ·
+[agentes](skills/wabot-agents/SKILL.md) ·
+[chat](skills/wabot-chat/SKILL.md) ·
+[rest](skills/wabot-rest/SKILL.md) ·
+[socket](skills/wabot-socket/SKILL.md) ·
+[ui](skills/wabot-ui/SKILL.md) ·
+[voz](skills/wabot-voice/SKILL.md) ·
+[async](skills/wabot-async/SKILL.md) ·
+[auth](skills/wabot-auth/SKILL.md) ·
+[ops](skills/wabot-ops/SKILL.md) ·
+[testing](skills/wabot-testing/SKILL.md) ·
+[validación](skills/wabot-validation/SKILL.md) ·
+[di & config](skills/wabot-di-config/SKILL.md) ·
+[design](skills/wabot-design/SKILL.md)
 
 ---
 
@@ -387,6 +394,6 @@ El build genera imports estáticos (sin `readdir` ni imports dinámicos en el bu
 
 **Hecho con ❤️ por el equipo de Wabot**
 
-[Sitio Web](https://wabot.dev) • [Documentación](https://docs.wabot.dev) • [npm](https://www.npmjs.com/package/@wabot-dev/framework)
+[Sitio Web](https://wabot.dev) • [npm](https://www.npmjs.com/package/@wabot-dev/framework)
 
 </div>

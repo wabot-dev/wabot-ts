@@ -106,13 +106,9 @@ assert.deepEqual(
 Run the bot with its production adapters and grade the conversation with a judge LLM. The verdict comes through a forced tool call, so it's provider-agnostic.
 
 ```typescript
-import {
-  AnthropicChatAdapter,
-  container,
-  OpenaiChatAdapter,
-  runChatAdapters,
-  UnionChatAdapter,
-} from '@wabot-dev/framework'
+import { container, runChatAdapters, UnionChatAdapter } from '@wabot-dev/framework'
+import { AnthropicChatAdapter } from '@wabot-dev/framework/anthropic' // npm install -D @anthropic-ai/sdk
+import { OpenaiChatAdapter } from '@wabot-dev/framework/openai' // npm install -D openai
 import { createChatBotHarness, LlmJudge, useMemoryRepositories } from '@wabot-dev/framework/testing'
 
 useMemoryRepositories()
@@ -181,6 +177,26 @@ test('auth paths', async () => {
 - `harness.request(method, path, { body?, headers?, query? })` → `{ status, body, headers }` (body JSON-parsed when possible). Invalid request models come back as real `400`s.
 - `harness.jwt` (a `TestJwt`): `.sign(authInfo)` and `.signInvalid()` (wrong secret — for 401 tests). Standalone: `setupTestJwt({ secret?, accessExpirationSeconds? })`.
 - `harness.url` exposes the base URL if you need raw `fetch`/socket clients.
+
+## Socket tests — `SocketHarness`
+
+Mounts `@socketController` classes on a private Socket.IO server (ephemeral port) and connects real clients: handshake middlewares, the `connection` handler and event dispatch all run. Needs `socket.io-client` installed (`npm install -D socket.io-client`), loaded only when a harness is created; the rest of `@wabot-dev/framework/testing` works without it.
+
+```typescript
+import { createSocketHarness, SocketHarness, waitForEvent } from '@wabot-dev/framework/testing'
+
+let harness: SocketHarness
+test.before(async () => {
+  harness = await createSocketHarness({ controllers: [RoomController] })
+})
+after(async () => await harness.close())
+
+test('echoes on the room namespace', async () => {
+  const socket = await harness.connect('room') // optional 2nd arg: setup(socket) runs before connect completes
+  socket.emit('say', { text: 'hola' })
+  assert.deepEqual(await waitForEvent(socket, 'said'), { text: 'hola' })
+})
+```
 
 ## Async tests — `AsyncHarness`
 

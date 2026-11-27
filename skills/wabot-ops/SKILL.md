@@ -125,7 +125,7 @@ For a zero-downtime rolling deploy, readiness must fail **before** the drain, so
 ```typescript
 import { CustomError, ShutdownManager } from '@wabot-dev/framework'
 import { Pool } from 'pg'
-// @restController / @onGet come from the framework — see the wabot-rest-socket skill
+// @restController / @onGet come from the framework — see the wabot-rest skill
 
 @restController('/health')
 export class HealthController {
@@ -228,7 +228,7 @@ const { allowed, remaining, resetAt } = await limiter.hit(`llm:${userId}`, {
 if (!allowed) throw new CustomError({ httpCode: 429, message: 'Slow down' })
 ```
 
-Use this to protect chat/LLM paths per user. For REST endpoints prefer the `@rateLimit` decorator (sets `X-RateLimit-*` / `Retry-After` and throws 429) — see the `wabot-rest-socket` skill.
+Use this to protect chat/LLM paths per user. For REST endpoints prefer the `@rateLimit` decorator (sets `X-RateLimit-*` / `Retry-After` and throws 429) — see the `wabot-rest` skill.
 
 This is app-level fairness / cost control, **not a DoS shield** — reject volumetric floods at the edge (nginx / gateway / CDN). The Postgres backend short-circuits in-process once a key is over its limit (no DB round-trip per rejected request) and stores counters in an UNLOGGED table, since rate-limit state is disposable.
 

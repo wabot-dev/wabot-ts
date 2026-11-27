@@ -39,8 +39,7 @@ function setup() {
     accounts,
   )
   let created:
-    | { to: string; from: string; url: string; accountSid: string; authToken: string }
-    | undefined
+    { to: string; from: string; url: string; accountSid: string; authToken: string } | undefined
   ;(service as unknown as { createCall: (p: any) => Promise<{ sid: string }> }).createCall = async (
     p,
   ) => {

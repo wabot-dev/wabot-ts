@@ -95,10 +95,10 @@ export class TwilioCalls {
     throw new Error(
       from
         ? `No @twilioVoice channel serves the caller-ID ${normalizeE164(from)}. ` +
-          `Declare it with @twilioVoice({ numbers: ['${normalizeE164(from)}'] }). ` +
-          `Declared: ${this.describe(configs)}.`
+            `Declare it with @twilioVoice({ numbers: ['${normalizeE164(from)}'] }). ` +
+            `Declared: ${this.describe(configs)}.`
         : 'Several @twilioVoice channels are declared; pass a `from` number that ' +
-          `one of them declares. Declared: ${this.describe(configs)}.`,
+            `one of them declares. Declared: ${this.describe(configs)}.`,
     )
   }
 
