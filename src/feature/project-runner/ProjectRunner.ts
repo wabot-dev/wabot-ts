@@ -800,9 +800,8 @@ export class ProjectRunner {
     const apiKey = process.env.OPENAI_API_KEY
     if (!apiKey || apiKey.trim() === '') return []
     try {
-      const { OpenaiRealtimeVoiceEngine } = await import(
-        '../../addon/voice-call/openai/OpenaiRealtimeVoiceEngine'
-      )
+      const { OpenaiRealtimeVoiceEngine } =
+        await import('../../addon/voice-call/openai/OpenaiRealtimeVoiceEngine')
       logger.info(`Using ${OpenaiRealtimeVoiceEngine.name}`)
       return [OpenaiRealtimeVoiceEngine]
     } catch {

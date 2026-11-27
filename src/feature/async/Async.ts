@@ -12,10 +12,7 @@ import { Locker } from '@/core/lock'
 import { computeDedupKey } from './computeDedupKey'
 
 export type IScheduleDelay =
-  | { seconds: number }
-  | { minutes: number }
-  | { hours: number }
-  | { days: number }
+  { seconds: number } | { minutes: number } | { hours: number } | { days: number }
 
 export type IScheduleAt = Date | IScheduleDelay
 

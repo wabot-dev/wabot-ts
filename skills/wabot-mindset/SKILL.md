@@ -68,13 +68,7 @@ Invalidate on demand with the injectable **`MindsetCache`**: `mindsets.invalidat
 
 ```typescript
 type IMindsetModelKind =
-  | 'llm'
-  | 'visionLlm'
-  | 'audioLlm'
-  | 'speechToText'
-  | 'textToSpeech'
-  | 'imageGen'
-  | 'embedding'
+  'llm' | 'visionLlm' | 'audioLlm' | 'speechToText' | 'textToSpeech' | 'imageGen' | 'embedding'
 ```
 
 Fallback rules:

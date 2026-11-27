@@ -85,8 +85,7 @@ export function buildPropertySchema(
       }
     } else if (validator === validateIsIn) {
       const opts = validatorOptions as
-        | { values: readonly (string | number | boolean | null)[] }
-        | undefined
+        { values: readonly (string | number | boolean | null)[] } | undefined
       if (opts) {
         schema.enum = [...opts.values]
         if (!typeAssigned) {

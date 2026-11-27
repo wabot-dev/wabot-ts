@@ -106,11 +106,6 @@
     "rollup": "^4.60.0",
     "rollup-plugin-dts": "^6.1.1"
   },
-  "overrides": {
-    "gaxios": {
-      "uuid": "^11.1.1"
-    }
-  },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^0.60.0",
     "@google/genai": "^1.51.0",
@@ -128,12 +123,12 @@
     "@types/pg": "^8.11.14",
     "@yucacodes/ts": "^0.1.0",
     "big.js": "^7.0.1",
-    "body-parser": "^2.2.0",
+    "body-parser": "^2.4.0",
     "cron-parser": "^5.4.0",
     "debug": "^4.4.0",
     "dotenv": "^16.5.0",
     "esbuild": "^0.25.12",
-    "express": "^5.1.0",
+    "express": "^5.3.0",
     "grammy": "^1.36.0",
     "html-to-text": "^9.0.5",
     "jsonwebtoken": "^9.0.2",
