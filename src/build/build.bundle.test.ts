@@ -67,6 +67,11 @@ export class HelloController {
   hello() {
     return { text: this.greeting.text('mundo') }
   }
+
+  @onGet('/names')
+  names() {
+    return { controller: HelloController.name, service: Greeting.name }
+  }
 }
 `,
   'src/PageController.tsx': `
@@ -171,6 +176,14 @@ test.describe('build empaquetado', () => {
 
     assert.equal(res.status, 200, serverOutput)
     assert.deepEqual(await res.json(), { text: 'hola mundo' })
+  })
+
+  test('conserva el nombre de las clases decoradas', async () => {
+    // Logs, channel routes and anything keyed by `constructor.name` read it.
+    const res = await fetch(`${baseUrl}/hello/names`)
+
+    assert.equal(res.status, 200, serverOutput)
+    assert.deepEqual(await res.json(), { controller: 'HelloController', service: 'Greeting' })
   })
 
   test('entrega el DTO a una vista', async () => {

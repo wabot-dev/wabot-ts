@@ -61,6 +61,7 @@ import {
   RepositoryMetadataStore,
 } from '@/feature/repository'
 import { scanProjectFiles } from './scanner'
+import { isMissingPackageError } from './isMissingPackageError'
 
 export interface IProjectRunnerConfig {
   directories?: string[]
@@ -103,27 +104,37 @@ const logger = new Logger('wabot:project-runner')
 
 type DefaultAdapterKey = 'openai' | 'openrouter' | 'anthropic' | 'google'
 
+// Each SDK is an optional peer dependency the app installs only for the
+// provider it uses, hence the lazy imports.
 const DEFAULT_ADAPTER_LOADERS: Record<
   DefaultAdapterKey,
-  { apiKeyEnv: string; load: () => Promise<IConstructor<IChatAdapter> | null> }
+  {
+    apiKeyEnv: string
+    sdkPackage: string
+    load: () => Promise<IConstructor<IChatAdapter> | null>
+  }
 > = {
   openai: {
     apiKeyEnv: 'OPENAI_API_KEY',
+    sdkPackage: 'openai',
     load: async () =>
       (await import('../../addon/chat-bot/openia/OpenaiChatAdapter')).OpenaiChatAdapter,
   },
   openrouter: {
     apiKeyEnv: 'OPENROUTER_API_KEY',
+    sdkPackage: '@openrouter/sdk',
     load: async () =>
       (await import('../../addon/chat-bot/openrouter/OpenRouterChatAdapter')).OpenRouterChatAdapter,
   },
   anthropic: {
     apiKeyEnv: 'ANTHROPIC_API_KEY',
+    sdkPackage: '@anthropic-ai/sdk',
     load: async () =>
       (await import('../../addon/chat-bot/anthropic/AnthropicChatAdapter')).AnthropicChatAdapter,
   },
   google: {
     apiKeyEnv: 'GOOGLE_API_KEY',
+    sdkPackage: '@google/genai',
     load: async () =>
       (await import('../../addon/chat-bot/google/GoogleChatAdapter')).GoogleChatAdapter,
   },
@@ -756,7 +767,7 @@ export class ProjectRunner {
     const emptyKeys: string[] = []
     const results = await Promise.all(
       keys.map(async (key) => {
-        const { apiKeyEnv, load } = DEFAULT_ADAPTER_LOADERS[key]
+        const { apiKeyEnv, sdkPackage, load } = DEFAULT_ADAPTER_LOADERS[key]
         const value = process.env[apiKeyEnv]
         if (value === undefined) return null
         if (value.trim() === '') {
@@ -768,7 +779,13 @@ export class ProjectRunner {
           if (!adapter) return null
           logger.info(`Using ${adapter.name}`)
           return adapter
-        } catch {
+        } catch (error) {
+          if (isMissingPackageError(error, sdkPackage)) {
+            throw new Error(
+              `${apiKeyEnv} is set but the '${sdkPackage}' package is not installed. ` +
+                `Install it (npm install ${sdkPackage}) or remove ${apiKeyEnv}.`,
+            )
+          }
           return null
         }
       }),

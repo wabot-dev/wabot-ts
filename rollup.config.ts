@@ -78,51 +78,47 @@ const copyCssTypes = (): Plugin => ({
   },
 })
 
-const sharedExternal = [
-  // Node built-ins are always external (they can't be bundled). Declaring them
-  // silences "Unresolved dependencies" — notably in the dts build, which has no
-  // node-resolve plugin, when a builtin type leaks into a public signature
-  // (e.g. http.Server, AsyncLocalStorage).
-  /^node:/,
-  'class-transformer',
-  'class-validator',
-  'tslib',
-  'reflect-metadata',
-  'express',
-  'tsyringe',
-  'uuid',
-  'openai',
-  'grammy',
-  'dotenv',
-  'sqlite',
-  'sqlite3',
-  'pg',
-  'short-uuid',
-  'socket.io',
-  'body-parser',
-  'socket.io-client',
-  'debug',
-  'html-to-text',
-  '@anthropic-ai/sdk',
-  'jsonwebtoken',
-  '@google/genai',
-  'big.js',
-  '@openrouter/sdk',
-  'preact',
-  'preact/hooks',
-  'preact/jsx-runtime',
-  'preact/jsx-dev-runtime',
-  'preact-render-to-string',
-  '@preact/signals',
-  'esbuild',
-  '@hubspot/api-client',
-  '@slack/bolt',
-]
+// Every package declared in package.json stays an import in dist, never inlined:
+// inlining would hide it from the app's own install (an optional peer would
+// always look installed) and duplicate packages that must be a single copy
+// (@opentelemetry/api). devDependencies count too: the tooling the app installs
+// itself (esbuild for the CSS loader and the UI bundler, socket.io-client for the
+// socket harness) is a devDependency here, not a peer. Which packages src may
+// import at all is checked by src/entryPoints.unit.test.ts. Node built-ins can't
+// be bundled; declaring them also silences "Unresolved dependencies" in the dts
+// build, which has no node-resolve plugin, when a builtin type leaks into a
+// public signature (e.g. http.Server).
+const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const declaredPackages = Object.keys({
+  ...packageJson.dependencies,
+  ...packageJson.peerDependencies,
+  ...packageJson.devDependencies,
+})
+const sharedExternal = (id: string) =>
+  id.startsWith('node:') ||
+  declaredPackages.some((name) => id === name || id.startsWith(`${name}/`))
+
+// Integrations whose SDK is an optional peer: each is its own public entry
+// (`@wabot-dev/framework/<name>` in package.json `exports`), never re-exported
+// from the root, so an app only loads the SDKs it imports.
+const integrationEntries: Record<string, string> = {
+  anthropic: 'src/addon/chat-bot/anthropic/index.ts',
+  deepseek: 'src/addon/chat-bot/deepseek/index.ts',
+  google: 'src/addon/chat-bot/google/index.ts',
+  hubspot: 'src/addon/chat-controller/hubspot/index.ts',
+  openai: 'src/addon/chat-bot/openia/index.ts',
+  openrouter: 'src/addon/chat-bot/openrouter/index.ts',
+  slack: 'src/addon/chat-controller/slack/index.ts',
+  telegram: 'src/addon/chat-controller/telegram/index.ts',
+  wasender: 'src/addon/chat-controller/whatsapp/wasender/index.ts',
+  xai: 'src/addon/chat-bot/xai/index.ts',
+}
 
 const libConfig: RollupOptions = {
   input: [
     'src/index.ts',
     'src/testing/index.ts',
+    ...Object.values(integrationEntries),
     'src/ui/index.ts',
     'src/ui/client.ts',
     'src/ui/jsx-runtime.ts',
@@ -174,7 +170,7 @@ const buildScriptConfig: RollupOptions = {
     nodeResolve({ preferBuiltins: true, extensions: sourceExtensions }),
     json(),
   ],
-  external: [...sharedExternal, 'tsup'],
+  external: (id) => id === 'tsup' || sharedExternal(id),
   output: {
     file: 'dist/build/build.js',
     format: 'es',
@@ -226,6 +222,7 @@ const dtsConfig: RollupOptions = {
   input: {
     index: 'src/index.ts',
     'testing/index': 'src/testing/index.ts',
+    ...integrationEntries,
     'ui/index': 'src/ui/index.ts',
     'ui/jsx-runtime': 'src/ui/jsx-runtime.ts',
     'ui/jsx-dev-runtime': 'src/ui/jsx-dev-runtime.ts',

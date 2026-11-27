@@ -206,6 +206,85 @@ function decoratorMetadataPlugin(emitter: ITscEmitter): esbuild.Plugin {
   }
 }
 
+/** The framework's package root: `dist/build/build.js` and `src/build/build.ts` both sit two levels below it. */
+const frameworkRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+const MISSING_PACKAGE_NAMESPACE = 'wabot-missing-package'
+
+/** The optional peer dependencies the framework declares (each integration's SDK, among others). */
+async function readOptionalPeers(): Promise<string[]> {
+  const pkg = await readJsonIfExists<{
+    peerDependenciesMeta?: Record<string, { optional?: boolean }>
+  }>(resolve(frameworkRoot, 'package.json'))
+  return Object.entries(pkg?.peerDependenciesMeta ?? {})
+    .filter(([, meta]) => meta.optional)
+    .map(([name]) => name)
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * esbuild plugin for the framework's optional peer dependencies the app did not
+ * install. The framework still reaches some of them, through lazy imports only
+ * (the default LLM adapters, `@opentelemetry/api`), so the build must not fail:
+ * each missing package bundles as a module that throws when it loads the error
+ * Node raises for a package that is not installed (`ERR_MODULE_NOT_FOUND`,
+ * `Cannot find package '<name>'`). The code that loads it lazily handles it as
+ * it does in dev. Imports from the app's own code resolve as usual, so a package
+ * the app imports and forgot to install still fails the build.
+ */
+function missingOptionalPeersPlugin(packages: string[]): esbuild.Plugin {
+  return {
+    name: 'wabot-missing-optional-peers',
+    setup(build) {
+      if (packages.length === 0) return
+      const filter = new RegExp(`^(${packages.map(escapeRegExp).join('|')})(/.*)?$`)
+      let realFrameworkRoot = frameworkRoot
+      try {
+        realFrameworkRoot = realpathSync(frameworkRoot)
+      } catch {
+        // Keep the unresolved path.
+      }
+      const fromFramework = (importer: string) =>
+        importer.startsWith(realFrameworkRoot + sep) &&
+        !importer.slice(realFrameworkRoot.length).includes(`${sep}node_modules${sep}`)
+
+      build.onResolve({ filter }, async (args) => {
+        if (args.pluginData?.wabotOptionalPeer || !fromFramework(args.importer)) return undefined
+        const resolved = await build.resolve(args.path, {
+          kind: args.kind,
+          importer: args.importer,
+          resolveDir: args.resolveDir,
+          pluginData: { wabotOptionalPeer: true },
+        })
+        if (resolved.errors.length === 0) {
+          return {
+            path: resolved.path,
+            external: resolved.external,
+            namespace: resolved.namespace,
+            sideEffects: resolved.sideEffects,
+            suffix: resolved.suffix,
+          }
+        }
+        const name = filter.exec(args.path)![1]
+        return { path: name, namespace: MISSING_PACKAGE_NAMESPACE }
+      })
+      build.onLoad({ filter: /.*/, namespace: MISSING_PACKAGE_NAMESPACE }, (args) => {
+        const message =
+          `Cannot find package '${args.path}': it is an optional dependency of ` +
+          `${FRAMEWORK_PACKAGE} and was not installed when this app was built ` +
+          `(npm install ${args.path}, then build again)`
+        return {
+          contents: `throw Object.assign(new Error(${JSON.stringify(message)}), { code: 'ERR_MODULE_NOT_FOUND' })`,
+          loader: 'js',
+        }
+      })
+    },
+  }
+}
+
 export interface IBuildConfig {
   entry?: string
   directories?: string[]
@@ -315,11 +394,19 @@ export async function runBuild(options: IBuildOptions = {}): Promise<void> {
       target: 'node20',
       sourcemap,
       minify,
+      // Decorated classes compile to `let X = class X {}`; to bundle them esbuild
+      // renames the inner binding (`X2`), which is what `X.name` returns. Logs,
+      // chat channel routes and anything keyed by a constructor name read it.
+      keepNames: true,
       jsx: 'automatic',
       jsxImportSource: 'preact',
       tsconfig: tsconfigPath,
       external: config.external ?? ['pg'],
-      plugins: [cssModulesPlugin, decoratorMetadataPlugin(emitter)],
+      plugins: [
+        missingOptionalPeersPlugin(await readOptionalPeers()),
+        cssModulesPlugin,
+        decoratorMetadataPlugin(emitter),
+      ],
       // ESM output: provide `require` so bundled CommonJS deps (e.g. `debug`,
       // which does `require('tty')`) work instead of hitting esbuild's dynamic
       // require shim.

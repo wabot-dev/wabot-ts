@@ -19,6 +19,46 @@
       "types": "./dist/src/testing/index.d.ts",
       "import": "./dist/src/testing/index.js"
     },
+    "./anthropic": {
+      "types": "./dist/src/anthropic.d.ts",
+      "import": "./dist/src/addon/chat-bot/anthropic/index.js"
+    },
+    "./deepseek": {
+      "types": "./dist/src/deepseek.d.ts",
+      "import": "./dist/src/addon/chat-bot/deepseek/index.js"
+    },
+    "./google": {
+      "types": "./dist/src/google.d.ts",
+      "import": "./dist/src/addon/chat-bot/google/index.js"
+    },
+    "./hubspot": {
+      "types": "./dist/src/hubspot.d.ts",
+      "import": "./dist/src/addon/chat-controller/hubspot/index.js"
+    },
+    "./openai": {
+      "types": "./dist/src/openai.d.ts",
+      "import": "./dist/src/addon/chat-bot/openia/index.js"
+    },
+    "./openrouter": {
+      "types": "./dist/src/openrouter.d.ts",
+      "import": "./dist/src/addon/chat-bot/openrouter/index.js"
+    },
+    "./slack": {
+      "types": "./dist/src/slack.d.ts",
+      "import": "./dist/src/addon/chat-controller/slack/index.js"
+    },
+    "./telegram": {
+      "types": "./dist/src/telegram.d.ts",
+      "import": "./dist/src/addon/chat-controller/telegram/index.js"
+    },
+    "./wasender": {
+      "types": "./dist/src/wasender.d.ts",
+      "import": "./dist/src/addon/chat-controller/whatsapp/wasender/index.js"
+    },
+    "./xai": {
+      "types": "./dist/src/xai.d.ts",
+      "import": "./dist/src/addon/chat-bot/xai/index.js"
+    },
     "./ui": {
       "types": "./dist/src/ui/index.d.ts",
       "browser": "./dist/src/ui/client.js",
@@ -48,7 +88,7 @@
     "type": "git",
     "url": "https://github.com/wabot-dev/wabot-ts"
   },
-  "homepage": "https://docs.wabot.dev",
+  "homepage": "https://github.com/wabot-dev/wabot-ts#readme",
   "keywords": [
     "chatbot",
     "ai",
@@ -92,20 +132,59 @@
     "fmt:check": "prettier --check .",
     "types:check": "node node_modules/typescript/bin/tsc --noEmit"
   },
+  "dependencies": {
+    "@types/big.js": "^6.2.2",
+    "@types/express": "^5.0.1",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/pg": "^8.11.14",
+    "big.js": "^7.0.1",
+    "cron-parser": "^5.4.0",
+    "debug": "^4.4.0",
+    "express": "^5.3.0",
+    "html-to-text": "^9.0.5",
+    "jsonwebtoken": "^9.0.2",
+    "short-uuid": "^6.0.3",
+    "socket.io": "^4.8.1",
+    "tslib": "^2.8.1",
+    "uuid": "^14.0.0",
+    "ws": "^8.18.0"
+  },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^0.60.0",
+    "@google/genai": "^1.51.0",
+    "@hubspot/api-client": "^13.5.0",
+    "@openrouter/sdk": "^0.12.2",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/context-async-hooks": "^2.9.0",
     "@opentelemetry/sdk-metrics": "^2.9.0",
     "@opentelemetry/sdk-trace-base": "^2.9.0",
+    "@preact/signals": "^2.9.2",
     "@rollup/plugin-alias": "5.1.1",
     "@rollup/plugin-commonjs": "28.0.3",
     "@rollup/plugin-json": "6.1.0",
     "@rollup/plugin-node-resolve": "16.0.1",
+    "@slack/bolt": "^3.17.0",
+    "@types/debug": "^4.1.12",
+    "@types/html-to-text": "^9.0.4",
+    "@types/node": "22.14.1",
     "@types/ws": "^8.5.10",
     "@typescript/typescript6": "^6.0.2",
+    "@yucacodes/ts": "^0.2.0",
+    "dotenv": "^16.5.0",
+    "esbuild": "^0.25.12",
+    "grammy": "^1.36.0",
+    "openai": "^6.10.0",
+    "pg": "^8.15.6",
+    "preact": "^10.29.3",
+    "preact-render-to-string": "^6.7.0",
+    "prettier": "^3.5.3",
+    "reflect-metadata": "^0.2.2",
     "rollup": "^4.60.0",
     "rollup-plugin-dts": "^6.1.1",
-    "typescript": "^7.0.2"
+    "socket.io-client": "^4.8.1",
+    "tsyringe": "^4.9.1",
+    "typescript": "^7.0.2",
+    "wasenderapi": "^0.1.5"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^0.60.0",
@@ -115,42 +194,41 @@
     "@opentelemetry/api": "^1.9.0",
     "@preact/signals": "^2.9.2",
     "@slack/bolt": "^3.17.0",
-    "@types/big.js": "^6.2.2",
-    "@types/debug": "^4.1.12",
-    "@types/express": "^5.0.1",
-    "@types/html-to-text": "^9.0.4",
-    "@types/jsonwebtoken": "^9.0.10",
-    "@types/node": "22.14.1",
-    "@types/pg": "^8.11.14",
-    "@yucacodes/ts": "^0.2.0",
-    "big.js": "^7.0.1",
-    "body-parser": "^2.4.0",
-    "cron-parser": "^5.4.0",
-    "debug": "^4.4.0",
-    "dotenv": "^16.5.0",
-    "esbuild": "^0.25.12",
-    "express": "^5.3.0",
     "grammy": "^1.36.0",
-    "html-to-text": "^9.0.5",
-    "jsonwebtoken": "^9.0.2",
     "openai": "^6.10.0",
     "pg": "^8.15.6",
     "preact": "^10.29.3",
     "preact-render-to-string": "^6.7.0",
-    "prettier": "^3.5.3",
     "reflect-metadata": "^0.2.2",
-    "short-uuid": "^6.0.3",
-    "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1",
-    "tslib": "^2.8.1",
     "tsyringe": "^4.9.1",
-    "typescript": "^7.0.2",
-    "uuid": "^14.0.0",
-    "wasenderapi": "^0.1.5",
-    "ws": "^8.18.0"
+    "wasenderapi": "^0.1.5"
   },
   "peerDependenciesMeta": {
+    "@anthropic-ai/sdk": {
+      "optional": true
+    },
+    "@google/genai": {
+      "optional": true
+    },
+    "@hubspot/api-client": {
+      "optional": true
+    },
+    "@openrouter/sdk": {
+      "optional": true
+    },
     "@opentelemetry/api": {
+      "optional": true
+    },
+    "@slack/bolt": {
+      "optional": true
+    },
+    "grammy": {
+      "optional": true
+    },
+    "openai": {
+      "optional": true
+    },
+    "wasenderapi": {
       "optional": true
     }
   }

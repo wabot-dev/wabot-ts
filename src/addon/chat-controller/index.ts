@@ -1,6 +1,7 @@
+// Channels whose SDK is an optional peer dependency are not exported here: each
+// has its own entry point (`@wabot-dev/framework/telegram`, `/slack`, ...), so
+// the root entry never loads an SDK the app did not install. See `exports` in
+// package.json and src/entryPoints.unit.test.ts.
 export * from './cmd'
-export * from './hubspot'
-export * from './slack'
 export * from './socket'
-export * from './telegram'
 export * from './whatsapp'
