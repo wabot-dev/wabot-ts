@@ -23,6 +23,7 @@ import {
   VoiceControllerMetadataStore,
 } from '@/feature/voice-call'
 import { runRestControllers } from '@/feature/rest-controller'
+import { McpServerMetadataStore, runMcpServers } from '@/feature/mcp'
 import {
   runCommandHandlers,
   runCronHandlers,
@@ -144,6 +145,7 @@ interface DiscoveredComponents {
   chatControllers: IConstructor<any>[]
   voiceControllers: IConstructor<any>[]
   restControllers: IConstructor<any>[]
+  mcpServers: IConstructor<any>[]
   commandHandlers: IConstructor<ICommandHandler<any>>[]
   cronHandlers: IConstructor<ICronHandler>[]
   socketControllers: IConstructor<any>[]
@@ -400,6 +402,7 @@ export class ProjectRunner {
       restControllers: container
         .resolve(RestControllerMetadataStore)
         .getAllRestControllerConstructors(),
+      mcpServers: container.resolve(McpServerMetadataStore).getAllMcpServerConstructors(),
       commandHandlers: asyncStore.getAllCommandHandlers(),
       cronHandlers: asyncStore.getAllCronHandlers(),
       socketControllers: container
@@ -519,6 +522,7 @@ export class ProjectRunner {
     if (
       components.uiControllers.length > 0 ||
       components.restControllers.length > 0 ||
+      components.mcpServers.length > 0 ||
       components.voiceControllers.length > 0
     ) {
       container.resolve(ExpressProvider).getExpress()
@@ -533,6 +537,11 @@ export class ProjectRunner {
     if (components.restControllers.length > 0) {
       logger.info(`Starting ${components.restControllers.length} REST controller(s)`)
       runRestControllers(components.restControllers)
+    }
+
+    if (components.mcpServers.length > 0) {
+      logger.info(`Starting ${components.mcpServers.length} MCP server(s)`)
+      runMcpServers(components.mcpServers)
     }
 
     if (components.uiControllers.length > 0) {
@@ -635,6 +644,7 @@ export class ProjectRunner {
     } else if (
       components.uiControllers.length > 0 ||
       components.restControllers.length > 0 ||
+      components.mcpServers.length > 0 ||
       components.voiceControllers.length > 0
     ) {
       shutdown.register({

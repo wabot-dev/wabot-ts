@@ -19,7 +19,7 @@ import { IJwtGuardOptions, JwtGuardMiddleware } from './JwtGuardMiddleware'
  */
 export function jwtGuard(options: IJwtGuardOptions = {}) {
   if (options.cookie == null && options.audience == null) {
-    return function (target: object, propertyKey: string | symbol) {
+    return function (target: object, propertyKey?: string | symbol) {
       middleware(JwtGuardMiddleware)(target, propertyKey)
     }
   }
@@ -31,7 +31,7 @@ export function jwtGuard(options: IJwtGuardOptions = {}) {
     }
   }
 
-  return function (target: object, propertyKey: string | symbol) {
+  return function (target: object, propertyKey?: string | symbol) {
     middleware(ScopedJwtGuardMiddleware)(target, propertyKey)
   }
 }

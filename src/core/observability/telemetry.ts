@@ -80,6 +80,31 @@ export async function withSpan<T>(
     })
 }
 
+const PROPAGATION_KEYS = ['traceparent', 'tracestate', 'baggage'] as const
+
+/**
+ * Run `fn` with the remote trace context found in `carrier` (W3C
+ * `traceparent` / `tracestate` / `baggage` keys, e.g. an MCP request's
+ * `_meta`) as the active context, so spans started inside continue the
+ * caller's trace. A passthrough when OTel is off or the carrier has no
+ * `traceparent`.
+ */
+export async function withPropagatedContext<T>(
+  carrier: Record<string, unknown> | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const otel = api
+  if (!otel || !carrier || typeof carrier.traceparent !== 'string') return fn()
+
+  const fields: Record<string, string> = {}
+  for (const key of PROPAGATION_KEYS) {
+    const value = carrier[key]
+    if (typeof value === 'string') fields[key] = value
+  }
+  const context = otel.propagation.extract(otel.context.active(), fields)
+  return otel.context.with(context, fn)
+}
+
 /** Add attributes to the currently active span (e.g. values known mid-operation). No-op without OTel. */
 export function setSpanAttributes(attributes: SpanAttributes): void {
   if (!api) return

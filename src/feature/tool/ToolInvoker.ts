@@ -9,6 +9,19 @@ import { IToolSchema } from './IToolSchema'
 import { IToolClassInfo, IToolFunctionInfo, ToolMetadataStore } from './ToolMetadataStore'
 import { buildPropertySchema } from './buildParameterSchema'
 
+/**
+ * Outcome of {@link ToolInvoker.invoke}: what the tool returned, or why the
+ * call failed.
+ */
+export interface IToolInvocation {
+  /** True when the arguments were invalid or the tool threw. */
+  isError: boolean
+  /** The model-visible text: the stringified return value or the error description. */
+  text: string
+  /** The value the tool returned (successful calls only). */
+  value?: unknown
+}
+
 /** A tool selector: either the tool class itself or one of its function names. */
 export type IToolRef = IConstructor<any> | string
 
@@ -119,11 +132,47 @@ export class ToolInvoker {
     })
   }
 
-  private async invokeTool(name: string, params: string): Promise<string> {
-    const entry = this.toolClasses
+  /**
+   * Whether `name` is a tool exposed in this context (registered and not
+   * filtered out by allow/deny/forMindset) — i.e. one {@link schema} lists.
+   */
+  has(name: string): boolean {
+    const entry = this.findEntry(name)
+    return !!entry && this.isAllowed(entry.info, entry.fn)
+  }
+
+  /**
+   * Run a tool with already-parsed arguments and report the outcome
+   * structurally, for callers that must tell a failed call from a successful
+   * one (an MCP `tools/call` sets `isError`). Invalid arguments and exceptions
+   * thrown by the tool are failures, never thrown: `text` carries the same
+   * description {@link call} would hand the model. A name that is not
+   * exposed in this context throws — check {@link has} first.
+   */
+  async invoke(name: string, args: unknown): Promise<IToolInvocation> {
+    return withSpan('tool.call', { 'wabot.tool': name }, async () => {
+      addCount('wabot.tool.calls', 1, { tool: name })
+      const entry = this.findEntry(name)
+      if (!entry || !this.isAllowed(entry.info, entry.fn)) {
+        throw new CustomError({
+          httpCode: 400,
+          code: 'FUNCTION_NOT_WHITELISTED',
+          message: `Function '${name}' is not available in this context`,
+        })
+      }
+      return this.execute(entry.fn, args ?? {}, JSON.stringify(args ?? {}))
+    })
+  }
+
+  private findEntry(name: string): { info: IToolClassInfo; fn: IToolFunctionInfo } | undefined {
+    return this.toolClasses
       .map((ctor) => this.metadataStore.getToolClassInfo(ctor))
       .flatMap((info) => info.functions.map((fn) => ({ info, fn })))
       .find((x) => x.fn.name === name)
+  }
+
+  private async invokeTool(name: string, params: string): Promise<string> {
+    const entry = this.findEntry(name)
 
     if (!entry) {
       throw new CustomError({
@@ -141,8 +190,6 @@ export class ToolInvoker {
       })
     }
 
-    const fnMetadata = entry.fn
-
     let paramsObj: any
     try {
       paramsObj = JSON.parse(params)
@@ -157,6 +204,18 @@ export class ToolInvoker {
       return aiResponse
     }
 
+    return (await this.execute(entry.fn, paramsObj, params)).text
+  }
+
+  /** Validate the arguments and run the tool. `rawParams` is only for logs. */
+  private async execute(
+    fnMetadata: IToolFunctionInfo,
+    args: unknown,
+    rawParams: string,
+  ): Promise<IToolInvocation> {
+    const name = fnMetadata.name
+    let paramsObj: any = args
+
     const modelValidationInfo = fnMetadata.argsValidatorsInfo
     if (modelValidationInfo) {
       const validation = validateModel(paramsObj, modelValidationInfo)
@@ -168,10 +227,10 @@ export class ToolInvoker {
           details: this.flattenValidationError(validation.error),
         })
         this.logger.warn(`Function '${name}' received invalid arguments`, {
-          params,
+          params: rawParams,
           errors: validation.error,
         })
-        return aiResponse
+        return { isError: true, text: aiResponse }
       }
       paramsObj = validation.value
     }
@@ -181,9 +240,13 @@ export class ToolInvoker {
 
       const response = await module[name](paramsObj)
       if (!response) {
-        return 'success'
+        return { isError: false, text: 'success', value: response }
       }
-      return await this.functionResponseToString(response)
+      return {
+        isError: false,
+        text: await this.functionResponseToString(response),
+        value: response,
+      }
     } catch (error) {
       const aiResponse = await this.functionErrorToString(error)
       if (error instanceof Error) {
@@ -191,7 +254,7 @@ export class ToolInvoker {
       } else {
         this.logger.error(`Function '${name}' threw a non-Error value`, { error, aiResponse })
       }
-      return aiResponse
+      return { isError: true, text: aiResponse }
     }
   }
 

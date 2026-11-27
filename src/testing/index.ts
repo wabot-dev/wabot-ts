@@ -12,6 +12,7 @@ export * from './conformance/chatAdapterConformanceCases'
 export * from './conformance/audioAdapterConformanceCases'
 
 export * from './restHarness'
+export * from './mcpHarness'
 export * from './uiHarness'
 export * from './asyncHarness'
 export * from './socketHarness'

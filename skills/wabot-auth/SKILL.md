@@ -50,6 +50,8 @@ export class AccountController {
 }
 ```
 
+Put the guard on the class instead of a method to protect every endpoint of the controller (class guards run before method guards). The same works for `@apiKeyGuard()`, and it is how an `@mcpServer` is protected (see `wabot-mcp`).
+
 `@jwtGuard()` reads `Authorization: Bearer <token>` or, failing that, the auth cookie (`JWT_COOKIE_NAME`, default `wabot_jwt`), verifies it with `JwtConfig` (env-driven, see below), and calls `auth.assign(payload)`.
 
 ### Several kinds of user in one browser
@@ -201,7 +203,7 @@ Set `WABOT_API_KEY` and `WABOT_LLM_URL` to point `RemoteApiKeyRepository` at you
 
 - Always type `Auth<D>` with your session shape. `auth.require()` returns the typed value.
 - A guard runs once per request/connection. Don't reassign manually — use `override(...)` only on token refresh.
-- `@jwtGuard()` and `@apiKeyGuard()` work on REST endpoints; their `*HandshakeGuard()` variants work on socket controllers. Don't mix them up.
+- `@jwtGuard()` and `@apiKeyGuard()` work on REST endpoints and controllers and on `@mcpServer` classes; their `*HandshakeGuard()` variants work on socket controllers. Don't mix them up.
 - Never log `auth.require()` results — they may contain PII or token claims. Use a redacted view.
 - If you need a custom guard, implement `IMiddleware` (REST) or `IHandshakeMiddleware` (socket) and wire it with `@middleware(...)` / `@handshakeMiddlewares([...])`.
 

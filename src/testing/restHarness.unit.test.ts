@@ -42,12 +42,30 @@ class ItemsController {
   }
 }
 
+// A guard on the class protects every endpoint; method guards run after it.
+@restController('/api/admin')
+@jwtGuard()
+class AdminController {
+  constructor(private auth: Auth<{ userId: string }>) {}
+
+  @onGet('/whoami')
+  async whoami() {
+    return { userId: this.auth.require().userId }
+  }
+
+  @onGet('/keys')
+  @apiKeyGuard()
+  async keys() {
+    return { ok: true }
+  }
+}
+
 const apiKeys = new TestApiKeyRepository<{ userId: string }>()
 let harness: RestHarness
 
 test.before(async () => {
   harness = await createRestHarness({
-    controllers: [ItemsController],
+    controllers: [ItemsController, AdminController],
     jwt: true,
     register: [[ApiKeyRepository, apiKeys]],
   })
@@ -103,4 +121,22 @@ test('apiKeyGuard works against the in-RAM TestApiKeyRepository', async () => {
     headers: { Authorization: 'Api-Key sk_invalid' },
   })
   assert.equal(bad.status, 401)
+})
+
+test('a guard on the controller class protects every endpoint', async () => {
+  assert.equal((await harness.request('GET', '/api/admin/whoami')).status, 401)
+
+  const ok = await harness.as({ userId: 'u3' }).request('GET', '/api/admin/whoami')
+  assert.equal(ok.status, 200)
+  assert.deepEqual(ok.body, { userId: 'u3' })
+})
+
+test('class guards run before method guards', async () => {
+  const secret = await apiKeys.addKey({ userId: 'u4' })
+  // The api key alone does not pass the class-level jwtGuard.
+  const res = await harness.request('GET', '/api/admin/keys', {
+    headers: { Authorization: `Api-Key ${secret}` },
+  })
+  assert.equal(res.status, 401)
+  assert.match(res.body.error.message, /token/i)
 })

@@ -74,6 +74,29 @@ export class HelloController {
   }
 }
 `,
+  'src/GreetingMcpServer.ts': `
+import { description, isString, mcpServer, tools } from '@wabot-dev/framework'
+import { Greeting } from './Greeting'
+
+export class GreetArgs {
+  @isString()
+  @description('Name to greet')
+  name!: string
+}
+
+@tools()
+export class GreetingTools {
+  constructor(private greeting: Greeting) {}
+
+  @description('Greet someone by name')
+  greet(args: GreetArgs) {
+    return this.greeting.text(args.name)
+  }
+}
+
+@mcpServer({ name: 'greeter', tools: [GreetingTools] })
+export class GreetingMcpServer {}
+`,
   'src/PageController.tsx': `
 import { uiController, view, isString } from '@wabot-dev/framework'
 
@@ -184,6 +207,32 @@ test.describe('build empaquetado', () => {
 
     assert.equal(res.status, 200, serverOutput)
     assert.deepEqual(await res.json(), { controller: 'HelloController', service: 'Greeting' })
+  })
+
+  test('sirve un @mcpServer descubierto por el runner', async () => {
+    const meta = {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      'io.modelcontextprotocol/clientCapabilities': {},
+    }
+    const res = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'MCP-Protocol-Version': '2026-07-28',
+        'Mcp-Method': 'tools/call',
+        'Mcp-Name': 'greet',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'greet', arguments: { name: 'ana' }, _meta: meta },
+      }),
+    })
+
+    assert.equal(res.status, 200, serverOutput)
+    const body = await res.json()
+    assert.deepEqual(body.result.content, [{ type: 'text', text: 'hola ana' }])
   })
 
   test('entrega el DTO a una vista', async () => {

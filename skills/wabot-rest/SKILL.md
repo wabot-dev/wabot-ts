@@ -1,6 +1,6 @@
 ---
 name: wabot-rest
-description: Use when exposing HTTP endpoints from a Wabot app. Covers @restController, @onGet / @onPost / @onPut / @onDelete, @middleware and IMiddleware, @rateLimit (fixed-window, 429 + rate-limit headers), the EXPRESS_REQ / EXPRESS_RES tokens, the RestRequest base for raw-request access, and RestHarness for tests. Argument validation is shared with wabot-validation. For Socket.IO namespaces see wabot-socket.
+description: Use when exposing HTTP endpoints from a Wabot app. Covers @restController, @onGet / @onPost / @onPut / @onDelete, @middleware and IMiddleware (per endpoint or on the whole class), @rateLimit (fixed-window, 429 + rate-limit headers), the EXPRESS_REQ / EXPRESS_RES tokens, the RestRequest base for raw-request access, and RestHarness for tests. Argument validation is shared with wabot-validation. For Socket.IO namespaces see wabot-socket.
 ---
 
 # REST controllers
@@ -85,6 +85,25 @@ class ApiController {
 ```
 
 Multiple `@middleware(X)` decorations run in declaration order. Middlewares are resolved out of the request's child container, so per-request injectables (e.g. `Auth`) work.
+
+`@middleware`, `@jwtGuard`, `@apiKeyGuard` and `@rateLimit` also go **on the class**: there they run for every endpoint of the controller, before the method-level ones.
+
+```typescript
+@restController('/admin')
+@jwtGuard({ audience: 'admin' }) // every endpoint below
+class AdminController {
+  @onGet('/users')
+  async users() {
+    /* ... */
+  }
+
+  @onPost('/purge')
+  @rateLimit({ limit: 1, windowSeconds: 60 }) // runs after the class guard
+  async purge() {
+    /* ... */
+  }
+}
+```
 
 ### Rate limiting
 

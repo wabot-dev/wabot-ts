@@ -1,6 +1,6 @@
 ---
 name: wabot-testing
-description: Use when writing or debugging tests for a Wabot project — deterministic unit tests for chatbots (mindsets + tools), chat controllers, REST controllers, async commands/cron, validation models and repositories, plus real-LLM evals. Covers the '@wabot-dev/framework/testing' entrypoint, ChatBotHarness, ChatControllerHarness, AgentHarness, MockChatAdapter, RestHarness, AsyncHarness, UiHarness, SocketHarness, LlmJudge, useMemoryRepositories, TestJwt/TestApiKeyRepository, fixtures, and the .unit.test.ts / .eval.test.ts conventions.
+description: Use when writing or debugging tests for a Wabot project — deterministic unit tests for chatbots (mindsets + tools), chat controllers, REST controllers, async commands/cron, validation models and repositories, plus real-LLM evals. Covers the '@wabot-dev/framework/testing' entrypoint, ChatBotHarness, ChatControllerHarness, AgentHarness, MockChatAdapter, RestHarness, McpHarness, AsyncHarness, UiHarness, SocketHarness, LlmJudge, useMemoryRepositories, TestJwt/TestApiKeyRepository, fixtures, and the .unit.test.ts / .eval.test.ts conventions.
 ---
 
 # Testing Wabot projects
@@ -177,6 +177,17 @@ test('auth paths', async () => {
 - `harness.request(method, path, { body?, headers?, query? })` → `{ status, body, headers }` (body JSON-parsed when possible). Invalid request models come back as real `400`s.
 - `harness.jwt` (a `TestJwt`): `.sign(authInfo)` and `.signInvalid()` (wrong secret — for 401 tests). Standalone: `setupTestJwt({ secret?, accessExpirationSeconds? })`.
 - `harness.url` exposes the base URL if you need raw `fetch`/socket clients.
+
+## MCP server tests — `McpHarness`
+
+`createMcpHarness({ servers, jwt?, register?, clientInfo? })` mounts `@mcpServer` classes on a private ephemeral-port server and speaks MCP 2026-07-28 for you (required `_meta` and mirrored headers). `listTools()`, `callTool(name, args)` and `discover()` return results and throw `McpHarnessError` on JSON-RPC errors; `request(method, params, options)` / `raw(body, options)` return `{ status, body, headers }` for protocol assertions. `harness.as(authInfo)` sends a signed Bearer token through the real `@jwtGuard`; `harness.withHeaders({ Authorization: 'Api-Key …' })` for API keys. `harness.endpoint` is the URL for a real MCP client. Details in `wabot-mcp`.
+
+```typescript
+const mcp = await createMcpHarness({ servers: [ShopMcpServer], jwt: true })
+const result = await mcp.as({ userId: 'u1' }).callTool('findOrder', { id: 'A-1041' })
+assert.equal(result.isError, undefined)
+await mcp.close()
+```
 
 ## Socket tests — `SocketHarness`
 

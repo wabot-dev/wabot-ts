@@ -145,3 +145,42 @@ test('the same class listed twice is not a false conflict', () => {
     ['add'],
   )
 })
+
+@tools()
+class FlakyTools {
+  @description('Always fails')
+  explode() {
+    throw new Error('boom')
+  }
+}
+
+test('invoke() returns the value and its model-visible text on success', async () => {
+  const result = await makeInvoker().invoke('add', { a: 2, b: 3 })
+  assert.deepEqual(result, { isError: false, text: '5', value: 5 })
+})
+
+test('invoke() reports invalid arguments as an error result instead of throwing', async () => {
+  const result = await makeInvoker().invoke('add', { a: 'two', b: 3 })
+  assert.equal(result.isError, true)
+  assert.equal(JSON.parse(result.text).error, 'INVALID_ARGUMENTS')
+})
+
+test('invoke() reports an exception thrown by the tool as an error result', async () => {
+  const invoker = new ToolInvoker(
+    [FlakyTools],
+    container as unknown as Container,
+    container.resolve(ToolMetadataStore),
+    container.resolve(DescriptionMetadataStore),
+  )
+  const result = await invoker.invoke('explode', {})
+  assert.equal(result.isError, true)
+  assert.match(result.text, /boom/)
+})
+
+test('has() and invoke() honor allow/deny', async () => {
+  const invoker = makeInvoker({ deny: ['reset'] })
+  assert.equal(invoker.has('add'), true)
+  assert.equal(invoker.has('reset'), false)
+  assert.equal(invoker.has('missing'), false)
+  await assert.rejects(() => invoker.invoke('reset', {}), /not available/)
+})

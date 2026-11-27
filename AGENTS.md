@@ -92,7 +92,8 @@ export function myDecorator(config: IConfig) {
 - `ValidationMetadataStore` - Property validators per model class
 - `ControllerMetadataStore` - Chat controllers and channel mappings
 - `ChatBotMetadataStore` - ChatBot instances with mindsets
-- `RestControllerMetadataStore` - REST endpoints and methods
+- `RestControllerMetadataStore` - REST endpoints and methods (and class-level middlewares, shared with MCP servers)
+- `McpServerMetadataStore` - `@mcpServer` classes (MCP 2026-07-28 over Streamable HTTP, `src/feature/mcp`)
 - `AsyncMetadataStore` - Commands, handlers, cron jobs
 - `MindsetMetadataStore` - Mindset modules and tools
 - `DescriptionMetadataStore` - Property/method descriptions for AI tools
@@ -504,6 +505,10 @@ runCommandHandlers([SendNotificationHandler])
 // Cron handlers
 import { runCronHandlers } from '@/feature/async'
 runCronHandlers([DailyCleanupHandler])
+
+// MCP servers (expose @tools classes to MCP clients)
+import { runMcpServers } from '@/feature/mcp'
+runMcpServers([ShopMcpServer])
 ```
 
 ## Path Aliases

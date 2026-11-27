@@ -11,7 +11,9 @@ export class DescriptionMetadataStore {
     if (!ctorDescriptions) {
       this.descriptions.set(metadata.constructor, (ctorDescriptions = []))
     }
-    ctorDescriptions.unshift(metadata)
+    // Members are decorated in declaration order; keep it, so tools and
+    // their parameters reach the model (and MCP clients) as written.
+    ctorDescriptions.push(metadata)
   }
 
   getModelDescriptions(model: IConstructor<any>) {
