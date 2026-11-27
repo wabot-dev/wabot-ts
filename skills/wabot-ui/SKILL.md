@@ -76,7 +76,7 @@ export class BoardController {
 
 ## Middlewares / guards
 
-Same `IMiddleware` contract as REST (see `wabot-rest-socket` / `wabot-auth`).
+Same `IMiddleware` contract as REST (see `wabot-rest` / `wabot-auth`).
 
 ```tsx
 import { injectable, type IMiddleware } from '@wabot-dev/framework'

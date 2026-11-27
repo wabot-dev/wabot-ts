@@ -16,10 +16,10 @@ import {
   chatController,
   cmd,
   socket,
-  telegram,
   whatsApp,
   type IReceivedMessage,
 } from '@wabot-dev/framework'
+import { telegram } from '@wabot-dev/framework/telegram' // needs `npm install grammy`
 import { PixelMindset } from './mindset/PixelMindset'
 
 @chatController()
@@ -39,6 +39,27 @@ export class PixelChatController {
 ```
 
 Channel decorators stack: each one registers the same method on a different transport. The runner instantiates a channel per registration.
+
+## Integrations with their own SDK — subpath import + install
+
+Integrations backed by a third-party SDK are **not** exported from `@wabot-dev/framework`. Each has its own entry point, and its SDK is an optional peer dependency the app installs only if it uses it. That keeps unused SDKs out of `node_modules`, out of the production bundle and out of startup time.
+
+| Integration                                                                   | Import from                       | Install               |
+| ----------------------------------------------------------------------------- | --------------------------------- | --------------------- |
+| `@telegram`, `TelegramChannel`                                                | `@wabot-dev/framework/telegram`   | `grammy`              |
+| `@slack`, `SlackChannel`                                                      | `@wabot-dev/framework/slack`      | `@slack/bolt`         |
+| `@hubspot`, `HubSpotChannel`                                                  | `@wabot-dev/framework/hubspot`    | `@hubspot/api-client` |
+| `@wasender`, `WasenderChannel`                                                | `@wabot-dev/framework/wasender`   | `wasenderapi`         |
+| `OpenaiChatAdapter`, `OpenaiAudioTranscriber`, `OpenaiAudioSpeechSynthesizer` | `@wabot-dev/framework/openai`     | `openai`              |
+| `AnthropicChatAdapter`                                                        | `@wabot-dev/framework/anthropic`  | `@anthropic-ai/sdk`   |
+| `GoogleChatAdapter`                                                           | `@wabot-dev/framework/google`     | `@google/genai`       |
+| `OpenRouterChatAdapter`                                                       | `@wabot-dev/framework/openrouter` | `@openrouter/sdk`     |
+| `DeepSeekChatAdapter`                                                         | `@wabot-dev/framework/deepseek`   | `openai`              |
+| `XAIChatAdapter`                                                              | `@wabot-dev/framework/xai`        | `openai`              |
+
+Everything else stays in the root entry, with no extra install: `@cmd`, `@socket`, `@whatsApp` (Cloud API), `@kapso`, the voice channels and `WabotChatAdapter`.
+
+Importing a subpath whose SDK is missing fails at startup with Node's `Cannot find package '<sdk>'`.
 
 `@chatController()` takes no arguments today — `IchatControllerConfig` is currently empty. It applies `@injectable()`.
 
@@ -102,14 +123,15 @@ Inside a chat handler, these tokens are available in the child container:
 
 ## Chat adapters (providers)
 
-Each LLM provider has a `@chatAdapter({ provider: 'name' })` class implementing `IChatAdapter.nextItems`. The framework ships adapters for `openai`, `anthropic`, `google`, `openrouter`, `deepseek`, and `wabot`.
+Each LLM provider has a `@chatAdapter({ provider: 'name' })` class implementing `IChatAdapter.nextItems`. The framework ships adapters for `openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `xai`, and `wabot`. All but `wabot` live in their own subpath and need their SDK installed (see the table above).
 
-The project runner registers adapters automatically based on env keys (`OPENAI_API_KEY` → OpenAI, etc.). To override, pass `chatAdapters: [...]` to `run({ chatAdapters: [MyAdapter, OpenaiChatAdapter] })`.
+The project runner registers adapters automatically based on env keys (`OPENAI_API_KEY` → OpenAI, `ANTHROPIC_API_KEY` → Anthropic, `GOOGLE_API_KEY` → Google, `OPENROUTER_API_KEY` → OpenRouter), loading each adapter lazily — no import needed, only `npm install` of the provider's SDK. A key set without its SDK installed stops startup with an error naming the package to install. To override, pass `chatAdapters: [...]` to `run({ chatAdapters: [MyAdapter, OpenaiChatAdapter] })`.
 
 To call them manually (outside the runner):
 
 ```typescript
-import { runChatAdapters, OpenaiChatAdapter } from '@wabot-dev/framework'
+import { runChatAdapters } from '@wabot-dev/framework'
+import { OpenaiChatAdapter } from '@wabot-dev/framework/openai'
 runChatAdapters([OpenaiChatAdapter])
 ```
 

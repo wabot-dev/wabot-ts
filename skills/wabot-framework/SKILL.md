@@ -25,7 +25,24 @@ if (process.env.WABOT_BUNDLED !== '1') {
 - `WABOT_BUNDLED=1` is set in production by `npm start` after `npm run build` produces `dist/entry.js` (bundled by `@wabot-dev/framework/dist/build/build.js`). In that mode you must not call `run()` at import time — the bundled entry calls it.
 - If `DATABASE_URL` is set to `postgres://…` the runner selects the Postgres backend (repositories, locker, idempotency, rate limiter, audit, transactions). Otherwise it selects the in-memory equivalents. Repositories — the framework's own included — resolve through the active adapter, so there is no manual `container.registerType(ChatRepository, …)` to write.
 
-`IProjectRunnerConfig` fields: `directories?`, `exclude?`, `connectionString?`, `chatAdapters?` (override auto-detect by env keys: `OPENAI_API_KEY` → OpenAI, `OPENROUTER_API_KEY` → OpenRouter, `ANTHROPIC_API_KEY` → Anthropic, `GOOGLE_API_KEY` → Google), `preloaded?` (used by the bundled output — skip filesystem scan).
+`IProjectRunnerConfig` fields: `directories?`, `exclude?`, `connectionString?`, `chatAdapters?` (override auto-detect by env keys: `OPENAI_API_KEY` → OpenAI, `OPENROUTER_API_KEY` → OpenRouter, `ANTHROPIC_API_KEY` → Anthropic, `GOOGLE_API_KEY` → Google — each also needs its SDK installed, see below), `preloaded?` (used by the bundled output — skip filesystem scan).
+
+## Entry points and what to install
+
+| Import from                          | Contains                                                                                                                                                             |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@wabot-dev/framework`               | Everything that needs no third-party SDK: core, DI, validation, persistence, REST, sockets, async, auth, `@cmd` / `@socket` / `@whatsApp` / `@kapso` channels, voice |
+| `@wabot-dev/framework/testing`       | Harnesses, mocks, `LlmJudge` (see `wabot-testing`)                                                                                                                   |
+| `@wabot-dev/framework/ui`            | Views, islands, JSX runtime (see `wabot-ui`)                                                                                                                         |
+| `@wabot-dev/framework/<integration>` | One per SDK-backed integration: `telegram`, `slack`, `hubspot`, `wasender`, `openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `xai`                         |
+
+An integration's SDK is an optional dependency: the app installs it only if it uses that integration (`npm install grammy` for Telegram, `npm install @openrouter/sdk` for OpenRouter, …; the full table is in `wabot-chat`). Importing a subpath without its SDK fails at startup with `Cannot find package '<sdk>'`; setting a provider's API key without its SDK stops the runner with an error naming the package.
+
+The app also owns its tooling as devDependencies — the framework does not install it: `typescript` (^7) and `@yucacodes/ts` (^0.2, the dev runtime; 0.1 does not support TypeScript 7), `esbuild` (`npm run build`), `@types/node`, and `socket.io-client` only to use the socket test harness. Keep them in `devDependencies` so `npm ci --omit=dev` leaves them out of production.
+
+## Production build
+
+`npm run build` bundles the app and the framework into one `dist/entry.js` (plus `dist/ui/` when there are islands). Only `pg` stays outside the bundle by default (`external` in `wabot.build.json` or `package.json#wabot` adds more). So the production image needs `dist/`, `package.json` and the production `node_modules` (`npm ci --omit=dev`) — never the sources or the dev tooling. The template's `Dockerfile` does this in stages: build with every dependency, install production dependencies apart, copy both into a slim runtime that runs `node dist/entry.js` with `WABOT_BUNDLED=1`.
 
 ## Scripts (from `@wabot-dev/template`)
 
@@ -66,7 +83,8 @@ Load the skill that matches the task:
 | Define bot behavior, modules, models                                                             | `wabot-mindset`     |
 | Dev-facing agents, typed/yes-no answers, orders, tool sharing & gating, mindset→agent delegation | `wabot-agents`      |
 | Receive chat messages, configure channels (cmd, socket, telegram, whatsapp)                      | `wabot-chat`        |
-| Expose REST endpoints or Socket.IO namespaces                                                    | `wabot-rest-socket` |
+| Expose REST endpoints                                                                            | `wabot-rest`        |
+| Expose Socket.IO namespaces with custom realtime events                                          | `wabot-socket`      |
 | Server-render web pages, forms, and interactive islands                                          | `wabot-ui`          |
 | Background commands, cron schedules, DB transactions                                             | `wabot-async`       |
 | Protect endpoints/sockets with JWT or API key                                                    | `wabot-auth`        |
@@ -75,7 +93,7 @@ Load the skill that matches the task:
 
 ## Hard rules
 
-- All decorators and helpers ship from a single package: `@wabot-dev/framework`. Never import from internal paths.
+- Import only from the package's public entry points (table above): `@wabot-dev/framework`, `/testing`, `/ui` and the integration subpaths. Never import from internal paths (`@wabot-dev/framework/dist/...`).
 - Code identifiers are in English; user-facing text (mindset prompts, docs) may be in Spanish or the bot's chosen language.
 - Decorators run as **side effects** on import. The project runner relies on this. Do not lazy-load files that contain decorators behind conditional branches.
 - Never invent decorators or types not present in the framework source. If a need is not covered, write a plain class with `@injectable()`/`@singleton()` and inject it.
