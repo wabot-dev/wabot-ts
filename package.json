@@ -83,14 +83,14 @@
     "LICENSE.md"
   ],
   "scripts": {
-    "build": "rollup --config rollup.config.ts --configPlugin typescript",
+    "build": "rollup --config rollup.config.ts",
     "test:units": "node --import @yucacodes/ts  --test './src/**/*.unit.test.ts'",
     "test:integration": "node --import @yucacodes/ts --import ./env.mjs  --test './src/**/*.integration.test.ts'",
     "test:multiprocess": "node --import @yucacodes/ts --import ./env.mjs  --test './src/**/*.multiprocess.test.ts'",
     "test:bundle": "node --import @yucacodes/ts --test './src/**/*.bundle.test.ts'",
     "fmt": "prettier --write .",
     "fmt:check": "prettier --check .",
-    "types:check": "tsc --noEmit"
+    "types:check": "node node_modules/typescript/bin/tsc --noEmit"
   },
   "devDependencies": {
     "@opentelemetry/api": "^1.9.1",
@@ -101,10 +101,11 @@
     "@rollup/plugin-commonjs": "28.0.3",
     "@rollup/plugin-json": "6.1.0",
     "@rollup/plugin-node-resolve": "16.0.1",
-    "@rollup/plugin-typescript": "12.1.2",
     "@types/ws": "^8.5.10",
+    "@typescript/typescript6": "^6.0.2",
     "rollup": "^4.60.0",
-    "rollup-plugin-dts": "^6.1.1"
+    "rollup-plugin-dts": "^6.1.1",
+    "typescript": "^7.0.2"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^0.60.0",
@@ -121,7 +122,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "22.14.1",
     "@types/pg": "^8.11.14",
-    "@yucacodes/ts": "^0.1.0",
+    "@yucacodes/ts": "^0.2.0",
     "big.js": "^7.0.1",
     "body-parser": "^2.4.0",
     "cron-parser": "^5.4.0",
@@ -143,7 +144,7 @@
     "socket.io-client": "^4.8.1",
     "tslib": "^2.8.1",
     "tsyringe": "^4.9.1",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.2",
     "uuid": "^14.0.0",
     "wasenderapi": "^0.1.5",
     "ws": "^8.18.0"

@@ -16,8 +16,8 @@ npm run test:multiprocess       # Multiprocess tests
 npm run test:bundle             # Bundles and runs a sample app (requires npm run build)
 
 # Building
-npm run build                   # Build with Rollup + tsup
-npm run types:check             # Type check without emitting
+npm run build                   # Build with Rollup (sources emitted by TypeScript 7's tsc)
+npm run types:check             # Type check with TypeScript 7 (see "TypeScript 7 toolchain")
 
 # Code Quality
 npm run fmt                     # Format with Prettier
@@ -594,7 +594,15 @@ The built framework (`dist/`) must run under both **Node.js** and **Bun**. The f
 - **Do not use Node-only APIs that lack a Bun equivalent.** Avoid `node:cluster`, `node:v8`, `node:inspector`, `node:trace_events`, `node:domain`, native `.node` addons, and `pg-native`. The Node APIs used today (`node:crypto`, `node:async_hooks`, `node:http`, `node:fs`, `node:path`, `node:readline`, `Buffer`, `process.env/cwd/exit/hrtime/stdin/stdout`, `setTimeout`/`setInterval`) are all supported by Bun's Node compat layer.
 - **Test-only imports (`node:test`, `node:assert`, `node:child_process`) are allowed only in files that are NOT exported from `src/index.ts` or `src/testing/index.ts`** (e.g. `*.test.ts`, `__tests__/`, `testAsync.ts`, `testChatAdapter.ts`, `testAsyncHelpers.ts`, `pg-async-test-*.ts`). These must never reach `dist/` — note that `src/testing/` DOES ship to dist, so it must stay free of them.
 
-**Decorator stack note:** the framework relies on `tsyringe` + `reflect-metadata` with `experimentalDecorators` and `emitDecoratorMetadata`. Metadata is emitted at build time by Rollup's TS plugin, so consumers running Bun only need `reflect-metadata` imported at app entry — same as Node.
+**Decorator stack note:** the framework relies on `tsyringe` + `reflect-metadata` with `experimentalDecorators` and `emitDecoratorMetadata`. Metadata is emitted at build time by `tsc` (see below), so consumers running Bun only need `reflect-metadata` imported at app entry — same as Node.
+
+**TypeScript 7 toolchain:** TypeScript 7 (the native compiler) ships `tsc` but no JavaScript compiler API, so nothing here imports `typescript` at runtime:
+
+- `rollup.config.ts` emits the sources once with `tsc --noCheck --importHelpers` (its `tsc-emit` plugin) and Rollup bundles that output; `@rollup/plugin-typescript` cannot run on TypeScript 7. Node ≥ 22.18 loads the `.ts` config natively, hence `.nvmrc` 22.22.
+- `rollup-plugin-dts` still needs the TypeScript 6 API, which it takes from the `@typescript/typescript6` dev dependency.
+- `npm run types:check` runs `node_modules/typescript/bin/tsc` by path: `@typescript/typescript6` installs an aliased TypeScript 6 (`@typescript/old`) whose `tsc` bin wins the `node_modules/.bin/tsc` link ([npm/cli#9868](https://github.com/npm/cli/issues/9868)), so a bare `tsc` runs TypeScript 6 in this repo.
+- `src/build/build.ts` (the app build, shipped as `dist/build/build.js`) runs the app's own `tsc` through `node:child_process` for the decorator metadata pass. It is a CLI, not library code reachable from `src/index.ts`.
+- The dev/test loader `@yucacodes/ts` ≥ 0.2 detects TypeScript 7 and emits the project with `tsc --noCheck` into `node_modules/.cache/yts`, shared by every `node --test` worker.
 
 ## Documentation
 
