@@ -105,6 +105,8 @@ Middlewares run before the handler; if one sends a response, the handler is skip
 
 Only islands ship JS and hydrate; the rest of the page is static SSR HTML. An island **must** be the default export of a `*.island.tsx` file so the bundler can give it a stable id.
 
+> Interactive views for MCP clients (Claude, ChatGPT) are **widgets**, not islands: `defineWidget` in a `*.widget.tsx` file, rendered by the host next to a tool result. See `wabot-mcp`.
+
 ```tsx
 // Counter.island.tsx
 import { island, useSignal } from '@wabot-dev/framework/ui'

@@ -8,10 +8,10 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { jwtGuard } from '@/addon/auth'
 import { Auth } from '@/core/auth'
 import { description } from '@/core/description'
-import { isNumber } from '@/core/validation'
-import { tools } from '@/feature/tool'
+import { isNumber, isString } from '@/core/validation'
+import { toolOptions, tools } from '@/feature/tool'
 import { createMcpHarness, McpHarness } from '@/testing'
-import { mcpServer } from '.'
+import { mcpPrompt, mcpResource, mcpResourceTemplate, mcpServer, McpRequestContext } from '.'
 
 class MultiplyArgs {
   @isNumber()
@@ -23,13 +23,45 @@ class MultiplyArgs {
   b: number = 0
 }
 
+class Product {
+  @isNumber()
+  @description('product of the factors')
+  value: number = 0
+}
+
+class SquareUri {
+  @isNumber()
+  n: number = 0
+}
+
+class ExplainArgs {
+  @isString()
+  @description('topic to explain')
+  topic: string = ''
+}
+
 @tools()
 class CalcTools {
-  constructor(private auth: Auth<{ userId: string }>) {}
+  constructor(
+    private auth: Auth<{ userId: string }>,
+    private request: McpRequestContext,
+  ) {}
 
   @description('Multiply two numbers')
   multiply(args: MultiplyArgs) {
     return args.a * args.b
+  }
+
+  @description('Multiply two numbers, structured')
+  @toolOptions({ readOnly: true, returns: Product })
+  product(args: MultiplyArgs) {
+    return { value: args.a * args.b }
+  }
+
+  @description('Count to three, reporting progress')
+  async count() {
+    for (let i = 1; i <= 3; i++) this.request.progress(i, { total: 3 })
+    return 'done'
   }
 
   @description('Return the caller')
@@ -45,7 +77,22 @@ class CalcTools {
   instructions: 'Math helpers.',
   tools: [CalcTools],
 })
-class CalcMcpServer {}
+class CalcMcpServer {
+  @mcpResource({ uri: 'calc://constants', description: 'Useful constants' })
+  constants() {
+    return { pi: 3.14159 }
+  }
+
+  @mcpResourceTemplate({ uriTemplate: 'calc://square/{n}' })
+  square(params: SquareUri) {
+    return String(params.n * params.n)
+  }
+
+  @mcpPrompt({ description: 'Explain a math topic' })
+  explain(args: ExplainArgs) {
+    return `Explain ${args.topic} simply`
+  }
+}
 
 @mcpServer({ path: '/secure-mcp', name: 'secure-calc', tools: [CalcTools] })
 @jwtGuard()
@@ -87,7 +134,7 @@ test('the SDK client pinned to 2026-07-28 connects, lists and calls tools', asyn
     const { tools } = await client.listTools()
     assert.deepEqual(
       tools.map((t) => t.name),
-      ['multiply', 'whoAmI'],
+      ['multiply', 'product', 'count', 'whoAmI'],
     )
 
     const result = await client.callTool({ name: 'multiply', arguments: { a: 6, b: 7 } })
@@ -98,6 +145,42 @@ test('the SDK client pinned to 2026-07-28 connects, lists and calls tools', asyn
     assert.equal(invalid.isError, true)
 
     await assert.rejects(() => client.callTool({ name: 'nope', arguments: {} }))
+  } finally {
+    await client.close()
+  }
+})
+
+test('the SDK client reads structured output, progress, resources and prompts', async () => {
+  const client = await connect('/mcp', { pin: '2026-07-28' })
+  try {
+    const structured = await client.callTool({ name: 'product', arguments: { a: 3, b: 4 } })
+    assert.deepEqual(structured.structuredContent, { value: 12 })
+
+    const progress: number[] = []
+    const counted = await client.callTool(
+      { name: 'count', arguments: {} },
+      { onprogress: (p: { progress: number }) => progress.push(p.progress) },
+    )
+    assert.deepEqual(counted.content, [{ type: 'text', text: 'done' }])
+    assert.deepEqual(progress, [1, 2, 3])
+
+    const { resources } = await client.listResources()
+    assert.deepEqual(
+      resources.map((r) => r.uri),
+      ['calc://constants'],
+    )
+    const { resourceTemplates } = await client.listResourceTemplates()
+    assert.equal(resourceTemplates[0]!.uriTemplate, 'calc://square/{n}')
+    const square = await client.readResource({ uri: 'calc://square/9' })
+    assert.equal((square.contents[0] as { text: string }).text, '81')
+    await assert.rejects(() => client.readResource({ uri: 'calc://nope' }))
+
+    const { prompts } = await client.listPrompts()
+    assert.equal(prompts[0]!.name, 'explain')
+    const prompt = await client.getPrompt({ name: 'explain', arguments: { topic: 'limits' } })
+    assert.deepEqual(prompt.messages, [
+      { role: 'user', content: { type: 'text', text: 'Explain limits simply' } },
+    ])
   } finally {
     await client.close()
   }

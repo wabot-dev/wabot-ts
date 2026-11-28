@@ -80,6 +80,7 @@ export interface IMcpToolAnnotations {
 export interface IMcpTool {
   name: string
   title?: string
+  icons?: IMcpIcon[]
   description?: string
   inputSchema: { type: 'object'; [key: string]: unknown }
   outputSchema?: Record<string, unknown>
@@ -87,12 +88,80 @@ export interface IMcpTool {
   _meta?: Record<string, unknown>
 }
 
+/** Hints for the client about who a piece of content is for. */
+export interface IMcpAnnotations {
+  audience?: ('user' | 'assistant')[]
+  /** 0 (optional) to 1 (effectively required). */
+  priority?: number
+  /** ISO 8601 timestamp. */
+  lastModified?: string
+}
+
+export interface IMcpIcon {
+  src: string
+  mimeType?: string
+  sizes?: string[]
+  theme?: 'light' | 'dark'
+}
+
 export interface IMcpTextContent {
   type: 'text'
   text: string
+  annotations?: IMcpAnnotations
 }
 
-export type IMcpContentBlock = IMcpTextContent
+export interface IMcpImageContent {
+  type: 'image'
+  /** Base64-encoded bytes. */
+  data: string
+  mimeType: string
+  annotations?: IMcpAnnotations
+}
+
+export interface IMcpAudioContent {
+  type: 'audio'
+  /** Base64-encoded bytes. */
+  data: string
+  mimeType: string
+  annotations?: IMcpAnnotations
+}
+
+export interface IMcpResourceLink {
+  type: 'resource_link'
+  uri: string
+  name: string
+  title?: string
+  description?: string
+  mimeType?: string
+  size?: number
+  annotations?: IMcpAnnotations
+}
+
+export interface IMcpTextResourceContents {
+  uri: string
+  mimeType?: string
+  text: string
+  _meta?: Record<string, unknown>
+}
+
+export interface IMcpBlobResourceContents {
+  uri: string
+  mimeType?: string
+  /** Base64-encoded bytes. */
+  blob: string
+  _meta?: Record<string, unknown>
+}
+
+export type IMcpResourceContents = IMcpTextResourceContents | IMcpBlobResourceContents
+
+export interface IMcpEmbeddedResource {
+  type: 'resource'
+  resource: IMcpResourceContents
+  annotations?: IMcpAnnotations
+}
+
+export type IMcpContentBlock =
+  IMcpTextContent | IMcpImageContent | IMcpAudioContent | IMcpResourceLink | IMcpEmbeddedResource
 
 /** Fields every result carries in this revision. */
 export interface IMcpResult {
@@ -122,6 +191,79 @@ export interface IMcpCallToolResult extends IMcpResult {
   content: IMcpContentBlock[]
   structuredContent?: unknown
   isError?: boolean
+}
+
+/** A fixed resource as `resources/list` describes it. */
+export interface IMcpResource {
+  uri: string
+  name: string
+  title?: string
+  description?: string
+  mimeType?: string
+  /** Size of the raw contents in bytes, if known. */
+  size?: number
+  annotations?: IMcpAnnotations
+  icons?: IMcpIcon[]
+  _meta?: Record<string, unknown>
+}
+
+/** A parameterized resource as `resources/templates/list` describes it. */
+export interface IMcpResourceTemplate {
+  /** RFC 6570 URI template. */
+  uriTemplate: string
+  name: string
+  title?: string
+  description?: string
+  mimeType?: string
+  annotations?: IMcpAnnotations
+  icons?: IMcpIcon[]
+  _meta?: Record<string, unknown>
+}
+
+export interface IMcpPromptArgument {
+  name: string
+  title?: string
+  description?: string
+  required?: boolean
+}
+
+/** A prompt as `prompts/list` describes it. */
+export interface IMcpPrompt {
+  name: string
+  title?: string
+  description?: string
+  icons?: IMcpIcon[]
+  arguments?: IMcpPromptArgument[]
+  _meta?: Record<string, unknown>
+}
+
+export interface IMcpPromptMessage {
+  role: 'user' | 'assistant'
+  content: IMcpContentBlock
+}
+
+export interface IMcpListResourcesResult extends IMcpCacheableResult {
+  resources: IMcpResource[]
+  nextCursor?: string
+}
+
+export interface IMcpListResourceTemplatesResult extends IMcpCacheableResult {
+  resourceTemplates: IMcpResourceTemplate[]
+  nextCursor?: string
+}
+
+export interface IMcpReadResourceResult extends IMcpCacheableResult {
+  contents: IMcpResourceContents[]
+}
+
+export interface IMcpListPromptsResult extends IMcpCacheableResult {
+  prompts: IMcpPrompt[]
+  nextCursor?: string
+}
+
+export interface IMcpGetPromptResult extends IMcpResult {
+  description?: string
+  messages: IMcpPromptMessage[]
 }
 
 export interface IMcpJsonRpcError {

@@ -127,6 +127,8 @@ const libConfig: RollupOptions = {
     // Referenced by a runtime path (not a static import) when the bundler
     // generates the nav entry, so it needs to be an explicit input to be emitted.
     'src/feature/ui-controller/bundler/navRuntime.ts',
+    // Entry of every MCP App widget bundle, referenced by path by the widget bundler.
+    'src/feature/mcp/app/widgetRuntime.ts',
     // CSS module SSR loader: the `--import` entry and its hooks module (the hooks
     // are referenced by a runtime `register()` string, so an explicit input).
     'src/ui/cssModuleLoader.ts',
@@ -185,7 +187,7 @@ const buildScriptConfig: RollupOptions = {
 }
 
 // The prod build script (dist/build/build.js) is a single inlined bundle, so the
-// `new URL('./preactClientRuntime' | './navRuntime', import.meta.url)` island
+// `new URL('./preactClientRuntime' | './navRuntime' | './widgetRuntime', import.meta.url)` island
 // client-entry paths baked into it resolve next to build.js — i.e. dist/build/.
 // Emit standalone copies there so esbuild can bundle them into island client
 // code during `npm run build` of a consumer project. (dist/src copies from
@@ -194,6 +196,8 @@ const buildRuntimesConfig: RollupOptions = {
   input: {
     preactClientRuntime: 'src/addon/ui/preact/preactClientRuntime.ts',
     navRuntime: 'src/feature/ui-controller/bundler/navRuntime.ts',
+    // Entry of MCP App widget bundles (the widget bundler resolves it the same way).
+    widgetRuntime: 'src/feature/mcp/app/widgetRuntime.ts',
   },
   plugins: [
     tscEmit(),

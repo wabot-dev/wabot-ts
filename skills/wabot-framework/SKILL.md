@@ -84,7 +84,7 @@ Load the skill that matches the task:
 | Dev-facing agents, typed/yes-no answers, orders, tool sharing & gating, mindset→agent delegation | `wabot-agents`      |
 | Receive chat messages, configure channels (cmd, socket, telegram, whatsapp)                      | `wabot-chat`        |
 | Expose REST endpoints                                                                            | `wabot-rest`        |
-| Expose tools to MCP clients (Claude, ChatGPT, Cursor, other agents)                              | `wabot-mcp`         |
+| Expose tools, resources, prompts and widgets (MCP Apps) to MCP clients (Claude, ChatGPT, Cursor) | `wabot-mcp`         |
 | Expose Socket.IO namespaces with custom realtime events                                          | `wabot-socket`      |
 | Server-render web pages, forms, and interactive islands                                          | `wabot-ui`          |
 | Background commands, cron schedules, DB transactions                                             | `wabot-async`       |

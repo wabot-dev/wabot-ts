@@ -1,3 +1,4 @@
+import { type IMcpOAuthConfig } from '../auth/McpOAuthConfig'
 import { type IConstructor } from '@/core/generics'
 import { type IToolRef } from '@/feature/tool'
 
@@ -32,6 +33,13 @@ export interface IMcpServerConfig {
    * `server/discover`. Don't repeat what the tool descriptions already say.
    */
   instructions?: string
+  /**
+   * Protect the endpoint as an OAuth 2.1 resource server (MCP authorization):
+   * publish the protected-resource metadata and require bearer tokens from
+   * the configured authorization servers. `true` takes every setting from the
+   * environment (`MCP_OAUTH_*`); an object overrides them.
+   */
+  oauth?: true | Partial<IMcpOAuthConfig>
   /** `@tools` classes whose `@description` methods become MCP tools. */
   tools?: IConstructor<any>[]
   /** If set, only these tools (class or function name) are exposed. */

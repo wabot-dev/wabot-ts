@@ -1,3 +1,7 @@
 export * from './IMcpServerConfig'
 export * from './McpServerMetadataStore'
 export * from './@mcpServer'
+export * from './IMcpMemberOptions'
+export * from './@mcpResource'
+export * from './@mcpWidget'
+export * from './@mcpScopes'

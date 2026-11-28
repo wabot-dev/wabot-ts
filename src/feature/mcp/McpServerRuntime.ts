@@ -4,17 +4,29 @@ import { type DependencyContainer } from '@/core/injection'
 import { Logger } from '@/core/logger'
 import { type IMiddleware, RestControllerMetadataStore } from '@/feature/rest-controller'
 import { type IToolSchema, ToolInvoker, ToolMetadataStore } from '@/feature/tool'
+import { McpContent } from './McpContent'
 import { McpError } from './McpError'
+import { McpServerMembers } from './McpServerMembers'
+import { McpWidgets } from './McpWidgets'
+import { McpAccessToken } from './auth/McpAccessToken'
+import { McpOAuth } from './auth/McpOAuth'
+import { clientSupportsMcpApps } from './app/appProtocol'
 import { type IMcpServerConfig, McpServerMetadataStore } from './metadata'
 import {
   type IMcpCallToolResult,
   type IMcpClientCapabilities,
   type IMcpDiscoverResult,
+  type IMcpGetPromptResult,
   type IMcpImplementation,
+  type IMcpListPromptsResult,
+  type IMcpListResourcesResult,
+  type IMcpListResourceTemplatesResult,
   type IMcpListToolsResult,
+  type IMcpReadResourceResult,
   type IMcpResult,
   type IMcpServerCapabilities,
   type IMcpTool,
+  type IMcpToolAnnotations,
   MCP_META,
   MCP_SUPPORTED_VERSIONS,
   type McpRequestId,
@@ -30,11 +42,18 @@ export type IMcpMessage =
   | { kind: 'request'; id: McpRequestId; method: string; params: Record<string, unknown> }
   | { kind: 'notification'; method: string; params: Record<string, unknown> }
 
+export interface IMcpServerRuntimeOptions {
+  /** esbuild aliases for bundling widgets on demand (in-repo development). */
+  widgetAlias?: Record<string, string>
+}
+
 /** The required per-request `_meta` fields, read and checked. */
 export interface IMcpRequestMeta {
   protocolVersion: string
   clientCapabilities: IMcpClientCapabilities
   clientInfo?: IMcpImplementation
+  /** `_meta.progressToken`, when the client asked for progress notifications. */
+  progressToken?: string | number
   /** The raw `_meta`, for trace-context propagation. */
   raw: Record<string, unknown>
 }
@@ -47,9 +66,22 @@ function isObject(value: unknown): value is Record<string, unknown> {
 export function toMcpTool(schema: IToolSchema): IMcpTool {
   const properties = Object.fromEntries(schema.parameters.map((p) => [p.name, p.schema]))
   const required = schema.parameters.filter((p) => p.required).map((p) => p.name)
+  const hints = schema.hints
+  const annotations: IMcpToolAnnotations = {
+    ...(hints?.readOnly !== undefined ? { readOnlyHint: hints.readOnly } : {}),
+    ...(hints?.destructive !== undefined ? { destructiveHint: hints.destructive } : {}),
+    ...(hints?.idempotent !== undefined ? { idempotentHint: hints.idempotent } : {}),
+    ...(hints?.openWorld !== undefined ? { openWorldHint: hints.openWorld } : {}),
+  }
   return {
     name: schema.name,
+    ...(schema.title ? { title: schema.title } : {}),
+    ...(schema.icons ? { icons: schema.icons } : {}),
     description: schema.description,
+    ...(schema.outputSchema
+      ? { outputSchema: schema.outputSchema as unknown as Record<string, unknown> }
+      : {}),
+    ...(Object.keys(annotations).length > 0 ? { annotations } : {}),
     inputSchema: {
       type: 'object',
       ...(schema.parameters.length > 0 ? { properties } : {}),
@@ -61,18 +93,27 @@ export function toMcpTool(schema: IToolSchema): IMcpTool {
 
 /**
  * Transport-agnostic core of one `@mcpServer`: checks the JSON-RPC envelope
- * and the per-request `_meta`, and answers `server/discover`, `tools/list`
- * and `tools/call`. The tool list is built once, when the runtime is
- * created, so a misconfigured server fails at startup.
+ * and the per-request `_meta`, and answers discovery, tools, resources and
+ * prompts. Every list is built once, when the runtime is created, so a
+ * misconfigured server fails at startup.
  */
 export class McpServerRuntime {
   readonly path: string
   readonly serverInfo: IMcpImplementation
   readonly middlewares: IConstructor<IMiddleware>[]
   readonly config: IMcpServerConfig
+  /** The OAuth resource server, when the endpoint is protected with `oauth`. */
+  readonly oauth?: McpOAuth
 
+  /** `tools/list` for clients that render MCP App widgets (with `_meta.ui`). */
   private readonly tools: IMcpTool[]
+  /** `tools/list` for other clients: no `_meta.ui`, no app-only tools. */
+  private readonly plainTools: IMcpTool[]
   private readonly toolClasses: IConstructor<any>[]
+  private readonly members: McpServerMembers
+  private readonly widgets: McpWidgets
+  /** `@mcpScopes` per tool name. */
+  private readonly toolScopes = new Map<string, string[]>()
   private readonly ttlMs: number
   private readonly cacheScope: 'public' | 'private'
   private readonly toolMetadataStore: ToolMetadataStore
@@ -82,6 +123,7 @@ export class McpServerRuntime {
   constructor(
     readonly serverConstructor: IConstructor<any>,
     baseContainer: DependencyContainer,
+    options: IMcpServerRuntimeOptions = {},
   ) {
     const { config } = baseContainer
       .resolve(McpServerMetadataStore)
@@ -103,21 +145,66 @@ export class McpServerRuntime {
     this.toolMetadataStore = baseContainer.resolve(ToolMetadataStore)
     this.descriptionStore = baseContainer.resolve(DescriptionMetadataStore)
     this.toolClasses = config.tools ?? []
-    this.tools = this.createInvoker(baseContainer).schema().map(toMcpTool)
-    for (const tool of this.tools) {
+    this.widgets = new McpWidgets(
+      this.serverInfo.name,
+      this.toolClasses,
+      baseContainer,
+      options.widgetAlias,
+    )
+    const plainTools = this.createInvoker(baseContainer).schema().map(toMcpTool)
+    for (const tool of plainTools) {
       if (!TOOL_NAME_PATTERN.test(tool.name)) {
         this.logger.warn(
           `MCP tool name '${tool.name}' should be 1-128 characters of A-Z a-z 0-9 _ - .`,
         )
       }
     }
+    this.tools = plainTools.map((tool) => {
+      const ui = this.widgets.toolMeta.get(tool.name)
+      return ui ? { ...tool, _meta: { ...tool._meta, ui } } : tool
+    })
+    this.plainTools = plainTools.filter((tool) => {
+      const visibility = this.widgets.toolMeta.get(tool.name)?.visibility
+      return !visibility || visibility.includes('model')
+    })
+
+    this.members = new McpServerMembers(serverConstructor, baseContainer)
+
+    const store = baseContainer.resolve(McpServerMetadataStore)
+    for (const toolClass of this.toolClasses) {
+      for (const [name, scopes] of store.getToolScopes(toolClass)) {
+        if (plainTools.some((tool) => tool.name === name)) this.toolScopes.set(name, scopes)
+      }
+    }
+    if (config.oauth) {
+      this.oauth = new McpOAuth(config.oauth, baseContainer, {
+        resourceName: this.serverInfo.title ?? this.serverInfo.name,
+        scopesSupported: [...new Set([...this.toolScopes.values()].flat())],
+        mountPath: this.path,
+      })
+    }
 
     this.ttlMs = config.cache?.ttlMs ?? DEFAULT_TTL_MS
     this.cacheScope = config.cache?.scope ?? (this.middlewares.length > 0 ? 'private' : 'public')
   }
 
+  /** Tools are advertised when configured, or when the server has nothing else to offer. */
+  private get servesTools(): boolean {
+    return (
+      this.toolClasses.length > 0 || (!this.servesResources && this.members.prompts.length === 0)
+    )
+  }
+
+  private get servesResources(): boolean {
+    return this.members.hasResources || this.widgets.size > 0
+  }
+
   get capabilities(): IMcpServerCapabilities {
-    return { tools: { listChanged: false } }
+    return {
+      ...(this.servesTools ? { tools: { listChanged: false } } : {}),
+      ...(this.servesResources ? { resources: {} } : {}),
+      ...(this.members.prompts.length > 0 ? { prompts: { listChanged: false } } : {}),
+    }
   }
 
   /** Tool invoker bound to `container` (the per-request container at call time). */
@@ -197,8 +284,13 @@ export class McpServerRuntime {
       )
     }
     const clientInfo = meta[MCP_META.clientInfo]
+    const progressToken = meta.progressToken
     return {
       protocolVersion,
+      progressToken:
+        typeof progressToken === 'string' || typeof progressToken === 'number'
+          ? progressToken
+          : undefined,
       clientCapabilities: clientCapabilities as IMcpClientCapabilities,
       clientInfo: isObject(clientInfo) ? (clientInfo as unknown as IMcpImplementation) : undefined,
       raw: meta,
@@ -215,17 +307,41 @@ export class McpServerRuntime {
   async dispatch(
     message: Extract<IMcpMessage, { kind: 'request' }>,
     container: DependencyContainer,
+    meta?: Pick<IMcpRequestMeta, 'clientCapabilities'>,
   ): Promise<IMcpResult> {
-    switch (message.method) {
-      case 'server/discover':
-        return this.discover()
-      case 'tools/list':
-        return this.listTools(message.params)
-      case 'tools/call':
-        return this.callTool(message.params, container)
-      default:
-        throw McpError.methodNotFound(message.method)
+    const { method, params } = message
+    const rendersApps = clientSupportsMcpApps(meta?.clientCapabilities)
+    if (method === 'server/discover') {
+      return this.discover()
     }
+    if (this.servesTools) {
+      if (method === 'tools/list') return this.listTools(params, rendersApps)
+      if (method === 'tools/call') return this.callTool(params, container)
+    }
+    if (this.servesResources) {
+      if (method === 'resources/list') return this.listResources(params, rendersApps)
+      if (method === 'resources/templates/list') return this.listResourceTemplates(params)
+      if (method === 'resources/read') return this.readResource(params, container)
+    }
+    if (this.members.prompts.length > 0) {
+      if (method === 'prompts/list') return this.listPrompts(params)
+      if (method === 'prompts/get') return this.getPrompt(params, container)
+    }
+    throw McpError.methodNotFound(method)
+  }
+
+  /**
+   * Every list fits in one page, so this server never hands out a cursor:
+   * any cursor a client sends is one it did not get from us.
+   */
+  private assertNoCursor(params: Record<string, unknown>): void {
+    if (params.cursor !== undefined) {
+      throw McpError.invalidParams('Invalid params: unknown cursor')
+    }
+  }
+
+  private cacheable() {
+    return { ttlMs: this.ttlMs, cacheScope: this.cacheScope, _meta: this.resultMeta() }
   }
 
   private resultMeta(): Record<string, unknown> {
@@ -244,19 +360,80 @@ export class McpServerRuntime {
     }
   }
 
-  private listTools(params: Record<string, unknown>): IMcpListToolsResult {
-    // The whole list fits in one page, so this server never hands out a
-    // cursor: any cursor a client sends is one it did not get from us.
-    if (params.cursor !== undefined) {
-      throw McpError.invalidParams('Invalid params: unknown cursor')
-    }
+  private listTools(params: Record<string, unknown>, rendersApps: boolean): IMcpListToolsResult {
+    this.assertNoCursor(params)
+    const tools = rendersApps ? this.tools : this.plainTools
+    return { resultType: 'complete', tools, ...this.cacheable() }
+  }
+
+  private listResources(
+    params: Record<string, unknown>,
+    rendersApps: boolean,
+  ): IMcpListResourcesResult {
+    this.assertNoCursor(params)
+    const resources = rendersApps
+      ? [...this.members.resources, ...this.widgets.resources]
+      : this.members.resources
+    return { resultType: 'complete', resources, ...this.cacheable() }
+  }
+
+  private listResourceTemplates(params: Record<string, unknown>): IMcpListResourceTemplatesResult {
+    this.assertNoCursor(params)
     return {
       resultType: 'complete',
-      tools: this.tools,
-      ttlMs: this.ttlMs,
+      resourceTemplates: this.members.resourceTemplates,
+      ...this.cacheable(),
+    }
+  }
+
+  private async readResource(
+    params: Record<string, unknown>,
+    container: DependencyContainer,
+  ): Promise<IMcpReadResourceResult> {
+    const uri = params.uri
+    if (typeof uri !== 'string' || uri === '') {
+      throw McpError.invalidParams('Invalid params: resources/read requires a string uri')
+    }
+    if (this.widgets.has(uri)) {
+      const { contents, builtOnDemand } = await this.widgets.read(uri)
+      return {
+        resultType: 'complete',
+        contents,
+        // Bundled from source on each read in dev: never let the host keep a stale copy.
+        ttlMs: builtOnDemand ? 0 : this.ttlMs,
+        cacheScope: this.cacheScope,
+        _meta: this.resultMeta(),
+      }
+    }
+    const { contents, ttlMs } = await this.members.read(uri, container)
+    return {
+      resultType: 'complete',
+      contents,
+      ttlMs,
       cacheScope: this.cacheScope,
       _meta: this.resultMeta(),
     }
+  }
+
+  private listPrompts(params: Record<string, unknown>): IMcpListPromptsResult {
+    this.assertNoCursor(params)
+    return { resultType: 'complete', prompts: this.members.prompts, ...this.cacheable() }
+  }
+
+  private async getPrompt(
+    params: Record<string, unknown>,
+    container: DependencyContainer,
+  ): Promise<IMcpGetPromptResult> {
+    const name = params.name
+    if (typeof name !== 'string') {
+      throw McpError.invalidParams('Invalid params: prompts/get requires a string name')
+    }
+    const args = params.arguments
+    if (args !== undefined && !isObject(args)) {
+      throw McpError.invalidParams('Invalid params: prompts/get arguments must be an object')
+    }
+    const prompt = await this.members.getPrompt(name, args ?? {}, container)
+    return { resultType: 'complete', ...prompt, _meta: this.resultMeta() }
   }
 
   private async callTool(
@@ -275,10 +452,22 @@ export class McpServerRuntime {
     if (!invoker.has(name)) {
       throw McpError.invalidParams(`Unknown tool: ${name}`)
     }
+    const scopes = this.toolScopes.get(name)
+    if (scopes && this.oauth) {
+      const token = container.isRegistered(McpAccessToken)
+        ? container.resolve(McpAccessToken)
+        : undefined
+      this.oauth.assertScopes(token, scopes)
+    }
     const invocation = await invoker.invoke(name, args ?? {})
+    const content =
+      !invocation.isError && invocation.value instanceof McpContent
+        ? invocation.value.blocks
+        : [{ type: 'text' as const, text: invocation.text }]
     return {
       resultType: 'complete',
-      content: [{ type: 'text', text: invocation.text }],
+      content,
+      ...(invocation.structured !== undefined ? { structuredContent: invocation.structured } : {}),
       ...(invocation.isError ? { isError: true } : {}),
       _meta: this.resultMeta(),
     }

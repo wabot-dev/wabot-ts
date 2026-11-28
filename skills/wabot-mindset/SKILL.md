@@ -132,6 +132,11 @@ Return types:
 - `Response` objects → status + parsed body included.
 - Thrown errors → captured and turned into an error string the LLM can read; the bot keeps running.
 
+`@toolOptions({ ... })` next to `@description` adds optional facts about one tool function:
+
+- `returns: Model` (or `[Model]`) — a validated class describing the return value. The value is checked against it; one that does not match becomes an error the LLM reads (`INVALID_TOOL_OUTPUT`) instead of bad data. MCP clients also get it as `outputSchema` / `structuredContent`.
+- `title`, `readOnly`, `destructive`, `idempotent`, `openWorld`, `icons` — shown by MCP clients only (see `wabot-mcp`); a mindset ignores them.
+
 `@tools({ language })` only affects how the language is announced to the LLM next to the tool. The config also accepts `exposeToMindsets?` (default `true`; set `false` for agent-only tools — see `wabot-agents`). There is no `name` or `description` on this config — the framework does **not** accept those.
 
 ## Agents the mindset can call — `agents`

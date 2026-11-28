@@ -10,7 +10,14 @@ import { isIslandFile, toIslandId } from '@/feature/ui-controller/island/IslandR
 import { UiBundler } from '@/feature/ui-controller/bundler'
 import { PreactRenderer } from '@/addon/ui/preact'
 import { buildCssAssetSource, buildCssModuleSource } from '@/ui/cssModuleCompile'
-import { generateEntry, generateIslandsRegistration, generateManifest } from './manifest'
+import { isWidgetFile, toWidgetName } from '@/feature/mcp/app/discoverWidgets'
+import { buildWidgetHtml } from '@/feature/mcp/app/WidgetBundler'
+import {
+  generateEntry,
+  generateIslandsRegistration,
+  generateManifest,
+  generateWidgetsRegistration,
+} from './manifest'
 
 /**
  * esbuild plugin so the bundled server resolves stylesheets exactly like the SSR
@@ -352,8 +359,38 @@ export async function runBuild(options: IBuildOptions = {}): Promise<void> {
   }))
   const hasIslands = islands.length > 0
 
+  // MCP App widgets: each is built into one self-contained HTML document,
+  // embedded in the server bundle (no widget assets to deploy or serve).
+  const widgetFiles = filesForManifest.filter(isWidgetFile)
+  const widgetNames = new Map<string, string>()
+  for (const absFile of widgetFiles) {
+    const name = toWidgetName(absFile)
+    const previous = widgetNames.get(name)
+    if (previous) {
+      throw new Error(`Two widgets are named '${name}': ${previous} and ${absFile}`)
+    }
+    widgetNames.set(name, absFile)
+  }
+  const widgets = await Promise.all(
+    widgetFiles.map(async (absFile) => {
+      const name = toWidgetName(absFile)
+      return {
+        absFile,
+        name,
+        html: await buildWidgetHtml({ importPath: absFile, name, minify: true, cwd }),
+      }
+    }),
+  )
+  const hasWidgets = widgets.length > 0
+
   const manifestSrc = generateManifest(filesForManifest, manifestDir)
-  const entrySrc = generateEntry(manifestDir, entryResolved, FRAMEWORK_PACKAGE, hasIslands)
+  const entrySrc = generateEntry(
+    manifestDir,
+    entryResolved,
+    FRAMEWORK_PACKAGE,
+    hasIslands,
+    hasWidgets,
+  )
 
   await writeFile(resolve(manifestDir, 'manifest.ts'), manifestSrc, 'utf-8')
   await writeFile(resolve(manifestDir, 'entry.ts'), entrySrc, 'utf-8')
@@ -361,6 +398,13 @@ export async function runBuild(options: IBuildOptions = {}): Promise<void> {
     await writeFile(
       resolve(manifestDir, 'islands.ts'),
       generateIslandsRegistration(islands, manifestDir, FRAMEWORK_PACKAGE),
+      'utf-8',
+    )
+  }
+  if (hasWidgets) {
+    await writeFile(
+      resolve(manifestDir, 'widgets.ts'),
+      generateWidgetsRegistration(widgets, manifestDir, FRAMEWORK_PACKAGE),
       'utf-8',
     )
   }
@@ -380,6 +424,7 @@ export async function runBuild(options: IBuildOptions = {}): Promise<void> {
     emitter.emit([
       resolve(manifestDir, 'entry.ts'),
       ...(hasIslands ? [resolve(manifestDir, 'islands.ts')] : []),
+      ...(hasWidgets ? [resolve(manifestDir, 'widgets.ts')] : []),
     ])
     // Bundle the server with esbuild directly (not tsup): tsup ignores the JSX
     // runtime config and forces classic `React.createElement` (→ "React is not

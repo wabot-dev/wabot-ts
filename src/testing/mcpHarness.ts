@@ -8,13 +8,24 @@ import { HttpServerProvider } from '@/feature/http'
 import {
   IMcpCallToolResult,
   IMcpDiscoverResult,
+  IMcpGetPromptResult,
   IMcpImplementation,
   IMcpJsonRpcError,
+  IMcpListPromptsResult,
+  IMcpListResourcesResult,
+  IMcpListResourceTemplatesResult,
   IMcpListToolsResult,
+  IMcpPrompt,
+  IMcpReadResourceResult,
+  IMcpResource,
+  IMcpResourceTemplate,
   IMcpTool,
   MCP_META,
   MCP_PROTOCOL_VERSION,
+  MCP_APP_MIME_TYPE,
+  MCP_UI_EXTENSION,
   McpServerMetadataStore,
+  discoverWidgets,
   registerMcpServers,
 } from '@/feature/mcp'
 
@@ -29,6 +40,13 @@ export interface IMcpHarnessOptions {
   jwt?: boolean | ITestJwtOptions
   /** Client identity sent in every request's `_meta`. */
   clientInfo?: IMcpImplementation
+  /** Client capabilities sent by default. Default `{}`; see `withAppsSupport()`. */
+  clientCapabilities?: Record<string, unknown>
+  /**
+   * `*.widget.tsx` files to discover, so `resources/read` of their `ui://`
+   * resource bundles the real widget (the runner discovers them by itself).
+   */
+  widgetFiles?: string[]
 }
 
 export interface IMcpRequestOptions {
@@ -53,8 +71,11 @@ export interface IMcpRawOptions {
 
 export interface IMcpResponse {
   status: number
+  /** The JSON-RPC response (the final event when the server streamed SSE). */
   body: any
   headers: Headers
+  /** Notifications the server streamed before the response (SSE only). */
+  notifications: any[]
 }
 
 /** Thrown by the typed helpers (`listTools`, `callTool`, …) on a JSON-RPC error. */
@@ -80,6 +101,7 @@ export class McpTestClient {
     private readonly defaultPath: string,
     private readonly defaultHeaders: Record<string, string>,
     private readonly clientInfo: IMcpImplementation,
+    private readonly clientCapabilities: Record<string, unknown> = {},
   ) {}
 
   /** POST any body (or send any HTTP method) to the endpoint, with no MCP headers added. */
@@ -96,13 +118,22 @@ export class McpTestClient {
       body: payload,
     })
     const text = await response.text()
+    if (response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      const messages = parseSseMessages(text)
+      return {
+        status: response.status,
+        body: messages.find((m) => m.id !== undefined && !m.method) ?? null,
+        headers: response.headers,
+        notifications: messages.filter((m) => m.method !== undefined && m.id === undefined),
+      }
+    }
     let parsed: any = text
     try {
       parsed = text ? JSON.parse(text) : null
     } catch {
       // keep raw text when the response is not JSON
     }
-    return { status: response.status, body: parsed, headers: response.headers }
+    return { status: response.status, body: parsed, headers: response.headers, notifications: [] }
   }
 
   /** Send a JSON-RPC request with the required `_meta` and headers. */
@@ -133,7 +164,7 @@ export class McpTestClient {
         _meta: {
           [MCP_META.protocolVersion]: MCP_PROTOCOL_VERSION,
           [MCP_META.clientInfo]: this.clientInfo,
-          [MCP_META.clientCapabilities]: options.clientCapabilities ?? {},
+          [MCP_META.clientCapabilities]: options.clientCapabilities ?? this.clientCapabilities,
           ...options.meta,
         },
       },
@@ -158,6 +189,39 @@ export class McpTestClient {
     return this.result(await this.request('tools/call', { name, arguments: args }, options))
   }
 
+  async listResources(options?: IMcpRequestOptions): Promise<IMcpResource[]> {
+    const result: IMcpListResourcesResult = this.result(
+      await this.request('resources/list', {}, options),
+    )
+    return result.resources
+  }
+
+  async listResourceTemplates(options?: IMcpRequestOptions): Promise<IMcpResourceTemplate[]> {
+    const result: IMcpListResourceTemplatesResult = this.result(
+      await this.request('resources/templates/list', {}, options),
+    )
+    return result.resourceTemplates
+  }
+
+  async readResource(uri: string, options?: IMcpRequestOptions): Promise<IMcpReadResourceResult> {
+    return this.result(await this.request('resources/read', { uri }, options))
+  }
+
+  async listPrompts(options?: IMcpRequestOptions): Promise<IMcpPrompt[]> {
+    const result: IMcpListPromptsResult = this.result(
+      await this.request('prompts/list', {}, options),
+    )
+    return result.prompts
+  }
+
+  async getPrompt(
+    name: string,
+    args: Record<string, string> = {},
+    options?: IMcpRequestOptions,
+  ): Promise<IMcpGetPromptResult> {
+    return this.result(await this.request('prompts/get', { name, arguments: args }, options))
+  }
+
   private result(response: IMcpResponse): any {
     if (response.body?.error) {
       throw new McpHarnessError(response.status, response.body.error)
@@ -169,6 +233,21 @@ export class McpTestClient {
     }
     return response.body.result
   }
+}
+
+/** JSON-RPC messages carried by an SSE body (`data:` lines, events split by blank lines). */
+function parseSseMessages(text: string): any[] {
+  return text
+    .split(/\r?\n\r?\n/)
+    .map((event) =>
+      event
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trimStart())
+        .join('\n'),
+    )
+    .filter((data) => data !== '')
+    .map((data) => JSON.parse(data))
 }
 
 /** Header-safe form of a value, using the spec's base64 sentinel when needed. */
@@ -191,6 +270,7 @@ export class McpHarness extends McpTestClient {
   private baseUrlValue: string
   private readonly path: string
   private readonly info: IMcpImplementation
+  private readonly capabilities: Record<string, unknown>
 
   private constructor(options: IMcpHarnessOptions) {
     const child = container.createChildContainer()
@@ -203,11 +283,13 @@ export class McpHarness extends McpTestClient {
       child.resolve(McpServerMetadataStore).getServerMetadata(first).config.path ?? '/mcp'
     const info = options.clientInfo ?? { name: 'wabot-mcp-harness', version: '1.0.0' }
     let self: McpHarness | undefined
-    super(() => self!.baseUrlValue, path, {}, info)
+    const capabilities = options.clientCapabilities ?? {}
+    super(() => self!.baseUrlValue, path, {}, info, capabilities)
     self = this
     this.baseUrlValue = ''
     this.path = path
     this.info = info
+    this.capabilities = capabilities
 
     if (options.jwt) {
       this.jwt = setupTestJwt(options.jwt === true ? {} : options.jwt)
@@ -225,6 +307,9 @@ export class McpHarness extends McpTestClient {
   }
 
   static async create(options: IMcpHarnessOptions): Promise<McpHarness> {
+    if (options.widgetFiles) {
+      await discoverWidgets(options.widgetFiles)
+    }
     const harness = new McpHarness(options)
     await harness.listen()
     return harness
@@ -257,7 +342,24 @@ export class McpHarness extends McpTestClient {
 
   /** A client that sends these headers on every request (e.g. an API key). */
   withHeaders(headers: Record<string, string>): McpTestClient {
-    return new McpTestClient(() => this.baseUrlValue, this.path, headers, this.info)
+    return new McpTestClient(
+      () => this.baseUrlValue,
+      this.path,
+      headers,
+      this.info,
+      this.capabilities,
+    )
+  }
+
+  /**
+   * A client that declares it renders MCP App widgets: it sees tools'
+   * `_meta.ui`, app-only tools and the `ui://` resources.
+   */
+  withAppsSupport(headers: Record<string, string> = {}): McpTestClient {
+    return new McpTestClient(() => this.baseUrlValue, this.path, headers, this.info, {
+      ...this.capabilities,
+      extensions: { [MCP_UI_EXTENSION]: { mimeTypes: [MCP_APP_MIME_TYPE] } },
+    })
   }
 
   /**

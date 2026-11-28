@@ -84,6 +84,9 @@ class PrivateMcpServer {}
 
 let harness: McpHarness
 
+/** Text of the first content block. */
+const textOf = (result: { content: unknown[] }) => (result.content[0] as { text: string }).text
+
 before(async () => {
   harness = await createMcpHarness({ servers: [MathMcpServer, PrivateMcpServer], jwt: true })
 })
@@ -145,24 +148,24 @@ describe('tools/call', () => {
 
   test('serializes object results as JSON text', async () => {
     const result = await harness.callTool('stats')
-    assert.deepEqual(JSON.parse(result.content[0].text), { count: 2, items: ['a', 'b'] })
+    assert.deepEqual(JSON.parse(textOf(result)), { count: 2, items: ['a', 'b'] })
   })
 
   test('reports invalid arguments as a tool error the model can read', async () => {
     const result = await harness.callTool('add', { a: 'two', b: 3 })
     assert.equal(result.isError, true)
-    assert.equal(JSON.parse(result.content[0].text).error, 'INVALID_ARGUMENTS')
+    assert.equal(JSON.parse(textOf(result)).error, 'INVALID_ARGUMENTS')
   })
 
   test('reports an exception as a tool error', async () => {
     const result = await harness.callTool('explode')
     assert.equal(result.isError, true)
-    assert.match(result.content[0].text, /boom/)
+    assert.match(textOf(result), /boom/)
   })
 
   test('injects the request context into tools', async () => {
     const result = await harness.callTool('whoAmI')
-    assert.equal(result.content[0].text, 'wabot-mcp-harness tools/call')
+    assert.equal(textOf(result), 'wabot-mcp-harness tools/call')
   })
 
   test('answers -32602 for unknown and denied tools', async () => {
@@ -262,7 +265,7 @@ describe('protocol validation', () => {
       { headers: { 'Mcp-Name': encoded } },
     )
     assert.equal(res.status, 200)
-    assert.equal(res.body.result.content[0].text, '2')
+    assert.equal(textOf(res.body.result), '2')
   })
 
   test('answers unknown and removed methods with 404 / -32601', async () => {
@@ -354,7 +357,7 @@ describe('guards on the server class', () => {
     const discover = await client.discover({ path: '/private-mcp' })
     assert.equal(discover.cacheScope, 'private')
     const result = await client.callTool('me', {}, { path: '/private-mcp' })
-    assert.equal(result.content[0].text, 'u-42')
+    assert.equal(textOf(result), 'u-42')
   })
 })
 

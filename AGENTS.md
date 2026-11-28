@@ -508,7 +508,7 @@ runCronHandlers([DailyCleanupHandler])
 
 // MCP servers (expose @tools classes to MCP clients)
 import { runMcpServers } from '@/feature/mcp'
-runMcpServers([ShopMcpServer])
+runMcpServers([ShopMcpServer]) // Streamable HTTP only (optionally an OAuth 2.1 resource server)
 ```
 
 ## Path Aliases

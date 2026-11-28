@@ -1,15 +1,20 @@
 ---
 name: wabot-mcp
-description: Use when exposing a Wabot app's tools to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, guards and @rateLimit on the server class, allowedOrigins, cache hints, McpRequestContext, how tool results and errors map to tools/call, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
+description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, resources and resource templates (@mcpResource, @mcpResourceTemplate), prompts (@mcpPrompt), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
 ---
 
 # MCP servers
 
-`@mcpServer` publishes `@tools` classes over the **Model Context Protocol**, so any MCP client — Claude, ChatGPT, Cursor, an IDE, another agent — can discover and call them. The same tool class can serve a mindset, an agent and an MCP server at once.
+`@mcpServer` publishes an app over the **Model Context Protocol**, so any MCP client — Claude, ChatGPT, Cursor, an IDE, another agent — can discover and use it:
+
+- **tools** — `@tools` classes, the same ones a mindset or an agent uses;
+- **resources** — data the client reads by URI (`@mcpResource`, `@mcpResourceTemplate`);
+- **prompts** — prompt templates the user picks, usually as slash commands (`@mcpPrompt`);
+- **widgets** — interactive views (MCP Apps) the host renders next to a tool result (`defineWidget`, `@mcpWidget`).
 
 Everything ships from the root entry (`@wabot-dev/framework`); no extra package to install.
 
-The server speaks **MCP revision 2026-07-28** over **Streamable HTTP**: stateless (no `initialize` handshake, no sessions), one `POST` endpoint, every request carries its protocol version and client capabilities. It scales behind a plain load balancer — no sticky sessions. Clients that only speak 2025-11-25 or earlier get an `UnsupportedProtocolVersion` error (`-32022`) listing `2026-07-28`; current SDKs and clients negotiate it.
+The server speaks **MCP revision 2026-07-28** over **Streamable HTTP**: stateless (no `initialize` handshake, no sessions), one `POST` endpoint, every request carries its protocol version and client capabilities. It scales behind a plain load balancer — no sticky sessions. Clients that only speak 2025-11-25 or earlier get an `UnsupportedProtocolVersion` error (`-32022`) listing `2026-07-28`; current SDKs and clients negotiate it. There is no stdio transport: every client, local or remote, connects by URL (see [Connecting clients](#connecting-clients)).
 
 ## Declaring a server
 
@@ -19,8 +24,12 @@ import {
   isNumber,
   isString,
   jwtGuard,
+  mcpPrompt,
+  mcpResource,
+  mcpResourceTemplate,
   mcpServer,
   rateLimit,
+  toolOptions,
   tools,
 } from '@wabot-dev/framework'
 
@@ -38,8 +47,9 @@ export class OrdersTools {
   ) {}
 
   @description('Look up an order by id and return its status and total')
-  async findOrder(args: FindOrderArgs) {
-    return this.orders.find(this.auth.require().userId, args.id) // objects are sent as JSON text
+  @toolOptions({ title: 'Find order', readOnly: true, returns: OrderView })
+  async findOrder(args: FindOrderArgs): Promise<OrderView> {
+    return this.orders.find(this.auth.require().userId, args.id)
   }
 }
 
@@ -52,52 +62,320 @@ export class OrdersTools {
 })
 @jwtGuard()
 @rateLimit({ limit: 120, windowSeconds: 60 })
-export class ShopMcpServer {}
+export class ShopMcpServer {
+  constructor(private catalog: CatalogService) {}
+
+  @mcpResource({ uri: 'shop://catalog', description: 'Products for sale' })
+  products() {
+    return this.catalog.all() // objects are sent as JSON
+  }
+
+  @mcpPrompt({ description: 'Draft a reply to a customer' })
+  reply(args: ReplyArgs) {
+    return `Draft a friendly reply to: ${args.message}`
+  }
+}
 ```
 
 The runner discovers `@mcpServer` classes like controllers and mounts each on the shared HTTP server (`PORT`), next to REST and UI routes. Manually: `runMcpServers([ShopMcpServer])`, or `registerMcpServers(...)` to mount without opening the port.
 
-The class body is empty for now. Every `@description` method of the listed `@tools` classes becomes an MCP tool: the method name is the tool name, `@description` its description, and the args class (validators + `@description` per property) its `inputSchema`, in declaration order. Write tools exactly as for a mindset (see `wabot-mindset` and `wabot-validation`).
-
 `IMcpServerConfig`:
 
-| Field                                                   | Purpose                                                                                    |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `path`                                                  | Endpoint path. Default `/mcp`. Two servers cannot share one                                |
-| `name`, `version`, `title`, `description`, `websiteUrl` | `serverInfo` shown by clients                                                              |
-| `instructions`                                          | Guidance for the model about the server as a whole (don't repeat tool descriptions)        |
-| `tools`                                                 | `@tools` classes to expose                                                                 |
-| `allow` / `deny`                                        | Expose only / never these tools (class or method name), as for agents                      |
-| `allowedOrigins`                                        | Browser origins allowed to call the endpoint (exact match, `['*']` for any). Default: none |
-| `cache: { ttlMs?, scope? }`                             | Cache hints on `server/discover` and `tools/list`. Default 5 min; `private` when guarded   |
-| `bodyLimit`                                             | Largest request body. Default `4mb`                                                        |
+| Field                                                   | Purpose                                                                                       |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `path`                                                  | Endpoint path. Default `/mcp`. Two servers cannot share one                                   |
+| `name`, `version`, `title`, `description`, `websiteUrl` | `serverInfo` shown by clients                                                                 |
+| `instructions`                                          | Guidance for the model about the server as a whole (don't repeat tool descriptions)           |
+| `tools`                                                 | `@tools` classes to expose                                                                    |
+| `allow` / `deny`                                        | Expose only / never these tools (class or method name), as for agents                         |
+| `allowedOrigins`                                        | Browser origins allowed to call the endpoint (exact match, `['*']` for any). Default: none    |
+| `cache: { ttlMs?, scope? }`                             | Cache hints on discovery and every list. Default 5 min; `private` when the server has a guard |
+| `bodyLimit`                                             | Largest request body. Default `4mb`                                                           |
+
+`server/discover` advertises only what the server has: `tools` when it lists tool classes, `resources` when it has resource methods, `prompts` when it has prompt methods. Methods for a capability the server does not have answer `-32601`.
+
+## Tools
+
+Every `@description` method of the listed `@tools` classes becomes an MCP tool: the method name is the tool name, `@description` its description, and the args class (validators + `@description` per property) its `inputSchema`, in declaration order. Write tools exactly as for a mindset (see `wabot-mindset` and `wabot-validation`).
+
+### `@toolOptions`
+
+Optional, next to `@description`:
+
+| Option                                               | MCP result                                                                                               |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `title`                                              | Display name                                                                                             |
+| `readOnly`, `destructive`, `idempotent`, `openWorld` | `annotations` (`readOnlyHint`, …): clients use them to decide whether to ask the user before a call      |
+| `returns: Model` / `returns: [Model]`                | `outputSchema` from the model's validators; each result carries `structuredContent` (+ the JSON as text) |
+| `icons: [{ src, mimeType?, sizes?, theme? }]`        | `icons`                                                                                                  |
+
+Hints are UX, never security: a client may ignore them, so guards and checks still belong in the tool. With `returns`, the returned value is validated before it leaves: a value that breaks the declared model becomes a tool error (`INVALID_TOOL_OUTPUT`) — the tool has a bug, and the client never receives data that contradicts the advertised schema.
+
+### What a tool returns
+
+- A plain value — the same text a mindset's model sees: strings as is, numbers/booleans stringified, objects as JSON, `undefined` as `success`.
+- `McpContent` — images, audio, links to resources or embedded resources, mixed with text:
+
+```typescript
+import { McpContent } from '@wabot-dev/framework'
+
+@description('Render the sales chart for a month')
+async salesChart(args: MonthArgs) {
+  const png = await this.charts.render(args.month) // Uint8Array or Buffer
+  return McpContent.of(
+    `Sales for ${args.month}:`,
+    McpContent.image(png, 'image/png'),
+    McpContent.resourceLink({ uri: `shop://reports/${args.month}`, name: 'report' }),
+  )
+}
+```
+
+`McpContent.text`, `.image(bytes, mime)`, `.audio(bytes, mime)`, `.resourceLink({ uri, name, ... })`, `.resource({ uri, text | blob, mimeType? })`, `.of(...)` to combine. Bytes may be a `Uint8Array`/`Buffer` or a base64 string. A mindset calling the same tool gets the text blocks, with a placeholder for each image or audio block.
+
+Errors:
+
+- Invalid arguments (failed validators) and exceptions thrown by the tool come back as a **tool error** (`isError: true`) with the description, so the model can correct itself — never as a protocol error.
+- An unknown or denied tool name is a protocol error (`-32602`).
+
+### Progress and cancellation — `McpRequestContext`
+
+Inject `McpRequestContext` into a tool (or a service it uses) for the request being served:
+
+```typescript
+@tools()
+export class ImportTools {
+  constructor(private request: McpRequestContext) {}
+
+  @description('Import every row of a spreadsheet')
+  async importSheet(args: ImportArgs) {
+    const rows = await this.sheets.read(args.url, { signal: this.request.signal })
+    for (const [i, row] of rows.entries()) {
+      if (this.request.cancelled) return 'cancelled'
+      await this.importRow(row)
+      this.request.progress(i + 1, { total: rows.length, message: `row ${i + 1}` })
+    }
+    return `imported ${rows.length} rows`
+  }
+}
+```
+
+- `progress(n, { total?, message? })` sends `notifications/progress` while the call runs. It is a no-op when the client did not ask for progress; values that do not grow are dropped. The first one turns the HTTP response into an SSE stream, so calls that never report progress stay a single JSON response.
+- `signal` aborts (and `cancelled` turns true) when the client cancels — on HTTP, by closing the connection. Pass it to `fetch` and drivers, or check `cancelled` between steps: the client will not read the result.
+- Also: `requestId`, `method`, `protocolVersion`, `clientCapabilities`, `clientInfo` (self-reported — logs only, never authorization), `progressToken`.
+
+`McpRequestContext` exists only in the per-request container of an MCP request. A tool class that injects it cannot be resolved by a mindset or an agent, so keep MCP-only tools in their own class. Nothing persists between requests: state that spans calls travels as tool arguments (e.g. an id your tool returned earlier).
+
+## Resources
+
+Data the client reads by URI, declared as methods of the `@mcpServer` class. The class is resolved per request, so its constructor can inject services, `Auth` and `McpRequestContext`.
+
+```typescript
+class OrderUri {
+  @isNumber() // template variables are strings; they are converted to the declared type
+  id!: number
+}
+
+@mcpServer({ tools: [OrdersTools] })
+export class ShopMcpServer {
+  constructor(private orders: OrderService) {}
+
+  @mcpResource({ uri: 'shop://policies/returns', mimeType: 'text/markdown', ttlMs: 3_600_000 })
+  returnsPolicy() {
+    return readFileSync('docs/returns.md', 'utf8')
+  }
+
+  @mcpResourceTemplate({ uriTemplate: 'shop://orders/{id}', description: 'One order' })
+  order(params: OrderUri) {
+    return this.orders.find(params.id) // null → "Resource not found"
+  }
+}
+```
+
+- `@mcpResource({ uri, name?, title?, description?, mimeType?, size?, annotations?, icons?, ttlMs? })` — one fixed resource, listed by `resources/list`. The method takes no arguments. `uri` must be absolute (`scheme:...`); `name` defaults to the method name.
+- `@mcpResourceTemplate({ uriTemplate, ... })` — a family of resources (RFC 6570), listed by `resources/templates/list`. `{var}` matches one path segment, `{+var}` may span `/`; other operators are refused at startup. The method gets the variables as a validated model (every required property must be a template variable — checked at startup) or as a plain record.
+- `resources/read` tries the exact `@mcpResource` URI first, then the templates in declaration order; the first match answers.
+
+Return values:
+
+| Returned                | Contents                                                      |
+| ----------------------- | ------------------------------------------------------------- |
+| `string`                | text, `mimeType` default `text/plain`                         |
+| `Uint8Array` / `Buffer` | base64 `blob`, default `application/octet-stream`             |
+| any other value         | JSON text, default `application/json`                         |
+| `McpResourceContents`   | several entries, each with its own `uri`, `mimeType`, `_meta` |
+| `null` / `undefined`    | `-32602` "Resource not found" with `data.uri`                 |
+
+```typescript
+return McpResourceContents.of(
+  McpResourceContents.text(readme, { uri: 'repo://README.md', mimeType: 'text/markdown' }),
+  McpResourceContents.blob(logo, { uri: 'repo://logo.png', mimeType: 'image/png' }),
+)
+```
+
+A variable that fails validation also answers "Resource not found" (with `data.issues`). A `CustomError` with a 4xx `httpCode` thrown by the method answers `-32602` with its message; anything else is an internal error. `ttlMs` (default `0`, re-read every time) is the cache hint of each read; the cache scope is the server's.
+
+Validate every URI-derived value as untrusted input: a `{+path}` variable can contain `..`, so never join it onto a filesystem path without checking.
+
+## Prompts
+
+```typescript
+class ReplyArgs {
+  @isString()
+  @description('Message from the customer')
+  message!: string
+
+  @isString()
+  @isOptional()
+  @description('Tone of the reply')
+  tone?: string
+}
+
+@mcpPrompt({ title: 'Reply to customer', description: 'Draft a reply to a customer message' })
+reply(args: ReplyArgs) {
+  return `Draft a ${args.tone ?? 'friendly'} reply to: ${args.message}`
+}
+```
+
+- `@mcpPrompt({ name?, title?, description?, icons? })` on a method of the `@mcpServer` class. `name` defaults to the method name.
+- The args class becomes the prompt's `arguments` (name, `@description`, required unless `@isOptional`). Clients send every argument as a string; values are converted to the declared type (`@isNumber`, `@isBoolean`, `@isDate`) and validated. Invalid or missing arguments answer `-32602` with `data.issues`.
+- Return a string (one user message), `McpContent` (one user message per block) or a list of `{ role: 'user' | 'assistant', content: string | McpContent | block }`.
+
+## Widgets — MCP Apps
+
+A **widget** is an interactive view the host (Claude, ChatGPT, …) renders in a sandboxed iframe next to a tool's result — a card, a chart, a form — instead of plain text. It implements the MCP Apps extension (`io.modelcontextprotocol/ui`). You write a Preact component; the framework bundles it into one self-contained HTML document, serves it as a `ui://` resource and connects it to the host.
+
+**1. The component** — the default export of a `*.widget.tsx` file (the file name is the widget's name, unique in the project). Same JSX setup as islands (see `wabot-ui`):
+
+```tsx
+// src/mcp/OrderCard.widget.tsx
+import { defineWidget, useHostContext, useToolResult, useWidget } from '@wabot-dev/framework/ui'
+import styles from './OrderCard.module.css'
+
+function OrderCard() {
+  const result = useToolResult<OrderView>() // undefined while the tool runs
+  const host = useHostContext()
+  const widget = useWidget()
+  if (!result) return <p>Loading…</p>
+  const order = result.structuredContent!
+  return (
+    <section class={styles.card} data-theme={host.theme}>
+      <h2>Order {order.id}</h2>
+      <button onClick={() => widget.callTool('refreshOrder', { id: order.id })}>Refresh</button>
+      <button onClick={() => widget.sendMessage(`Cancel order ${order.id}`)}>Cancel…</button>
+    </section>
+  )
+}
+
+export default defineWidget(OrderCard, { title: 'Order', prefersBorder: true })
+```
+
+**2. Link it to tools** with `@mcpWidget` next to `@description` (in the `@tools` class):
+
+```typescript
+import OrderCard from './OrderCard.widget'
+
+@description('Show an order')
+@toolOptions({ returns: OrderView, readOnly: true }) // structuredContent → the widget's data
+@mcpWidget(OrderCard)
+findOrder(args: FindOrderArgs) { ... }
+
+@description('Reload an order (called by the widget)')
+@toolOptions({ returns: OrderView })
+@mcpWidget(OrderCard, { visibility: ['app'] }) // hidden from the model
+refreshOrder(args: FindOrderArgs) { ... }
+```
+
+Nothing else to register: the server advertises the `resources` capability, lists `ui://<server name>/<widget name>` (mimeType `text/html;profile=mcp-app`) and adds `_meta.ui.resourceUri` to the linked tools.
+
+Hooks and API (all from `@wabot-dev/framework/ui`, re-render when the host sends data):
+
+| Hook                    | Returns                                                                                                                                                                            |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useToolResult<S>()`    | `{ content, structuredContent?: S, isError?, _meta? }` once the call finished; undefined while it runs                                                                             |
+| `useToolInput<T>()`     | The tool's arguments, once the host sent them                                                                                                                                      |
+| `useToolInputPartial()` | Arguments while the model is still writing them (previews only)                                                                                                                    |
+| `useToolCancelled()`    | The reason, if the host cancelled the call                                                                                                                                         |
+| `useHostContext()`      | `theme`, `displayMode`, `locale`, `timeZone`, `platform`, `containerDimensions`, `safeAreaInsets`, `styles`                                                                        |
+| `useWidget()`           | `callTool(name, args)`, `readResource(uri)`, `sendMessage(text)`, `updateModelContext({ content?, structuredContent? })`, `openLink(url)`, `requestDisplayMode(mode)`, `connected` |
+
+`structuredContent` is for the view and never reaches the model; `content` (the text) is what the model reads — declare `returns` so the widget gets typed data. The runtime applies the host's theme (`data-theme` and `color-scheme` on `<html>`) and design tokens (`--color-*`, `--font-*` CSS variables) to the document, and reports the content size so the host fits the iframe.
+
+`defineWidget(Component, options)`:
+
+| Option                                                                       | Purpose                                                                                                              |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `title`, `description`                                                       | Of the `ui://` resource                                                                                              |
+| `csp: { connectDomains?, resourceDomains?, frameDomains?, baseUriDomains? }` | Origins the view may `fetch` / load images, scripts, fonts from / frame. Default: none — the host blocks the network |
+| `permissions: { camera?, microphone?, geolocation?, clipboardWrite? }`       | Asked of the host, which may refuse: feature-detect                                                                  |
+| `prefersBorder`                                                              | Ask for a border and background (`true`) or none (`false`)                                                           |
+| `domain`                                                                     | Dedicated sandbox origin, in the format a specific host documents                                                    |
+
+Rules for widgets:
+
+- The view runs in a sandbox with **no network by default**: get data from the tool result or `callTool`, not from `fetch` (declare `csp.connectDomains` if you must). Everything you import — components, CSS modules, small images (inlined as data URLs) — is bundled into the document.
+- Server code never runs in the widget: import only from `@wabot-dev/framework/ui` and browser-safe modules.
+- Tools must still return a meaningful text: clients that cannot render widgets (and the model) only see `content`. Those clients get the tools without `_meta.ui`, and app-only tools (`visibility: ['app']`) are hidden from them.
+- An app-only tool is still a tool any client of the endpoint can call: guard and validate it like the rest.
+
+Build and dev: the runner discovers `*.widget.tsx` files and bundles a widget from source on every read (served with `ttlMs: 0`, so hosts always get the latest). The production build (`wabot build`) bundles each widget once, minified, and embeds its HTML in the server bundle — no assets to deploy.
 
 ## Auth, rate limits and other middlewares
 
-Put guards and middlewares **on the server class**: they run, top to bottom, for every request to the endpoint — before any MCP processing, so an unauthenticated client gets `401` first.
+Put guards and middlewares **on the server class**: they run, top to bottom, for every request to the endpoint — tools, resources and prompts alike — before any MCP processing, so an unauthenticated client gets `401` first.
 
 - `@jwtGuard()` — `Authorization: Bearer <jwt>`. A refused request gets `401` with `WWW-Authenticate: Bearer`.
 - `@apiKeyGuard()` — `Authorization: Api-Key <secret>`. Works with clients that let you set headers (Claude Code, Cursor, most SDKs).
 - `@rateLimit(...)` — the spec requires rate-limiting tool calls; the default key is per-endpoint-per-IP, pass `key` to limit per user or key.
 - Any `@middleware(X)`.
 
-Tools read the caller from `Auth<D>` as usual (`auth.require()`). OAuth 2.1 discovery (protected-resource metadata) is not built in yet: for clients that only do OAuth, put the server behind your own authorization server and validate its tokens in a custom middleware.
+Tools and resource/prompt methods read the caller from `Auth<D>` as usual (`auth.require()`).
+
+### OAuth 2.1 — `oauth`
+
+Clients like Claude and ChatGPT connect to remote servers through **MCP authorization**: the server is an OAuth 2.1 resource server, the user signs in at your authorization server (Auth0, Keycloak, Entra ID, Cognito, WorkOS, …) and the client sends the access token it got. The framework is only the resource server: it never issues tokens.
+
+```typescript
+@mcpServer({
+  tools: [OrdersTools],
+  oauth: { requiredScopes: ['mcp:use'] }, // `true` to take everything from the env
+})
+export class ShopMcpServer {}
+```
+
+```bash
+MCP_OAUTH_RESOURCE=https://mcp.example.com/mcp           # canonical URI of this server = token audience
+MCP_OAUTH_AUTHORIZATION_SERVERS=https://auth.example.com # exact `iss` values, comma-separated
+MCP_OAUTH_REQUIRED_SCOPES=mcp:use                        # optional
+MCP_OAUTH_JWKS_URI=...                                   # optional: default from the issuer's metadata
+```
+
+What it does:
+
+- Serves the protected-resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource/<path>` — clients read it to find the authorization server.
+- Requires `Authorization: Bearer <token>` on every request, before anything else. The token must be a JWT signed with a key from the authorization server's JWKS (found through its RFC 8414 / OpenID metadata, cached, refetched on key rotation), issued by a listed issuer, for this server's `resource` as audience, and not expired. Only asymmetric algorithms (RS*, PS*, ES*).
+- No token or an invalid one → `401` with `WWW-Authenticate: Bearer resource_metadata="…", scope="…"` (plus `error="invalid_token"`); a token without the required scopes → `403` `error="insufficient_scope"`. That challenge is what makes the client start or step up the sign-in.
+- Assigns `Auth` with the token's claims (`authInfo: (token) => ({ userId: token.subject })` to shape it) and registers `McpAccessToken` (`scopes`, `subject`, `clientId`, `claims`) in the request container.
+
+Per-tool scopes: `@mcpScopes('orders:write')` next to `@description`. A call whose token lacks it gets `403 insufficient_scope` naming every scope the call needs, and the client re-authorizes with them. `scopeSatisfies(granted, required)` handles scope hierarchies.
+
+Other `oauth` fields: `scopesSupported` (default: required + every `@mcpScopes`), `algorithms`, `clockToleranceSeconds` (30), `resourceName`, `resourceDocumentation`, and `verifyToken(token) => claims` to replace JWT validation (opaque tokens checked by introspection — the audience check is then yours). Don't combine `oauth` with `@jwtGuard`/`@apiKeyGuard` on the same server: both would assign `Auth`. Never forward the client's token to other APIs (token passthrough is forbidden): call them with the server's own credentials.
+
+In tests, register the settings instead of using env: `createMcpHarness({ servers, register: [[McpOAuthConfig, { resource, authorizationServers: [issuer] }]] })` and sign tokens with a test key served from a small local JWKS endpoint.
 
 Requests carrying an `Origin` header that is not in `allowedOrigins` are refused with `403` (DNS-rebinding protection). Servers, CLIs and desktop clients send no `Origin` and are not affected. Allowed origins also get CORS headers and preflight answers.
 
-## What clients get
+## Connecting clients
 
-- **`server/discover`** — supported versions, capabilities (`tools`), `serverInfo`, `instructions`.
-- **`tools/list`** — every exposed tool, in declaration order.
-- **`tools/call`** — the tool's return value as one text block: strings as is, numbers/booleans stringified, objects as JSON, `undefined` as `success`. The client sees the same text a mindset's model would.
-  - Invalid arguments (failed validators) and exceptions thrown by the tool come back as a **tool error** (`isError: true`) with the description, so the model can correct itself. Never thrown back as a protocol error.
-  - An unknown or denied tool name is a protocol error (`-32602`).
+Clients connect to the endpoint URL; nothing launches the app as a subprocess. The app is a server shared by all its clients — one process (or one deployment) for everyone, not one per client — so there is no stdio transport.
 
-Protocol errors are JSON-RPC errors with the HTTP status the spec requires (`400` for bad `_meta`/headers/version, `404` for unknown methods, `405` for `GET`/`DELETE`). A guard or rate limit that refuses a request answers its own status (`401`, `403`, `429`) with JSON-RPC code `-32000` and `data.httpStatus`.
+- **Claude Code**: `claude mcp add --transport http shop https://shop.example.com/mcp` (add `--header "Authorization: Bearer <token>"` for a `@jwtGuard` / `@apiKeyGuard` server; an `oauth` server makes it sign in on first use).
+- **Cursor and other IDEs**: the URL in their MCP config (`"url": "https://shop.example.com/mcp"`).
+- **claude.ai / Claude Desktop custom connectors, ChatGPT**: the URL; they connect from the cloud, so it must be public https (deploy it, or use a tunnel while developing). They authorize through `oauth`.
+- **Local development**: with `npm run dev` running, a client on your machine (Claude Code, Cursor, the MCP Inspector) reaches `http://localhost:3000/mcp`.
 
-## `McpRequestContext`
+## Protocol errors
 
-Inject `McpRequestContext` into a tool (or a service it uses) to read the current request: `requestId`, `method`, `protocolVersion`, `clientCapabilities`, `clientInfo`. It only exists in the per-request container of an MCP call. `clientInfo` is self-reported — use it for logs, never for authorization. Nothing persists between requests: the protocol is stateless, so state that spans calls must travel as tool arguments (e.g. an id your tool returned earlier).
+JSON-RPC errors with the HTTP status the spec requires: `400` for bad `_meta`, headers or version, `404` for unknown methods, `405` for `GET`/`DELETE`, `413` for a body over `bodyLimit`. A guard or rate limit that refuses a request answers its own status (`401`, `403`, `429`) with JSON-RPC code `-32000` and `data.httpStatus`. Unexpected exceptions answer `500` / `-32603` "Internal error" and are logged; their message never reaches the client.
 
 ## Testing — `createMcpHarness`
 
@@ -118,20 +396,25 @@ after(() => mcp.close())
 
 test('finds an order', async () => {
   const client = mcp.as({ userId: 'u1' }) // signed Bearer token; withHeaders({...}) for API keys
-  const tools = await client.listTools()
   const result = await client.callTool('findOrder', { id: 'A-1041' })
   assert.equal(result.isError, undefined)
-  assert.deepEqual(JSON.parse(result.content[0].text), { id: 'A-1041', status: 'paid' })
+  assert.deepEqual(result.structuredContent, { id: 'A-1041', status: 'paid' })
+
+  const order = await client.readResource('shop://orders/1041')
+  const prompt = await client.getPrompt('reply', { message: 'where is my order?' })
 })
 ```
 
-- `discover()`, `listTools()`, `callTool(name, args)` return the result and throw `McpHarnessError` (with `.error.code`) on a JSON-RPC error.
-- `request(method, params, { headers?, meta?, clientCapabilities?, path? })` returns `{ status, body, headers }` for protocol-level assertions; `raw(body, { method?, headers?, path? })` sends anything.
+- `discover()`, `listTools()`, `callTool(name, args)`, `listResources()`, `listResourceTemplates()`, `readResource(uri)`, `listPrompts()`, `getPrompt(name, args)` return the result and throw `McpHarnessError` (with `.error.code`, `.error.data`) on a JSON-RPC error. Each takes `{ path }` for a server not on `/mcp`.
+- `request(method, params, { headers?, meta?, clientCapabilities?, path? })` returns `{ status, body, headers, notifications }` for protocol-level assertions. Pass `meta: { progressToken: 't1' }` to receive progress: `notifications` holds what the server streamed before the result.
+- `raw(body, { method?, headers?, path? })` sends anything.
+- `mcp.withAppsSupport()` — a client that declares it renders widgets: it sees `_meta.ui`, app-only tools and the `ui://` resources (the default client does not). Pass `widgetFiles: [path]` to `createMcpHarness` so reading a `ui://` resource bundles the real widget.
 - `mcp.endpoint` is the full URL, to point a real MCP client at it.
 
 ## Rules
 
 - Expose only what an external client may call: list tool classes explicitly and use `deny` for the rest. A tool marked `exposeToMindsets: false` is still exposed if you list its class here.
-- Always guard a server that reaches user data; tools must still check `Auth` themselves.
+- Always guard a server that reaches user data (`oauth` for clients like Claude and ChatGPT, `@jwtGuard`/`@apiKeyGuard` for clients you configure); tools and resource methods must still check `Auth` themselves.
 - Tool names should be 1–128 chars of `A-Z a-z 0-9 _ - .` (the runner warns otherwise).
 - Don't rely on anything from a previous request — no sessions exist.
+- Long tools report progress and honor `request.signal`.

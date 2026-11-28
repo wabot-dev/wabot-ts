@@ -8,6 +8,7 @@ import { ExpressProvider } from '@/feature/express'
 import { EXPRESS_REQ, EXPRESS_RES } from '@/feature/rest-controller'
 import { assertHeaderMatches } from './headers'
 import { McpError } from './McpError'
+import { McpAuthError } from './auth/McpAuthError'
 import { McpRequestContext } from './McpRequestContext'
 import { type IMcpMessage, McpServerRuntime } from './McpServerRuntime'
 import { type IMcpJsonRpcResponse, MCP_ERROR, MCP_HEADERS, type McpRequestId } from './protocol'
@@ -17,6 +18,8 @@ export interface IRegisterMcpServersOptions {
   baseContainer?: DependencyContainer
   /** Express provider to mount the endpoints on. */
   expressProvider?: ExpressProvider
+  /** esbuild aliases for bundling widgets on demand (in-repo development). */
+  widgetAlias?: Record<string, string>
 }
 
 /** Methods whose `Mcp-Name` header mirrors a body field. */
@@ -43,7 +46,7 @@ export function registerMcpServers(
 
   const paths = new Map<string, string>()
   for (const ctor of servers) {
-    const runtime = new McpServerRuntime(ctor, baseContainer)
+    const runtime = new McpServerRuntime(ctor, baseContainer, { widgetAlias: options.widgetAlias })
     const previous = paths.get(runtime.path)
     if (previous) {
       throw new Error(`@mcpServer ${ctor.name} and ${previous} both use the path '${runtime.path}'`)
@@ -56,8 +59,11 @@ export function registerMcpServers(
 }
 
 /** Mount the servers and open the HTTP port. */
-export function runMcpServers(servers: IConstructor<any>[]): void {
-  registerMcpServers(servers).listen()
+export function runMcpServers(
+  servers: IConstructor<any>[],
+  options: Pick<IRegisterMcpServersOptions, 'widgetAlias'> = {},
+): void {
+  registerMcpServers(servers, options).listen()
 }
 
 function mountStreamableHttp(
@@ -65,6 +71,18 @@ function mountStreamableHttp(
   runtime: McpServerRuntime,
   baseContainer: DependencyContainer,
 ): void {
+  // RFC 9728 protected-resource metadata: public, readable from any origin.
+  if (runtime.oauth) {
+    const metadata = runtime.oauth.metadata
+    for (const metadataPath of runtime.oauth.metadataPaths) {
+      app.get(metadataPath, (_req: Request, res: Response) => {
+        res.setHeader('Access-Control-Allow-Origin', '*')
+        res.setHeader('Cache-Control', 'public, max-age=3600')
+        res.json(metadata)
+      })
+    }
+  }
+
   const allowedOrigins = runtime.config.allowedOrigins ?? []
   const originAllowed = (origin: string | undefined) =>
     origin === undefined || allowedOrigins.includes('*') || allowedOrigins.includes(origin)
@@ -125,12 +143,18 @@ async function handlePost(
   baseContainer: DependencyContainer,
 ): Promise<void> {
   let id: McpRequestId | undefined = McpServerRuntime.readId(req.body)
+  const response = new StreamableHttpResponse(res)
   const requestContainer = baseContainer.createChildContainer()
   requestContainer.register(Container, { useValue: requestContainer })
   requestContainer.register(EXPRESS_REQ, { useValue: req })
   requestContainer.register(EXPRESS_RES, { useValue: res })
 
   try {
+    // OAuth first: an unauthenticated client learns nothing about the request.
+    if (runtime.oauth) {
+      await runtime.oauth.authenticate(req, requestContainer)
+    }
+
     const message = runtime.parseMessage(req.body)
     id = message.kind === 'request' ? message.id : undefined
 
@@ -151,13 +175,16 @@ async function handlePost(
     assertStandardHeaders(req, message)
 
     requestContainer.register(McpRequestContext, {
-      useValue: new McpRequestContext(
-        message.id,
-        message.method,
-        meta.protocolVersion,
-        meta.clientCapabilities,
-        meta.clientInfo,
-      ),
+      useValue: new McpRequestContext({
+        requestId: message.id,
+        method: message.method,
+        protocolVersion: meta.protocolVersion,
+        clientCapabilities: meta.clientCapabilities,
+        clientInfo: meta.clientInfo,
+        progressToken: meta.progressToken,
+        signal: response.signal,
+        notify: (method, params) => response.notify(method, params),
+      }),
     })
 
     const toolName =
@@ -174,33 +201,90 @@ async function handlePost(
           'jsonrpc.request.id': String(message.id),
           'gen_ai.tool.name': toolName,
         },
-        () => runtime.dispatch(message, requestContainer),
+        () => runtime.dispatch(message, requestContainer, meta),
       ),
     )
-    sendJsonRpc(res, 200, { jsonrpc: '2.0', id: message.id, result })
+    response.send(200, { jsonrpc: '2.0', id: message.id, result })
   } catch (err) {
-    if (res.headersSent) {
-      logger.error(`MCP request failed after the response started`, err)
-      return
-    }
-    if (err instanceof McpError) {
-      sendJsonRpc(res, err.httpStatus, errorBody(id, err.code, err.message, err.data))
+    if (err instanceof McpAuthError) {
+      res.setHeader('WWW-Authenticate', err.wwwAuthenticate)
+      response.send(
+        err.httpStatus,
+        errorBody(id, MCP_ERROR.requestRefused, err.message, {
+          httpStatus: err.httpStatus,
+          error: err.error,
+        }),
+      )
+    } else if (err instanceof McpError) {
+      response.send(err.httpStatus, errorBody(id, err.code, err.message, err.data))
     } else if (err instanceof RequestRefused) {
       const { httpStatus, code, message } = err
       if (httpStatus === 401 && !res.getHeader('WWW-Authenticate')) {
         res.setHeader('WWW-Authenticate', 'Bearer')
       }
-      sendJsonRpc(
-        res,
+      response.send(
         httpStatus,
         errorBody(id, MCP_ERROR.requestRefused, message, { httpStatus, ...(code ? { code } : {}) }),
       )
     } else {
       logger.error(`MCP request failed`, err)
-      sendJsonRpc(res, 500, errorBody(id, MCP_ERROR.internalError, 'Internal error'))
+      response.send(500, errorBody(id, MCP_ERROR.internalError, 'Internal error'))
     }
   } finally {
     requestContainer.dispose()
+  }
+}
+
+/**
+ * The response to one request. It starts as a plain JSON answer and turns
+ * into an SSE stream the first time the handler sends a notification
+ * (progress), so requests that never notify stay a single JSON object.
+ * Closing the connection before the answer is the client's cancellation.
+ */
+class StreamableHttpResponse {
+  private readonly abort = new AbortController()
+  private streaming = false
+
+  constructor(private readonly res: Response) {
+    res.on('close', () => {
+      if (!res.writableEnded) this.abort.abort()
+    })
+  }
+
+  get signal(): AbortSignal {
+    return this.abort.signal
+  }
+
+  private get closed(): boolean {
+    return this.abort.signal.aborted || this.res.writableEnded || this.res.destroyed
+  }
+
+  notify(method: string, params: Record<string, unknown>): void {
+    if (this.closed) return
+    if (!this.streaming) {
+      this.streaming = true
+      this.res.status(200)
+      this.res.setHeader('Content-Type', 'text/event-stream')
+      this.res.setHeader('Cache-Control', 'no-cache, no-transform')
+      this.res.setHeader('X-Accel-Buffering', 'no')
+      this.res.flushHeaders()
+    }
+    this.writeEvent({ jsonrpc: '2.0', method, params })
+  }
+
+  /** The final answer: ends the stream, or is the whole JSON response. */
+  send(status: number, body: IMcpJsonRpcResponse): void {
+    if (this.closed) return
+    if (this.streaming) {
+      this.writeEvent(body)
+      this.res.end()
+      return
+    }
+    sendJsonRpc(this.res, status, body)
+  }
+
+  private writeEvent(message: unknown): void {
+    this.res.write(`event: message\ndata: ${JSON.stringify(message)}\n\n`)
   }
 }
 

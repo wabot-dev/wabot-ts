@@ -74,9 +74,20 @@ export class HelloController {
   }
 }
 `,
+  'src/GreetingCard.widget.tsx': `
+import { defineWidget, useToolResult } from '@wabot-dev/framework/ui'
+
+function GreetingCard() {
+  const result = useToolResult()
+  return <p>{result ? (result.content[0] as any).text : 'Waiting for the greeting'}</p>
+}
+
+export default defineWidget(GreetingCard, { prefersBorder: true })
+`,
   'src/GreetingMcpServer.ts': `
-import { description, isString, mcpServer, tools } from '@wabot-dev/framework'
+import { description, isString, mcpServer, mcpWidget, tools } from '@wabot-dev/framework'
 import { Greeting } from './Greeting'
+import GreetingCard from './GreetingCard.widget'
 
 export class GreetArgs {
   @isString()
@@ -89,6 +100,7 @@ export class GreetingTools {
   constructor(private greeting: Greeting) {}
 
   @description('Greet someone by name')
+  @mcpWidget(GreetingCard)
   greet(args: GreetArgs) {
     return this.greeting.text(args.name)
   }
@@ -233,6 +245,45 @@ test.describe('build empaquetado', () => {
     assert.equal(res.status, 200, serverOutput)
     const body = await res.json()
     assert.deepEqual(body.result.content, [{ type: 'text', text: 'hola ana' }])
+  })
+
+  test('sirve el widget de una tool como un documento HTML embebido en el build', async () => {
+    const meta = {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      'io.modelcontextprotocol/clientCapabilities': {
+        extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } },
+      },
+    }
+    const call = (id: number, method: string, params: Record<string, unknown>, name?: string) =>
+      fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'MCP-Protocol-Version': '2026-07-28',
+          'Mcp-Method': method,
+          ...(name ? { 'Mcp-Name': name } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, _meta: meta } }),
+      }).then((res) => res.json())
+
+    const list = await call(1, 'tools/list', {})
+    const greet = list.result.tools.find((t: { name: string }) => t.name === 'greet')
+    assert.deepEqual(
+      greet._meta,
+      { ui: { resourceUri: 'ui://greeter/GreetingCard' } },
+      serverOutput,
+    )
+
+    const uri = 'ui://greeter/GreetingCard'
+    const read = await call(2, 'resources/read', { uri }, uri)
+    const contents = read.result.contents[0]
+    assert.equal(contents.mimeType, 'text/html;profile=mcp-app', serverOutput)
+    assert.deepEqual(contents._meta, { ui: { prefersBorder: true } })
+    assert.match(contents.text, /^<!doctype html>/)
+    assert.match(contents.text, /Waiting for the greeting/)
+    assert.match(contents.text, /ui\/initialize/)
+    // Prebuilt: cacheable like the rest of the server's lists.
+    assert.ok(read.result.ttlMs > 0)
   })
 
   test('entrega el DTO a una vista', async () => {

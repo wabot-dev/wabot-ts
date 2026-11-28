@@ -4,10 +4,11 @@ import { CustomError, errorToPlainObject } from '@/core/error'
 import { Logger } from '@/core/logger'
 import { addCount, withSpan } from '@/core/observability'
 import { DescriptionMetadataStore } from '@/core/description'
-import { validateModel } from '@/core/validation'
+import { flattenValidationError, validateModel } from '@/core/validation'
 import { IToolSchema } from './IToolSchema'
 import { IToolClassInfo, IToolFunctionInfo, ToolMetadataStore } from './ToolMetadataStore'
-import { buildPropertySchema } from './buildParameterSchema'
+import { buildModelSchema, buildPropertySchema } from './buildParameterSchema'
+import { IToolParameterSchema } from './IToolSchema'
 
 /**
  * Outcome of {@link ToolInvoker.invoke}: what the tool returned, or why the
@@ -20,6 +21,11 @@ export interface IToolInvocation {
   text: string
   /** The value the tool returned (successful calls only). */
   value?: unknown
+  /**
+   * The returned value as plain JSON, checked against the model declared
+   * with `@toolOptions({ returns })`. Only for tools that declare one.
+   */
+  structured?: unknown
 }
 
 /** A tool selector: either the tool class itself or one of its function names. */
@@ -95,7 +101,39 @@ export class ToolInvoker {
           ),
         }
       }),
+      ...this.optionsSchema(fn),
     }
+  }
+
+  /** Title, hints, icons and output schema declared with `@toolOptions`. */
+  private optionsSchema(fn: IToolFunctionInfo): Partial<IToolSchema> {
+    const options = fn.options
+    if (!options) return {}
+    const { title, readOnly, destructive, idempotent, openWorld, icons } = options
+    const hints = Object.fromEntries(
+      Object.entries({ readOnly, destructive, idempotent, openWorld }).filter(
+        ([, value]) => value !== undefined,
+      ),
+    )
+    return {
+      ...(title ? { title } : {}),
+      ...(Object.keys(hints).length > 0 ? { hints } : {}),
+      ...(icons ? { icons } : {}),
+      ...(fn.returns ? { outputSchema: this.outputSchema(fn.returns) } : {}),
+    }
+  }
+
+  private outputSchema(returns: NonNullable<IToolFunctionInfo['returns']>): IToolParameterSchema {
+    const { properties, required } = buildModelSchema(returns.validatorsInfo, {
+      descriptionStore: this.descriptionStore,
+    })
+    const object: IToolParameterSchema = {
+      type: 'object',
+      properties,
+      ...(required.length > 0 ? { required } : {}),
+      additionalProperties: false,
+    }
+    return returns.isArray ? { type: 'array', items: object } : object
   }
 
   /**
@@ -224,7 +262,7 @@ export class ToolInvoker {
           error: 'INVALID_ARGUMENTS',
           message:
             'The provided arguments did not pass validation. Inspect the errors below and re-issue the call with corrected arguments.',
-          details: this.flattenValidationError(validation.error),
+          details: flattenValidationError(validation.error),
         })
         this.logger.warn(`Function '${name}' received invalid arguments`, {
           params: rawParams,
@@ -239,6 +277,9 @@ export class ToolInvoker {
       const module = this.container.resolve<any>(fnMetadata.moduleConstructor as any)
 
       const response = await module[name](paramsObj)
+      if (fnMetadata.returns) {
+        return await this.structuredResult(fnMetadata, response)
+      }
       if (!response) {
         return { isError: false, text: 'success', value: response }
       }
@@ -256,6 +297,43 @@ export class ToolInvoker {
       }
       return { isError: true, text: aiResponse }
     }
+  }
+
+  /**
+   * Result of a tool that declared `returns`: the value as plain JSON, checked
+   * against the model. A mismatch is a bug in the tool, reported as a failed
+   * call rather than handing clients data that breaks the advertised schema.
+   */
+  private async structuredResult(
+    fnMetadata: IToolFunctionInfo,
+    response: unknown,
+  ): Promise<IToolInvocation> {
+    const returns = fnMetadata.returns!
+    const json = response === undefined ? null : JSON.parse(JSON.stringify(response))
+    const items = returns.isArray ? (Array.isArray(json) ? json : null) : [json]
+    const errors = items
+      ? items.flatMap((item: unknown, index: number) => {
+          const { error } = validateModel(item, returns.validatorsInfo)
+          if (!error) return []
+          const prefix = returns.isArray ? `[${index}]` : ''
+          return flattenValidationError(error, prefix)
+        })
+      : [{ path: '(root)', message: 'expected an array' }]
+    if (errors.length > 0) {
+      this.logger.error(
+        `Function '${fnMetadata.name}' returned a value that does not match its declared ${returns.model.name}`,
+        { errors },
+      )
+      return {
+        isError: true,
+        text: JSON.stringify({
+          error: 'INVALID_TOOL_OUTPUT',
+          message: `The tool returned data that does not match its declared output (${returns.model.name}).`,
+          details: errors,
+        }),
+      }
+    }
+    return { isError: false, text: JSON.stringify(json), value: response, structured: json }
   }
 
   private isAllowed(info: IToolClassInfo, fn: IToolFunctionInfo): boolean {
@@ -288,37 +366,6 @@ export class ToolInvoker {
     return description
   }
 
-  private flattenValidationError(error: any, path = ''): { path: string; message: string }[] {
-    const out: { path: string; message: string }[] = []
-    if (!error) return out
-    if (Array.isArray(error?.items)) {
-      error.items.forEach((itemErrors: any, idx: number) => {
-        if (!itemErrors) return
-        const itemPath = `${path}[${idx}]`
-        if (Array.isArray(itemErrors)) {
-          itemErrors.forEach((ie) => out.push(...this.flattenValidationError(ie, itemPath)))
-        } else {
-          out.push(...this.flattenValidationError(itemErrors, itemPath))
-        }
-      })
-      if (out.length > 0) return out
-    }
-    if (error?.properties && typeof error.properties === 'object') {
-      for (const propName in error.properties) {
-        const propErrors = error.properties[propName]
-        const propPath = path ? `${path}.${propName}` : propName
-        if (Array.isArray(propErrors)) {
-          propErrors.forEach((pe: any) => out.push(...this.flattenValidationError(pe, propPath)))
-        }
-      }
-      if (out.length > 0) return out
-    }
-    if (typeof error.description === 'string') {
-      out.push({ path: path || '(root)', message: error.description })
-    }
-    return out
-  }
-
   async functionResponseToString(response: any): Promise<string> {
     if (response instanceof Response) {
       const contentType = response.headers.get('Content-Type') || ''
@@ -336,6 +383,11 @@ export class ToolInvoker {
         httpCode: response.status,
         body: typeof body === 'object' ? body : { message: body },
       })
+    }
+
+    // Values that know how to describe themselves to a model (e.g. McpContent).
+    if (typeof response?.toToolText === 'function') {
+      return String(response.toToolText())
     }
 
     const type = typeof response

@@ -50,7 +50,7 @@ export class AccountController {
 }
 ```
 
-Put the guard on the class instead of a method to protect every endpoint of the controller (class guards run before method guards). The same works for `@apiKeyGuard()`, and it is how an `@mcpServer` is protected (see `wabot-mcp`).
+Put the guard on the class instead of a method to protect every endpoint of the controller (class guards run before method guards). The same works for `@apiKeyGuard()`, and it is how an `@mcpServer` is protected for clients you configure. For MCP clients that sign users in with OAuth (Claude, ChatGPT), use `@mcpServer({ oauth })` instead — an OAuth 2.1 resource server validating your authorization server's tokens (see `wabot-mcp`).
 
 `@jwtGuard()` reads `Authorization: Bearer <token>` or, failing that, the auth cookie (`JWT_COOKIE_NAME`, default `wabot_jwt`), verifies it with `JwtConfig` (env-driven, see below), and calls `auth.assign(payload)`.
 

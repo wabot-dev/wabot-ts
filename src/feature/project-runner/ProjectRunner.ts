@@ -23,7 +23,7 @@ import {
   VoiceControllerMetadataStore,
 } from '@/feature/voice-call'
 import { runRestControllers } from '@/feature/rest-controller'
-import { McpServerMetadataStore, runMcpServers } from '@/feature/mcp'
+import { discoverWidgets, McpServerMetadataStore, runMcpServers } from '@/feature/mcp'
 import {
   runCommandHandlers,
   runCronHandlers,
@@ -541,7 +541,12 @@ export class ProjectRunner {
 
     if (components.mcpServers.length > 0) {
       logger.info(`Starting ${components.mcpServers.length} MCP server(s)`)
-      runMcpServers(components.mcpServers)
+      // In dev, widgets are bundled from their *.widget.tsx on each read; the
+      // production build embeds their HTML instead (see src/build).
+      if (!this.preloaded) {
+        await discoverWidgets(files)
+      }
+      runMcpServers(components.mcpServers, { widgetAlias: this.ui.bundlerAlias })
     }
 
     if (components.uiControllers.length > 0) {

@@ -34,6 +34,15 @@ export class McpError extends Error {
     return new McpError({ code: MCP_ERROR.invalidParams, message, httpStatus })
   }
 
+  /** `-32602` with the URI, as the spec asks for a resource that does not exist. */
+  static resourceNotFound(uri: string): McpError {
+    return new McpError({
+      code: MCP_ERROR.invalidParams,
+      message: 'Resource not found',
+      data: { uri },
+    })
+  }
+
   static methodNotFound(method: string): McpError {
     return new McpError({
       code: MCP_ERROR.methodNotFound,

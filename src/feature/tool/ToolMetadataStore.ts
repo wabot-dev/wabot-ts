@@ -4,6 +4,7 @@ import { DescriptionMetadataStore } from '@/core/description'
 import { IConstructor } from '@/core/generics'
 import { ValidationMetadataStore } from '@/core/validation'
 import { IToolMetadata } from './IToolMetadata'
+import { IToolOptions } from './IToolOptions'
 
 /**
  * Registry of `@tools` classes (also fed by the deprecated `@mindsetModule`).
@@ -14,6 +15,7 @@ import { IToolMetadata } from './IToolMetadata'
 @singleton()
 export class ToolMetadataStore {
   private readonly toolClasses = new Map<Function, IToolMetadata>()
+  private readonly toolOptions = new Map<Function, Map<string, IToolOptions>>()
 
   constructor(
     private descriptionMetadataStore: DescriptionMetadataStore,
@@ -22,6 +24,31 @@ export class ToolMetadataStore {
 
   public saveToolMetadata(metadata: IToolMetadata): void {
     this.toolClasses.set(metadata.constructor, metadata)
+  }
+
+  public saveToolOptions(toolCtor: Function, functionName: string, options: IToolOptions): void {
+    let classOptions = this.toolOptions.get(toolCtor)
+    if (!classOptions) {
+      this.toolOptions.set(toolCtor, (classOptions = new Map()))
+    }
+    classOptions.set(functionName, { ...classOptions.get(functionName), ...options })
+  }
+
+  /** The model a tool declared with `@toolOptions({ returns })`, with its validators. */
+  private returnsInfo(options: IToolOptions | undefined) {
+    if (!options?.returns) return undefined
+    const isArray = Array.isArray(options.returns)
+    const model = (
+      isArray ? (options.returns as IConstructor<any>[])[0] : options.returns
+    ) as IConstructor<any>
+    if (typeof model !== 'function') {
+      throw new Error(`@toolOptions returns must be a model class or [ModelClass]`)
+    }
+    return {
+      model,
+      isArray,
+      validatorsInfo: this.validationMetadataStore.getModelValidatorsInfo(model),
+    }
   }
 
   public getToolClassInfo(toolCtor: IConstructor<any>) {
@@ -81,6 +108,8 @@ export class ToolMetadataStore {
           description: x.description,
           argsDescriptions: argsDescriptionsWithTypes,
           argsValidatorsInfo: functionArgsModelValidatorsInfo,
+          options: this.toolOptions.get(toolCtor)?.get(x.propertyName),
+          returns: this.returnsInfo(this.toolOptions.get(toolCtor)?.get(x.propertyName)),
         }
       }),
     }
