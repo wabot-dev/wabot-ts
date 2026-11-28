@@ -1,6 +1,6 @@
 ---
 name: wabot-mcp
-description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), prompts (@mcpPrompt), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
+description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), prompts (@mcpPrompt), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
 ---
 
 # MCP servers
@@ -192,6 +192,63 @@ export class ImportTools {
 - Also: `requestId`, `method`, `protocolVersion`, `clientCapabilities`, `clientInfo` (self-reported — logs only, never authorization), `progressToken`.
 
 `McpRequestContext` exists only in the per-request container of an MCP request. A tool class that injects it cannot be resolved by a mindset or an agent, so keep MCP-only tools in their own class. Nothing persists between requests: state that spans calls travels as tool arguments (e.g. an id your tool returned earlier).
+
+### Asking the user — elicitation
+
+A tool, a prompt or a resource method can stop to ask the user something through the client: a confirmation, a choice, missing data. Declare the form as a class with validators, like any arguments class, and `await request.elicit(...)`:
+
+```typescript
+export class ConfirmCancel {
+  @isBoolean()
+  @description('Tick to cancel the order for good')
+  confirm: boolean = false // field initializers are the form's defaults
+
+  @isIn(['changed my mind', 'too slow', 'other'])
+  @description('Why')
+  reason: string = 'changed my mind'
+}
+
+@tools()
+export class OrderMcpTools {
+  constructor(
+    private request: McpRequestContext,
+    private orders: OrderService,
+  ) {}
+
+  @description('Cancel an order, after the user confirms')
+  async cancelOrder(args: OrderIdArgs) {
+    const order = await this.orders.findOwned(args.id) // reads are fine: they run every round
+    const answer = await this.request.elicit(ConfirmCancel, {
+      message: `Cancel order ${order.number} (${order.total})?`,
+    })
+    if (answer.action !== 'accept' || !answer.content.confirm) return 'The order was kept'
+    await this.orders.cancel(order.id, answer.content.reason) // side effects only after the answers
+    return 'Order cancelled'
+  }
+}
+```
+
+How it runs — there is no session (MCP's multi round-trip requests):
+
+1. The first time, `elicit` stops the method and the client receives `input_required` with the form (`elicitation/create`) and a signed `requestState`.
+2. The client shows the form and retries the same call with the answer.
+3. The method runs **again from the start**; this time `elicit` resolves with what the user did. Several questions take one round each, and earlier answers are kept; questions inside one `Promise.all` go out together.
+
+So everything before an `elicit` runs once per round: reads are fine, but writes, emails and charges go after the last question.
+
+- The result is `{ action: 'accept', content }` (`content` is a validated instance of the class) or `{ action: 'decline' | 'cancel' }`. Handle all three. Content that fails the validators is asked again; the method never sees it.
+- Forms are flat: strings (`@isString`, `@isDate` → date-time), numbers, booleans, `@isIn` enums and `@isArray()` + `@isIn` multi-selects. `@description` is the field help, `@isOptional` makes it optional. A nested `@isModel` throws.
+- **Never ask for passwords, API keys, tokens or payment data in a form.** Send the user to a page of yours instead: `await request.elicitUrl({ message, url })` returns `'accept' | 'decline' | 'cancel'`. Accepting means they agreed to open it, not that they finished: check your own state (e.g. the stored third-party token) and, if it is not there yet, return a message or ask again with another `key`. That page must verify that whoever opens it is the same user (session cookie / same `sub`) — never put personal data or a pre-authenticated link in the URL.
+- A client that did not declare elicitation gets a `-32021` protocol error (missing client capability), never a form. Use `request.canElicit()` (or `canElicit('url')`) to do something else for those clients — e.g. proceed without confirming a harmless action, or refuse a destructive one with a message.
+- Each question is found by its position in the request (`input-1`, `input-2`, …) and an answer only counts for the exact question it was given to (same form, same message). If which questions you ask depends on data that can change between rounds, pass a stable `key: 'confirm-cancel'`.
+- Retried results are never cached (`ttlMs: 0` on resource reads).
+
+`requestState` travels through the client, so it is HMAC-signed, bound to the caller (the OAuth subject, or what the guard put in `Auth`) and to the request (method, name and arguments), and expires. Set a shared secret whenever more than one instance serves the app:
+
+```bash
+MCP_STATE_SECRET=<long random string>  # same value on every instance; without it each process uses its own key and a retry that lands on another instance (or after a restart) fails
+MCP_STATE_TTL_SECONDS=900              # optional: how long the user has to answer (default 15 min)
+```
 
 ## Resources
 
@@ -480,6 +537,17 @@ test('finds an order', async () => {
 - `discover()`, `listTools()`, `callTool(name, args)`, `listResources()`, `listResourceTemplates()`, `readResource(uri)`, `listPrompts()`, `getPrompt(name, args)` return the result and throw `McpHarnessError` (with `.error.code`, `.error.data`) on a JSON-RPC error. Each takes `{ path }` for a server not on `/mcp`.
 - `request(method, params, { headers?, meta?, clientCapabilities?, path? })` returns `{ status, body, headers, notifications }` for protocol-level assertions. Pass `meta: { progressToken: 't1' }` to receive progress: `notifications` holds what the server streamed before the result.
 - `raw(body, { method?, headers?, path? })` sends anything.
+- `client.withElicitation((request, key) => answer, modes?)` — a client that declares elicitation (`['form', 'url']` by default) and plays the user: it answers each `input_required` round with the handler and retries until the call completes. `client.asked` records what the server asked (`{ key, request }`). Without a handler, `callTool`/`getPrompt`/`readResource` throw `McpHarnessInputRequired` (`.result` is the interim result); for step-by-step assertions use `request(...)` with `clientCapabilities: { elicitation: {} }` and send `requestState`/`inputResponses` yourself.
+
+  ```typescript
+  const client = mcp.as({ userId: 'u1' }).withElicitation(() => ({
+    action: 'accept',
+    content: { confirm: true, reason: 'too slow' },
+  }))
+  const result = await client.callTool('cancelOrder', { id: 'A-1041' })
+  assert.equal(client.asked[0].request.params.message, 'Cancel order A-1041 (11.570)?')
+  ```
+
 - `mcp.withAppsSupport()` — a client that declares it renders widgets: it sees `_meta.ui`, app-only tools and the `ui://` resources (the default client does not). Pass `widgetFiles: [path]` to `createMcpHarness` so reading a `ui://` resource bundles the real widget.
 - `mcp.endpoint` is the full URL, to point a real MCP client at it.
 
@@ -491,3 +559,4 @@ test('finds an order', async () => {
 - Tool names should be 1–128 chars of `A-Z a-z 0-9 _ - .` (the runner warns otherwise).
 - Don't rely on anything from a previous request — no sessions exist.
 - Long tools report progress and honor `request.signal`.
+- A method that calls `request.elicit` runs again on every round: side effects go after the last question. Never ask for secrets in a form — use `elicitUrl`. Set `MCP_STATE_SECRET` when more than one instance serves the app.

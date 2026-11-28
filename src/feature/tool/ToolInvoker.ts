@@ -9,6 +9,7 @@ import { IToolSchema } from './IToolSchema'
 import { IToolClassInfo, IToolFunctionInfo, ToolMetadataStore } from './ToolMetadataStore'
 import { buildModelSchema, buildPropertySchema } from './buildParameterSchema'
 import { IToolParameterSchema } from './IToolSchema'
+import { ToolInterrupt } from './ToolInterrupt'
 
 /**
  * Outcome of {@link ToolInvoker.invoke}: what the tool returned, or why the
@@ -185,7 +186,8 @@ export class ToolInvoker {
    * one (an MCP `tools/call` sets `isError`). Invalid arguments and exceptions
    * thrown by the tool are failures, never thrown: `text` carries the same
    * description {@link call} would hand the model. A name that is not
-   * exposed in this context throws — check {@link has} first.
+   * exposed in this context throws — check {@link has} first — and so does
+   * a {@link ToolInterrupt}, which is not a failure.
    */
   async invoke(name: string, args: unknown): Promise<IToolInvocation> {
     return withSpan('tool.call', { 'wabot.tool': name }, async () => {
@@ -289,6 +291,8 @@ export class ToolInvoker {
         value: response,
       }
     } catch (error) {
+      // Not a failure: the tool hands control back to whoever runs it.
+      if (error instanceof ToolInterrupt) throw error
       const aiResponse = await this.functionErrorToString(error)
       if (error instanceof Error) {
         this.logger.error(`Function '${name}' threw an exception`, error, { aiResponse })

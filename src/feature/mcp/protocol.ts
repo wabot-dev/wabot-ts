@@ -170,6 +170,63 @@ export interface IMcpResult {
   [key: string]: unknown
 }
 
+/** A property of an elicitation form: flat strings, numbers, booleans and enums only. */
+export interface IMcpElicitProperty {
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'array'
+  title?: string
+  description?: string
+  enum?: (string | number | boolean | null)[]
+  format?: string
+  minimum?: number
+  maximum?: number
+  minLength?: number
+  maxLength?: number
+  minItems?: number
+  maxItems?: number
+  items?: { type: 'string'; enum?: (string | number | boolean | null)[] }
+  default?: unknown
+}
+
+export interface IMcpElicitSchema {
+  type: 'object'
+  properties: Record<string, IMcpElicitProperty>
+  required?: string[]
+}
+
+export interface IMcpElicitFormParams {
+  mode: 'form'
+  message: string
+  requestedSchema: IMcpElicitSchema
+}
+
+export interface IMcpElicitUrlParams {
+  mode: 'url'
+  message: string
+  url: string
+}
+
+/** A request the client fulfils before retrying (multi round-trip requests). */
+export interface IMcpInputRequest {
+  method: 'elicitation/create'
+  params: IMcpElicitFormParams | IMcpElicitUrlParams
+}
+
+export type McpElicitAction = 'accept' | 'decline' | 'cancel'
+
+/** The client's answer to an `elicitation/create` input request. */
+export interface IMcpElicitResult {
+  action: McpElicitAction
+  content?: Record<string, string | number | boolean | string[]>
+}
+
+/** "Ask the user first, then retry with the answers and this state." */
+export interface IMcpInputRequiredResult {
+  resultType: 'input_required'
+  inputRequests?: Record<string, IMcpInputRequest>
+  requestState?: string
+  _meta?: Record<string, unknown>
+}
+
 /** Results clients may cache (`server/discover`, `tools/list`, …). */
 export interface IMcpCacheableResult extends IMcpResult {
   ttlMs: number
@@ -275,6 +332,6 @@ export interface IMcpJsonRpcError {
 export interface IMcpJsonRpcResponse {
   jsonrpc: '2.0'
   id?: McpRequestId
-  result?: IMcpResult
+  result?: IMcpResult | IMcpInputRequiredResult
   error?: IMcpJsonRpcError
 }

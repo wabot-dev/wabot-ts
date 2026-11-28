@@ -1,4 +1,4 @@
-import { MCP_ERROR, MCP_SUPPORTED_VERSIONS } from './protocol'
+import { type IMcpClientCapabilities, MCP_ERROR, MCP_SUPPORTED_VERSIONS } from './protocol'
 
 export interface IMcpErrorOptions {
   code: number
@@ -55,6 +55,19 @@ export class McpError extends Error {
     return new McpError({
       code: MCP_ERROR.headerMismatch,
       message: `Header mismatch: ${message}`,
+      httpStatus: 400,
+    })
+  }
+
+  /** `-32021`: handling the request needs a capability the client did not declare. */
+  static missingClientCapability(
+    requiredCapabilities: IMcpClientCapabilities,
+    message: string,
+  ): McpError {
+    return new McpError({
+      code: MCP_ERROR.missingRequiredClientCapability,
+      message,
+      data: { requiredCapabilities },
       httpStatus: 400,
     })
   }

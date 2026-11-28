@@ -1,3 +1,4 @@
+import { Auth } from '@/core/auth'
 import { DescriptionMetadataStore } from '@/core/description'
 import { type IConstructor } from '@/core/generics'
 import { type DependencyContainer } from '@/core/injection'
@@ -6,6 +7,9 @@ import { type IMiddleware, RestControllerMetadataStore } from '@/feature/rest-co
 import { type IToolSchema, ToolInvoker, ToolMetadataStore } from '@/feature/tool'
 import { McpContent } from './McpContent'
 import { McpError } from './McpError'
+import { McpCapabilityRequired, McpInputRequired } from './McpInput'
+import { McpRequestContext } from './McpRequestContext'
+import { digest, McpRequestStateSigner } from './McpRequestState'
 import { McpServerMembers } from './McpServerMembers'
 import { McpWidgets } from './McpWidgets'
 import { McpAccessToken } from './auth/McpAccessToken'
@@ -18,6 +22,7 @@ import {
   type IMcpDiscoverResult,
   type IMcpGetPromptResult,
   type IMcpImplementation,
+  type IMcpInputRequiredResult,
   type IMcpListPromptsResult,
   type IMcpListResourcesResult,
   type IMcpListResourceTemplatesResult,
@@ -60,6 +65,28 @@ export interface IMcpRequestMeta {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** JWT claims that change from one token to the next for the same caller. */
+const VOLATILE_CLAIMS = ['iat', 'exp', 'nbf', 'jti']
+
+/**
+ * Who is calling, as a digest: the OAuth subject (and client), else what a
+ * guard assigned to `Auth`, else anonymous. A request state is only accepted
+ * from the caller it was issued to.
+ */
+function requestPrincipal(container: DependencyContainer): string {
+  if (container.isRegistered(McpAccessToken)) {
+    const token = container.resolve(McpAccessToken)
+    return digest({ iss: token.issuer, sub: token.subject, client: token.clientId })
+  }
+  const auth = container.resolve<Auth<any>>(Auth)
+  if (!auth.isAssigned()) return 'anonymous'
+  const info = auth.require() as Record<string, unknown>
+  if (!isObject(info)) return digest(info)
+  return digest(
+    Object.fromEntries(Object.entries(info).filter(([k]) => !VOLATILE_CLAIMS.includes(k))),
+  )
 }
 
 /** Converts the provider-neutral tool schema into an MCP tool definition. */
@@ -310,7 +337,7 @@ export class McpServerRuntime {
     message: Extract<IMcpMessage, { kind: 'request' }>,
     container: DependencyContainer,
     meta?: Pick<IMcpRequestMeta, 'clientCapabilities'>,
-  ): Promise<IMcpResult> {
+  ): Promise<IMcpResult | IMcpInputRequiredResult> {
     const { method, params } = message
     const rendersApps = clientSupportsMcpApps(meta?.clientCapabilities)
     if (method === 'server/discover') {
@@ -318,18 +345,77 @@ export class McpServerRuntime {
     }
     if (this.servesTools) {
       if (method === 'tools/list') return this.listTools(params, rendersApps)
-      if (method === 'tools/call') return this.callTool(params, container)
+      if (method === 'tools/call') {
+        return this.withInput(message, container, () => this.callTool(params, container))
+      }
     }
     if (this.servesResources) {
       if (method === 'resources/list') return this.listResources(params, rendersApps, container)
       if (method === 'resources/templates/list') return this.listResourceTemplates(params)
-      if (method === 'resources/read') return this.readResource(params, container)
+      if (method === 'resources/read') {
+        return this.withInput(message, container, () => this.readResource(params, container))
+      }
     }
     if (this.members.prompts.length > 0) {
       if (method === 'prompts/list') return this.listPrompts(params)
-      if (method === 'prompts/get') return this.getPrompt(params, container)
+      if (method === 'prompts/get') {
+        return this.withInput(message, container, () => this.getPrompt(params, container))
+      }
     }
     throw McpError.methodNotFound(method)
+  }
+
+  /**
+   * Run a request that may stop to ask the client for input (`tools/call`,
+   * `prompts/get`, `resources/read`, the only ones the spec allows): restore
+   * the answers a retry carries in its signed `requestState`, and answer
+   * `input_required` when the method asked something new.
+   */
+  private async withInput<R extends IMcpResult>(
+    message: Extract<IMcpMessage, { kind: 'request' }>,
+    container: DependencyContainer,
+    run: () => Promise<R>,
+  ): Promise<R | IMcpInputRequiredResult> {
+    if (!container.isRegistered(McpRequestContext)) return run()
+    const input = container.resolve(McpRequestContext).input
+    const { method, params } = message
+    const signer = container.resolve(McpRequestStateSigner)
+    const binding = {
+      principal: requestPrincipal(container),
+      request: digest({ method, name: params.name, arguments: params.arguments, uri: params.uri }),
+    }
+    const retry = params.requestState !== undefined || params.inputResponses !== undefined
+    // Responses without a state of ours answer nothing we can trust: ignored.
+    if (params.requestState !== undefined) {
+      const state = signer.verify(params.requestState, binding)
+      if (!input.resume(state.answers, state.asked, params.inputResponses)) {
+        throw McpError.invalidParams(
+          'Invalid params: inputResponses must map each key to an elicitation result',
+        )
+      }
+    }
+
+    let result: R | undefined
+    try {
+      result = await run()
+    } catch (err) {
+      if (err instanceof McpCapabilityRequired) throw err.toMcpError()
+      if (!(err instanceof McpInputRequired)) throw err
+    }
+    if (input.hasPending) {
+      // Interim: no cache hints.
+      return {
+        resultType: 'input_required',
+        inputRequests: input.pending,
+        requestState: signer.sign({ ...binding, answers: input.answers, asked: input.asked }),
+        _meta: this.resultMeta(),
+      }
+    }
+    if (result === undefined) {
+      throw new Error(`${method}: McpInputRequired was thrown without asking anything`)
+    }
+    // A result built from inputs outside the cache key must not be cached.
+    return retry && typeof result.ttlMs === 'number' ? { ...result, ttlMs: 0 } : result
   }
 
   /**

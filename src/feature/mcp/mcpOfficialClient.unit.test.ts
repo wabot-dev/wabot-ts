@@ -8,7 +8,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { jwtGuard } from '@/addon/auth'
 import { Auth } from '@/core/auth'
 import { description } from '@/core/description'
-import { isNumber, isString } from '@/core/validation'
+import { isBoolean, isNumber, isString } from '@/core/validation'
 import { toolOptions, tools } from '@/feature/tool'
 import { createMcpHarness, McpHarness } from '@/testing'
 import { mcpPrompt, mcpResource, mcpResourceTemplate, mcpServer, McpRequestContext } from '.'
@@ -32,6 +32,12 @@ class Product {
 class SquareUri {
   @isNumber()
   n: number = 0
+}
+
+class Confirm {
+  @isBoolean()
+  @description('Go ahead')
+  ok: boolean = false
 }
 
 class ExplainArgs {
@@ -62,6 +68,14 @@ class CalcTools {
   async count() {
     for (let i = 1; i <= 3; i++) this.request.progress(i, { total: 3 })
     return 'done'
+  }
+
+  @description('Multiply two numbers once the user confirms')
+  async confirmedMultiply(args: MultiplyArgs) {
+    const answer = await this.request.elicit(Confirm, {
+      message: `Multiply ${args.a} by ${args.b}?`,
+    })
+    return answer.action === 'accept' && answer.content.ok ? args.a * args.b : 'not confirmed'
   }
 
   @description('Return the caller')
@@ -112,11 +126,14 @@ async function connect(
   path: string,
   mode: 'auto' | { pin: string },
   headers: Record<string, string> = {},
+  configure?: (client: Client) => void,
+  capabilities: Record<string, object> = {},
 ) {
   const client = new Client(
     { name: 'sdk-interop-test', version: '1.0.0' },
-    { versionNegotiation: { mode } },
+    { versionNegotiation: { mode }, capabilities },
   )
+  configure?.(client)
   const transport = new StreamableHTTPClientTransport(new URL(path, harness.url), {
     requestInit: { headers },
   })
@@ -134,7 +151,7 @@ test('the SDK client pinned to 2026-07-28 connects, lists and calls tools', asyn
     const { tools } = await client.listTools()
     assert.deepEqual(
       tools.map((t) => t.name),
-      ['multiply', 'product', 'count', 'whoAmI'],
+      ['multiply', 'product', 'count', 'confirmedMultiply', 'whoAmI'],
     )
 
     const result = await client.callTool({ name: 'multiply', arguments: { a: 6, b: 7 } })
@@ -181,6 +198,28 @@ test('the SDK client reads structured output, progress, resources and prompts', 
     assert.deepEqual(prompt.messages, [
       { role: 'user', content: { type: 'text', text: 'Explain limits simply' } },
     ])
+  } finally {
+    await client.close()
+  }
+})
+
+test('the SDK client answers an elicitation and retries the call by itself', async () => {
+  const messages: string[] = []
+  const client = await connect(
+    '/mcp',
+    { pin: '2026-07-28' },
+    {},
+    (c) =>
+      c.setRequestHandler('elicitation/create', async (request: any) => {
+        messages.push(request.params.message)
+        return { action: 'accept', content: { ok: true } }
+      }),
+    { elicitation: { form: {} } },
+  )
+  try {
+    const result = await client.callTool({ name: 'confirmedMultiply', arguments: { a: 6, b: 7 } })
+    assert.deepEqual(result.content, [{ type: 'text', text: '42' }])
+    assert.deepEqual(messages, ['Multiply 6 by 7?'])
   } finally {
     await client.close()
   }

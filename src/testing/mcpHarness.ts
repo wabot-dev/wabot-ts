@@ -8,8 +8,11 @@ import { HttpServerProvider } from '@/feature/http'
 import {
   IMcpCallToolResult,
   IMcpDiscoverResult,
+  IMcpElicitResult,
   IMcpGetPromptResult,
   IMcpImplementation,
+  IMcpInputRequest,
+  IMcpInputRequiredResult,
   IMcpJsonRpcError,
   IMcpListPromptsResult,
   IMcpListResourcesResult,
@@ -24,6 +27,7 @@ import {
   MCP_PROTOCOL_VERSION,
   MCP_APP_MIME_TYPE,
   MCP_UI_EXTENSION,
+  type McpElicitationMode,
   McpServerMetadataStore,
   discoverWidgets,
   registerMcpServers,
@@ -90,10 +94,39 @@ export class McpHarnessError extends Error {
 }
 
 /**
+ * Thrown by `callTool`, `getPrompt` and `readResource` when the server asks
+ * for input and the client has no handler (see `withElicitation`).
+ */
+export class McpHarnessInputRequired extends Error {
+  constructor(readonly result: IMcpInputRequiredResult) {
+    super(`The server asked for input: ${Object.keys(result.inputRequests ?? {}).join(', ')}`)
+    this.name = 'McpHarnessInputRequired'
+  }
+}
+
+/** Plays the user: answers an input request the way a client would after showing it. */
+export type McpInputHandler = (
+  request: IMcpInputRequest,
+  key: string,
+) => IMcpElicitResult | Promise<IMcpElicitResult>
+
+/** An input request the server sent, as `withElicitation` clients record them. */
+export interface IMcpAskedInput {
+  key: string
+  request: IMcpInputRequest
+}
+
+/** Rounds a client answers before giving up on a request that keeps asking. */
+const MAX_INPUT_ROUNDS = 10
+
+/**
  * Speaks MCP 2026-07-28 over Streamable HTTP to a harness-mounted server:
  * every request carries the required `_meta` and the mirrored headers.
  */
 export class McpTestClient {
+  /** Input requests the server sent this client, in order (with `withElicitation`). */
+  readonly asked: IMcpAskedInput[] = []
+
   private nextId = 1
 
   constructor(
@@ -102,7 +135,28 @@ export class McpTestClient {
     private readonly defaultHeaders: Record<string, string>,
     private readonly clientInfo: IMcpImplementation,
     private readonly clientCapabilities: Record<string, unknown> = {},
+    private readonly inputHandler?: McpInputHandler,
   ) {}
+
+  /**
+   * A client that declares elicitation (`form` and `url` by default) and
+   * answers each input request with `handler`, retrying the request with
+   * the answers and the echoed `requestState` until it completes. What the
+   * server asked is recorded in `asked`.
+   */
+  withElicitation(
+    handler: McpInputHandler,
+    modes: McpElicitationMode[] = ['form', 'url'],
+  ): McpTestClient {
+    return new McpTestClient(
+      this.baseUrl,
+      this.defaultPath,
+      this.defaultHeaders,
+      this.clientInfo,
+      { ...this.clientCapabilities, elicitation: Object.fromEntries(modes.map((m) => [m, {}])) },
+      handler,
+    )
+  }
 
   /** POST any body (or send any HTTP method) to the endpoint, with no MCP headers added. */
   async raw(body?: unknown, options: IMcpRawOptions = {}): Promise<IMcpResponse> {
@@ -186,7 +240,7 @@ export class McpTestClient {
     args: Record<string, unknown> = {},
     options?: IMcpRequestOptions,
   ): Promise<IMcpCallToolResult> {
-    return this.result(await this.request('tools/call', { name, arguments: args }, options))
+    return this.fulfil('tools/call', { name, arguments: args }, options)
   }
 
   /** Every resource, following `nextCursor` through all the pages. */
@@ -220,7 +274,7 @@ export class McpTestClient {
   }
 
   async readResource(uri: string, options?: IMcpRequestOptions): Promise<IMcpReadResourceResult> {
-    return this.result(await this.request('resources/read', { uri }, options))
+    return this.fulfil('resources/read', { uri }, options)
   }
 
   async listPrompts(options?: IMcpRequestOptions): Promise<IMcpPrompt[]> {
@@ -235,7 +289,37 @@ export class McpTestClient {
     args: Record<string, string> = {},
     options?: IMcpRequestOptions,
   ): Promise<IMcpGetPromptResult> {
-    return this.result(await this.request('prompts/get', { name, arguments: args }, options))
+    return this.fulfil('prompts/get', { name, arguments: args }, options)
+  }
+
+  /** Send a request that may ask for input, answering each round with the handler. */
+  private async fulfil(
+    method: string,
+    params: Record<string, unknown>,
+    options: IMcpRequestOptions = {},
+  ): Promise<any> {
+    let retry = params
+    for (let round = 0; round <= MAX_INPUT_ROUNDS; round++) {
+      // Every retry is a new request: never reuse a fixed JSON-RPC id.
+      const result = this.result(
+        await this.request(method, retry, round === 0 ? options : { ...options, id: undefined }),
+      )
+      if (result.resultType !== 'input_required') return result
+      if (!this.inputHandler) throw new McpHarnessInputRequired(result)
+      const inputResponses: Record<string, IMcpElicitResult> = {}
+      for (const [key, request] of Object.entries(
+        (result as IMcpInputRequiredResult).inputRequests ?? {},
+      )) {
+        this.asked.push({ key, request })
+        inputResponses[key] = await this.inputHandler(request, key)
+      }
+      retry = {
+        ...params,
+        ...(Object.keys(inputResponses).length > 0 ? { inputResponses } : {}),
+        ...(result.requestState !== undefined ? { requestState: result.requestState } : {}),
+      }
+    }
+    throw new Error(`${method}: still asking for input after ${MAX_INPUT_ROUNDS} rounds`)
   }
 
   private result(response: IMcpResponse): any {
