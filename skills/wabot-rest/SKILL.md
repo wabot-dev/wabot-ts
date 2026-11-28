@@ -12,9 +12,11 @@ Wabot's HTTP layer sits on top of Express. You write controllers; the framework 
 ```typescript
 import {
   injectable,
+  isDate,
   isNotEmpty,
   isNumber,
   isString,
+  Mapper,
   middleware,
   onGet,
   onPost,
@@ -26,6 +28,18 @@ class CreateOrderRequest {
   @isNumber() quantity!: number
 }
 
+class OrderIdRequest {
+  @isString() id!: string
+}
+
+/** What clients see of an order. */
+class OrderDto {
+  @isString() id!: string
+  @isString() status!: string
+  @isNumber() total!: number
+  @isDate() createdAt!: Date
+}
+
 @injectable()
 export class AuditMiddleware implements IMiddleware {
   async handle(req, res, container) {
@@ -35,17 +49,22 @@ export class AuditMiddleware implements IMiddleware {
 
 @restController('/orders')
 export class OrdersController {
-  constructor(private orders: OrderService) {}
+  constructor(
+    private orders: OrderService,
+    private mapper: Mapper,
+  ) {}
 
   @onGet('/:id')
-  async getOne(req: { id: string }) {
-    return this.orders.find(req.id)
+  async getOne(req: OrderIdRequest) {
+    const order = await this.orders.findOrThrow(req.id)
+    return this.mapper.map(order, OrderDto)
   }
 
   @onPost()
   @middleware(AuditMiddleware)
   async create(req: CreateOrderRequest) {
-    return this.orders.create(req)
+    const order = await this.orders.create(req)
+    return this.mapper.map(order, OrderDto)
   }
 }
 ```
@@ -60,6 +79,8 @@ Argument binding:
 - 1 parameter that extends `RestRequest` → the full Express `Request` is passed (no merge). Use this for streaming or multipart.
 
 `@restController` applies `@injectable()`. Endpoint methods may be `async`; the return value is `res.status(200).json(value ?? null)`. To control status or headers, inject the response via `@inject(EXPRESS_RES)` or throw a `CustomError({ httpCode, message, info? })`.
+
+**Responses are DTOs.** The framework sends what the method returns as is — it maps nothing. An entity would go out as `{ "data": { … } }` with every internal field (owner ids, flags, `discardedAt`). Map it with `Mapper` (see `wabot-validation`) to a class that declares what clients may see: `mapper.map(order, OrderDto)` copies the entity's data **and its getters** (so a DTO can expose computed values), turns dates into epoch ms for the validators, keeps only the DTO's fields and throws a 500 if the shape does not match. Lists map item by item: `orders.map((o) => this.mapper.map(o, OrderDto))`.
 
 ### Middleware
 
@@ -159,6 +180,7 @@ It runs on the shared Express + HTTP server (`ExpressProvider` / `HttpServerProv
 - REST endpoints can have 0 or 1 parameter. More than one throws at boot.
 - Don't disable JSON parsing globally — disable per-endpoint via `@onPost({ path, disableJsonParser: true })` when you need raw bytes.
 - For auth, prefer `@jwtGuard()` / `@apiKeyGuard()` (see `wabot-auth`) over hand-rolled middleware.
+- Return DTOs mapped with `Mapper`, never entities: an entity exposes its whole stored data.
 
 ## Testing
 

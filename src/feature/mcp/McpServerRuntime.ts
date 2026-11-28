@@ -185,7 +185,9 @@ export class McpServerRuntime {
     }
 
     this.ttlMs = config.cache?.ttlMs ?? DEFAULT_TTL_MS
-    this.cacheScope = config.cache?.scope ?? (this.middlewares.length > 0 ? 'private' : 'public')
+    // Guarded answers depend on who asks: never let a shared cache reuse them.
+    this.cacheScope =
+      config.cache?.scope ?? (this.middlewares.length > 0 || config.oauth ? 'private' : 'public')
   }
 
   /** Tools are advertised when configured, or when the server has nothing else to offer. */
@@ -319,7 +321,7 @@ export class McpServerRuntime {
       if (method === 'tools/call') return this.callTool(params, container)
     }
     if (this.servesResources) {
-      if (method === 'resources/list') return this.listResources(params, rendersApps)
+      if (method === 'resources/list') return this.listResources(params, rendersApps, container)
       if (method === 'resources/templates/list') return this.listResourceTemplates(params)
       if (method === 'resources/read') return this.readResource(params, container)
     }
@@ -331,8 +333,8 @@ export class McpServerRuntime {
   }
 
   /**
-   * Every list fits in one page, so this server never hands out a cursor:
-   * any cursor a client sends is one it did not get from us.
+   * Lists other than a paginated `resources/list` fit in one page, so they
+   * never hand out a cursor: any cursor a client sends is not ours.
    */
   private assertNoCursor(params: Record<string, unknown>): void {
     if (params.cursor !== undefined) {
@@ -366,15 +368,31 @@ export class McpServerRuntime {
     return { resultType: 'complete', tools, ...this.cacheable() }
   }
 
-  private listResources(
+  private async listResources(
     params: Record<string, unknown>,
     rendersApps: boolean,
-  ): IMcpListResourcesResult {
-    this.assertNoCursor(params)
-    const resources = rendersApps
+    container: DependencyContainer,
+  ): Promise<IMcpListResourcesResult> {
+    const fixed = rendersApps
       ? [...this.members.resources, ...this.widgets.resources]
       : this.members.resources
-    return { resultType: 'complete', resources, ...this.cacheable() }
+    if (!this.members.hasLists) {
+      this.assertNoCursor(params)
+      return { resultType: 'complete', resources: fixed, ...this.cacheable() }
+    }
+    const page = await this.members.listResources(
+      params.cursor,
+      { resources: fixed, ttlMs: this.ttlMs },
+      container,
+    )
+    return {
+      resultType: 'complete',
+      resources: page.resources,
+      ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
+      ttlMs: page.ttlMs,
+      cacheScope: this.cacheScope,
+      _meta: this.resultMeta(),
+    }
   }
 
   private listResourceTemplates(params: Record<string, unknown>): IMcpListResourceTemplatesResult {

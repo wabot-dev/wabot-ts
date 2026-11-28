@@ -31,6 +31,43 @@ export interface IMcpResourceTemplateOptions extends Omit<IMcpResourceOptions, '
   uriTemplate: string
 }
 
+/**
+ * One resource listed by an `@mcpResourceList` method. Give the template's
+ * variables (`params`) and the URI is built for you, or the full `uri`.
+ */
+export interface IMcpResourceListEntry {
+  /** Values of the template's variables, e.g. `{ id: order.id }`. */
+  params?: Record<string, string | number | boolean>
+  /** The full URI instead of `params`; it must match the template. */
+  uri?: string
+  /** Identifier. Defaults to the URI. */
+  name?: string
+  /** Human-readable name, what clients show. */
+  title?: string
+  description?: string
+  /** Defaults to the template's. */
+  mimeType?: string
+  /** Size in bytes, if known. */
+  size?: number
+  /** Defaults to the template's. */
+  annotations?: IMcpAnnotations
+  /** Defaults to the template's. */
+  icons?: IMcpIcon[]
+}
+
+export interface IMcpResourceListOptions<T = any> {
+  /** Items per page, passed to the method as `limit`. Default 100. */
+  pageSize?: number
+  /** How long clients may cache a page of the list, in milliseconds. Default 0. */
+  ttlMs?: number
+  /**
+   * Turn each item the method returns — an entity, a row — into a listed
+   * resource, so the method can return a repository page as is. Without it,
+   * the items must already be `IMcpResourceListEntry`s.
+   */
+  entry?: (item: T) => IMcpResourceListEntry
+}
+
 export interface IMcpPromptOptions {
   /** Prompt name. Defaults to the method name. */
   name?: string

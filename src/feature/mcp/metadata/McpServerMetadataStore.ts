@@ -4,6 +4,7 @@ import { type McpToolVisibility } from '../app/appProtocol'
 import { type WidgetComponent } from '../app/widget'
 import {
   type IMcpPromptOptions,
+  type IMcpResourceListOptions,
   type IMcpResourceOptions,
   type IMcpResourceTemplateOptions,
 } from './IMcpMemberOptions'
@@ -23,6 +24,7 @@ export type IMcpMemberMetadata = {
 } & (
   | { kind: 'resource'; options: IMcpResourceOptions }
   | { kind: 'template'; options: IMcpResourceTemplateOptions }
+  | { kind: 'list'; options: IMcpResourceListOptions & { template: string } }
   | { kind: 'prompt'; options: IMcpPromptOptions }
 )
 

@@ -181,6 +181,8 @@ do {
 
 `nextCursor` is an **opaque** base64url token — send it back verbatim as the next `cursor`; never build or parse it. A malformed or stale cursor is treated as the first page. Works identically on every backend (memory, document, columns).
 
+An `@mcpResourceList` method can return such a page as is, to list an MCP server's resources page by page (see `wabot-mcp`).
+
 ### Ordering is fixed to `created_at DESC, id DESC`
 
 Cursor pages always come back **newest-first**, tie-broken by `id`. That tuple is exactly what keeps the cursor stable and index-friendly, so it is **not** configurable — you cannot cursor-paginate by another column through `findPage` / `IPageOptions`.

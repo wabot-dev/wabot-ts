@@ -193,6 +193,11 @@ describe('with a valid token', () => {
     assert.deepEqual(result.content, [{ type: 'text', text: 'user-1 via claude' }])
   })
 
+  test('answers are private to the caller: shared caches must not reuse them', async () => {
+    const res = await bearer(token()).request('tools/list')
+    assert.equal(res.body.result.cacheScope, 'private')
+  })
+
   test('the scope claim may also be an scp array', async () => {
     const result = await bearer(token({ scope: undefined, scp: ['mcp:use'] })).callTool('whoAmI')
     assert.equal(result.isError, undefined)

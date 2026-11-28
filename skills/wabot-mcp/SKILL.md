@@ -1,6 +1,6 @@
 ---
 name: wabot-mcp
-description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, resources and resource templates (@mcpResource, @mcpResourceTemplate), prompts (@mcpPrompt), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
+description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), prompts (@mcpPrompt), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
 ---
 
 # MCP servers
@@ -8,7 +8,7 @@ description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Curs
 `@mcpServer` publishes an app over the **Model Context Protocol**, so any MCP client — Claude, ChatGPT, Cursor, an IDE, another agent — can discover and use it:
 
 - **tools** — `@tools` classes, the same ones a mindset or an agent uses;
-- **resources** — data the client reads by URI (`@mcpResource`, `@mcpResourceTemplate`);
+- **resources** — data the client reads by URI (`@mcpResource`, `@mcpResourceTemplate`), listed from your repositories (`@mcpResourceList`);
 - **prompts** — prompt templates the user picks, usually as slash commands (`@mcpPrompt`);
 - **widgets** — interactive views (MCP Apps) the host renders next to a tool result (`defineWidget`, `@mcpWidget`).
 
@@ -109,11 +109,39 @@ Optional, next to `@description`:
 | `returns: Model` / `returns: [Model]`                | `outputSchema` from the model's validators; each result carries `structuredContent` (+ the JSON as text) |
 | `icons: [{ src, mimeType?, sizes?, theme? }]`        | `icons`                                                                                                  |
 
-Hints are UX, never security: a client may ignore them, so guards and checks still belong in the tool. With `returns`, the returned value is validated before it leaves: a value that breaks the declared model becomes a tool error (`INVALID_TOOL_OUTPUT`) — the tool has a bug, and the client never receives data that contradicts the advertised schema.
+Hints are UX, never security: a client may ignore them, so guards and checks still belong in the tool. With `returns`, the returned value is validated before it leaves and **only the model's declared fields are sent** — what the advertised `outputSchema` allows. A value that breaks the model becomes a tool error (`INVALID_TOOL_OUTPUT`): the tool has a bug, and the client never receives data that contradicts the schema. That filter honours the schema; it is not a substitute for mapping — return a DTO anyway.
 
 ### What a tool returns
 
-- A plain value — the same text a mindset's model sees: strings as is, numbers/booleans stringified, objects as JSON, `undefined` as `success`.
+- A plain value — the same text a mindset's model sees: strings as is, numbers/booleans stringified, objects as JSON, `undefined` as `success`. Return DTOs mapped with `Mapper`, never entities:
+
+```typescript
+class OrderDto {
+  @isString() @description('Order id') id!: string
+  @isString() @description('paid, shipped or delivered') status!: string
+  @isNumber() @description('Total in cents') total!: number
+  @isDate() @description('When it was placed') createdAt!: Date
+}
+
+@tools()
+export class OrdersTools {
+  constructor(
+    private orders: OrderRepository,
+    private auth: Auth<IShopAuth>,
+    private mapper: Mapper,
+  ) {}
+
+  @description('Find one of my orders')
+  @toolOptions({ readOnly: true, returns: OrderDto })
+  async findOrder(args: FindOrderArgs) {
+    const order = await this.orders.findOrThrow(args.id)
+    if (order.customerId !== this.auth.require().userId)
+      throw new CustomError({ httpCode: 404, message: 'Order not found' })
+    return this.mapper.map(order, OrderDto)
+  }
+}
+```
+
 - `McpContent` — images, audio, links to resources or embedded resources, mixed with text:
 
 ```typescript
@@ -177,7 +205,10 @@ class OrderUri {
 
 @mcpServer({ tools: [OrdersTools] })
 export class ShopMcpServer {
-  constructor(private orders: OrderService) {}
+  constructor(
+    private orders: OrderService,
+    private mapper: Mapper,
+  ) {}
 
   @mcpResource({ uri: 'shop://policies/returns', mimeType: 'text/markdown', ttlMs: 3_600_000 })
   returnsPolicy() {
@@ -185,8 +216,9 @@ export class ShopMcpServer {
   }
 
   @mcpResourceTemplate({ uriTemplate: 'shop://orders/{id}', description: 'One order' })
-  order(params: OrderUri) {
-    return this.orders.find(params.id) // null → "Resource not found"
+  async order(params: OrderUri) {
+    const order = await this.orders.find(params.id)
+    return order && this.mapper.map(order, OrderDto) // null → "Resource not found"
   }
 }
 ```
@@ -205,6 +237,8 @@ Return values:
 | `McpResourceContents`   | several entries, each with its own `uri`, `mimeType`, `_meta` |
 | `null` / `undefined`    | `-32602` "Resource not found" with `data.uri`                 |
 
+Values are sent as they are returned — nothing is mapped for you. Return a DTO (`mapper.map(entity, Dto)`, see `wabot-validation`), never an entity: it would go out as `{ "data": { … } }` with every stored field.
+
 ```typescript
 return McpResourceContents.of(
   McpResourceContents.text(readme, { uri: 'repo://README.md', mimeType: 'text/markdown' }),
@@ -215,6 +249,43 @@ return McpResourceContents.of(
 A variable that fails validation also answers "Resource not found" (with `data.issues`). A `CustomError` with a 4xx `httpCode` thrown by the method answers `-32602` with its message; anything else is an internal error. `ttlMs` (default `0`, re-read every time) is the cache hint of each read; the cache scope is the server's.
 
 Validate every URI-derived value as untrusted input: a `{+path}` variable can contain `..`, so never join it onto a filesystem path without checking.
+
+### Listing resources — `@mcpResourceList`
+
+A template's resources do not show up in `resources/list` on their own. To list the ones that exist — the user's orders, a project's files — add a list method and name the template's method:
+
+```typescript
+@mcpServer({ tools: [OrdersTools] })
+@jwtGuard()
+export class ShopMcpServer {
+  constructor(
+    private orders: OrderRepository,
+    private auth: Auth<IShopAuth>,
+    private mapper: Mapper,
+  ) {}
+
+  @mcpResourceTemplate({ uriTemplate: 'shop://orders/{id}', mimeType: 'application/json' })
+  async order(params: OrderUri) {
+    const order = await this.orders.find(params.id)
+    if (order?.customerId !== this.auth.require().userId) return null
+    return this.mapper.map(order, OrderDto)
+  }
+
+  @mcpResourceList('order', {
+    pageSize: 50,
+    entry: (order: Order) => ({ params: { id: order.id }, title: `Order ${order.number}` }),
+  })
+  myOrders(page: IPageOptions) {
+    return this.orders.findByCustomerId(this.auth.require().userId, page) // a repository page, as is
+  }
+}
+```
+
+- The method receives `{ limit, cursor? }` (`IPageOptions`) and returns a page `{ items, nextCursor? }` (`IPage`) or a plain array. That is exactly what `findPage(page)` and a paginated `find…By(…, page)` return, so a repository answers directly.
+- Each item is an entry `{ params | uri, name?, title?, description?, mimeType?, size?, annotations?, icons? }`, or anything the `entry` option maps to one. With `params` the URI is built from the template (`{var}` percent-encoded, `{+var}` keeping `/`); a `uri` must match the template. `name` defaults to the URI; `mimeType`, `annotations` and `icons` default to the template's.
+- `resources/list` pages through the fixed resources and then every list in declaration order, with its own cursor wrapping the list's. `pageSize` (default 100) is the `limit` passed to the method; `ttlMs` (default `0`) is the cache hint of a page, and a page takes the shortest TTL of what it holds.
+- **Filter by the caller.** A list method answers for whoever asks: scope the query to `auth.require()` like any tool. The read method must check it too — a client can read any URI, listed or not.
+- Naming a method that is not a template fails at startup; an item outside the template is an internal error.
 
 ## Prompts
 
@@ -405,6 +476,7 @@ test('finds an order', async () => {
 })
 ```
 
+- `listResources()` follows `nextCursor` through every page; `listResourcesPage(cursor?)` returns one page with its `nextCursor`, `ttlMs` and `cacheScope`.
 - `discover()`, `listTools()`, `callTool(name, args)`, `listResources()`, `listResourceTemplates()`, `readResource(uri)`, `listPrompts()`, `getPrompt(name, args)` return the result and throw `McpHarnessError` (with `.error.code`, `.error.data`) on a JSON-RPC error. Each takes `{ path }` for a server not on `/mcp`.
 - `request(method, params, { headers?, meta?, clientCapabilities?, path? })` returns `{ status, body, headers, notifications }` for protocol-level assertions. Pass `meta: { progressToken: 't1' }` to receive progress: `notifications` holds what the server streamed before the result.
 - `raw(body, { method?, headers?, path? })` sends anything.
@@ -415,6 +487,7 @@ test('finds an order', async () => {
 
 - Expose only what an external client may call: list tool classes explicitly and use `deny` for the rest. A tool marked `exposeToMindsets: false` is still exposed if you list its class here.
 - Always guard a server that reaches user data (`oauth` for clients like Claude and ChatGPT, `@jwtGuard`/`@apiKeyGuard` for clients you configure); tools and resource methods must still check `Auth` themselves.
+- Tools and resource methods return DTOs mapped with `Mapper` — never entities, which expose every stored field.
 - Tool names should be 1–128 chars of `A-Z a-z 0-9 _ - .` (the runner warns otherwise).
 - Don't rely on anything from a previous request — no sessions exist.
 - Long tools report progress and honor `request.signal`.

@@ -9,7 +9,11 @@ import {
 } from '@/core/validation'
 import { McpContent, McpResourceContents } from './McpContent'
 import { McpError } from './McpError'
-import { type IMcpMemberMetadata, McpServerMetadataStore } from './metadata'
+import {
+  type IMcpMemberMetadata,
+  type IMcpResourceListEntry,
+  McpServerMetadataStore,
+} from './metadata'
 import {
   type IMcpContentBlock,
   type IMcpPrompt,
@@ -35,6 +39,11 @@ interface ITemplateEntry {
   params?: IModelValidatorsInfo<any>
 }
 
+interface IListEntry {
+  member: Member<'list'>
+  template: ITemplateEntry
+}
+
 interface IPromptEntry {
   member: Member<'prompt'>
   definition: IMcpPrompt
@@ -49,10 +58,25 @@ export interface IMcpReadResult {
   ttlMs: number
 }
 
+export interface IMcpListResourcesPage {
+  resources: IMcpResource[]
+  nextCursor?: string
+  ttlMs: number
+}
+
 export interface IMcpPromptResult {
   description?: string
   messages: IMcpPromptMessage[]
 }
+
+/** `resources/list` cursor: the list to continue with, and that list's own cursor. */
+function encodeListCursor(list: string, cursor?: string): string {
+  return Buffer.from(
+    JSON.stringify(cursor === undefined ? { l: list } : { l: list, c: cursor }),
+  ).toString('base64url')
+}
+
+const DEFAULT_PAGE_SIZE = 100
 
 function withoutUndefined<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
@@ -99,6 +123,7 @@ export class McpServerMembers {
   private readonly resourceEntries = new Map<string, IResourceEntry>()
   private readonly templateEntries: ITemplateEntry[] = []
   private readonly promptEntries = new Map<string, IPromptEntry>()
+  private readonly listEntries: IListEntry[] = []
 
   constructor(
     private readonly serverConstructor: IConstructor<any>,
@@ -111,7 +136,11 @@ export class McpServerMembers {
     for (const member of members) {
       if (member.kind === 'resource') this.addResource(member)
       else if (member.kind === 'template') this.addTemplate(member, validation)
-      else this.addPrompt(member, validation, descriptions)
+      else if (member.kind === 'prompt') this.addPrompt(member, validation, descriptions)
+    }
+    // Lists name their template, which may be declared after them.
+    for (const member of members) {
+      if (member.kind === 'list') this.addList(member)
     }
     this.resources = [...this.resourceEntries.values()].map((e) => e.definition)
     this.resourceTemplates = this.templateEntries.map((e) => e.definition)
@@ -120,6 +149,11 @@ export class McpServerMembers {
 
   get hasResources(): boolean {
     return this.resources.length > 0 || this.resourceTemplates.length > 0
+  }
+
+  /** Whether any `@mcpResourceList` exists: `resources/list` is then paginated. */
+  get hasLists(): boolean {
+    return this.listEntries.length > 0
   }
 
   private where(member: IMcpMemberMetadata): string {
@@ -186,6 +220,20 @@ export class McpServerMembers {
     })
   }
 
+  private addList(member: Member<'list'>) {
+    const { template: name, pageSize } = member.options
+    const template = this.templateEntries.find((entry) => entry.member.functionName === name)
+    if (!template) {
+      throw new Error(
+        `${this.where(member)}: @mcpResourceList('${name}') names no @mcpResourceTemplate method of ${this.serverConstructor.name}`,
+      )
+    }
+    if (pageSize !== undefined && (!Number.isInteger(pageSize) || pageSize < 1)) {
+      throw new Error(`${this.where(member)}: pageSize must be a positive integer`)
+    }
+    this.listEntries.push({ member, template })
+  }
+
   private addPrompt(
     member: Member<'prompt'>,
     validation: ValidationMetadataStore,
@@ -233,6 +281,121 @@ export class McpServerMembers {
     const type = member.paramType
     if (!type || PLAIN_TYPES.has(type)) return undefined
     return validation.getModelValidatorsInfo(type as IConstructor<any>)
+  }
+
+  /**
+   * One page of `resources/list`: the fixed resources first (`fixed`, with
+   * their TTL), then every `@mcpResourceList` in declaration order, page by
+   * page. A page ends where a list hands out a cursor, or after a list that
+   * produced items. The page's TTL is the shortest of what it holds.
+   */
+  async listResources(
+    cursor: unknown,
+    fixed: { resources: IMcpResource[]; ttlMs: number },
+    container: DependencyContainer,
+  ): Promise<IMcpListResourcesPage> {
+    let { index, inner } =
+      cursor === undefined ? { index: -1, inner: undefined } : this.decodeCursor(cursor)
+    const resources: IMcpResource[] = []
+    let ttlMs = Infinity
+    if (index === -1) {
+      resources.push(...fixed.resources)
+      if (fixed.resources.length > 0) ttlMs = fixed.ttlMs
+      index = 0
+    }
+    for (; index < this.listEntries.length; index++, inner = undefined) {
+      const entry = this.listEntries[index]
+      const page = await this.runList(entry, inner, container)
+      resources.push(...page.resources)
+      ttlMs = Math.min(ttlMs, Math.max(0, entry.member.options.ttlMs ?? 0))
+      if (page.nextCursor !== undefined) {
+        return {
+          resources,
+          nextCursor: encodeListCursor(entry.member.functionName, page.nextCursor),
+          ttlMs,
+        }
+      }
+      const following = this.listEntries[index + 1]
+      if (resources.length > 0 && following) {
+        return { resources, nextCursor: encodeListCursor(following.member.functionName), ttlMs }
+      }
+    }
+    return { resources, ttlMs: ttlMs === Infinity ? fixed.ttlMs : ttlMs }
+  }
+
+  private decodeCursor(cursor: unknown): { index: number; inner?: string } {
+    if (typeof cursor === 'string') {
+      try {
+        const { l, c } = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf-8'))
+        const index = this.listEntries.findIndex((entry) => entry.member.functionName === l)
+        if (index >= 0 && (c === undefined || typeof c === 'string')) return { index, inner: c }
+      } catch {
+        // not one of ours
+      }
+    }
+    throw McpError.invalidParams('Invalid params: unknown cursor')
+  }
+
+  private async runList(
+    entry: IListEntry,
+    cursor: string | undefined,
+    container: DependencyContainer,
+  ): Promise<{ resources: IMcpResource[]; nextCursor?: string }> {
+    const { pageSize = DEFAULT_PAGE_SIZE, entry: toEntry } = entry.member.options
+    const value: any = await this.call(
+      entry.member,
+      cursor === undefined ? { limit: pageSize } : { limit: pageSize, cursor },
+      container,
+    )
+    const page = Array.isArray(value) ? { items: value } : value
+    if (!page || !Array.isArray(page.items)) {
+      throw new Error(
+        `${this.where(entry.member)} must return a page { items, nextCursor? } or an array`,
+      )
+    }
+    const nextCursor = page.nextCursor ?? undefined
+    if (nextCursor !== undefined && typeof nextCursor !== 'string') {
+      throw new Error(`${this.where(entry.member)} returned a nextCursor that is not a string`)
+    }
+    return {
+      resources: page.items.map((item: unknown) =>
+        this.listed(entry, toEntry ? toEntry(item) : (item as IMcpResourceListEntry)),
+      ),
+      nextCursor,
+    }
+  }
+
+  private listed(entry: IListEntry, listed: IMcpResourceListEntry): IMcpResource {
+    const { template, definition } = entry.template
+    let uri: string
+    if (listed && typeof listed.params === 'object' && listed.params !== null) {
+      try {
+        uri = template.expand(listed.params)
+      } catch (err) {
+        throw new Error(`${this.where(entry.member)}: ${(err as Error).message}`)
+      }
+    } else if (listed && typeof listed.uri === 'string') {
+      if (!template.match(listed.uri)) {
+        throw new Error(
+          `${this.where(entry.member)} listed '${listed.uri}', which does not match '${template.template}'`,
+        )
+      }
+      uri = listed.uri
+    } else {
+      throw new Error(
+        `${this.where(entry.member)} listed an item without params or uri${entry.member.options.entry ? '' : ' (map items with the entry option)'}`,
+      )
+    }
+    return withoutUndefined({
+      uri,
+      name: listed.name ?? uri,
+      title: listed.title,
+      description: listed.description,
+      mimeType: listed.mimeType ?? definition.mimeType,
+      size: listed.size,
+      annotations: listed.annotations ?? definition.annotations,
+      icons: listed.icons ?? definition.icons,
+    })
   }
 
   /** Read `uri`: an exact `@mcpResource` first, then the first template it matches. */
@@ -347,7 +510,13 @@ export class McpServerMembers {
       }
     }
     return {
-      contents: [{ uri, mimeType: mimeType ?? 'application/json', text: JSON.stringify(value) }],
+      contents: [
+        {
+          uri,
+          mimeType: mimeType ?? 'application/json',
+          text: JSON.stringify(value),
+        },
+      ],
       ttlMs,
     }
   }

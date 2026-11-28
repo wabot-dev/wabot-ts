@@ -36,6 +36,22 @@ export class UriTemplate {
     this.pattern = new RegExp(source)
   }
 
+  /**
+   * Build a URI from variable values: `{var}` is percent-encoded as one
+   * segment, `{+var}` keeps reserved characters such as `/`.
+   */
+  expand(values: Record<string, unknown>): string {
+    return this.template.replace(EXPRESSION, (_match, expression: string) => {
+      const reserved = expression.startsWith('+')
+      const name = reserved ? expression.slice(1) : expression
+      const value = values[name]
+      if (value === undefined || value === null || value === '') {
+        throw new Error(`URI template '${this.template}' needs a value for '${name}'`)
+      }
+      return reserved ? encodeURI(String(value)) : encodeURIComponent(String(value))
+    })
+  }
+
   /** The variables of `uri`, or undefined when it does not match. */
   match(uri: string): Record<string, string> | undefined {
     const match = this.pattern.exec(uri)

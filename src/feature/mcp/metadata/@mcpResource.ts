@@ -1,6 +1,7 @@
 import { container } from '@/core/injection'
 import {
   type IMcpPromptOptions,
+  type IMcpResourceListOptions,
   type IMcpResourceOptions,
   type IMcpResourceTemplateOptions,
 } from './IMcpMemberOptions'
@@ -56,6 +57,31 @@ export function mcpResource(options: IMcpResourceOptions) {
 export function mcpResourceTemplate(options: IMcpResourceTemplateOptions) {
   return function (target: object, propertyKey: string | symbol) {
     saveMember(target, propertyKey, { kind: 'template', options })
+  }
+}
+
+/**
+ * Lists the resources of an `@mcpResourceTemplate` (named by its method), so
+ * they show up in `resources/list` — the user's orders, the files of a
+ * project. The method receives `{ limit, cursor }` and returns a page
+ * `{ items, nextCursor? }` (or a plain array): a repository's `findPage` /
+ * paginated `find…By` answer as is. Each item is an `IMcpResourceListEntry`,
+ * or anything `options.entry` maps to one. The framework builds the URIs
+ * from the template and paginates `resources/list` across every list.
+ *
+ * ```typescript
+ * @mcpResourceList('order', { entry: (o: Order) => ({ params: { id: o.id }, title: o.number }) })
+ * orders(page: IPageOptions) {
+ *   return this.orders.findByCustomerId(this.auth.require().userId, page)
+ * }
+ * ```
+ */
+export function mcpResourceList<T = any>(
+  template: string,
+  options: IMcpResourceListOptions<T> = {},
+) {
+  return function (target: object, propertyKey: string | symbol) {
+    saveMember(target, propertyKey, { kind: 'list', options: { ...options, template } })
   }
 }
 

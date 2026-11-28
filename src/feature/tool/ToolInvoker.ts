@@ -310,15 +310,19 @@ export class ToolInvoker {
   ): Promise<IToolInvocation> {
     const returns = fnMetadata.returns!
     const json = response === undefined ? null : JSON.parse(JSON.stringify(response))
-    const items = returns.isArray ? (Array.isArray(json) ? json : null) : [json]
-    const errors = items
-      ? items.flatMap((item: unknown, index: number) => {
-          const { error } = validateModel(item, returns.validatorsInfo)
-          if (!error) return []
-          const prefix = returns.isArray ? `[${index}]` : ''
-          return flattenValidationError(error, prefix)
-        })
-      : [{ path: '(root)', message: 'expected an array' }]
+    const items: unknown[] | null = returns.isArray ? (Array.isArray(json) ? json : null) : [json]
+    const errors: { path: string; message: string }[] = []
+    const values: unknown[] = []
+    if (!items) {
+      errors.push({ path: '(root)', message: 'expected an array' })
+    } else {
+      items.forEach((item, index) => {
+        const { value, error } = validateModel(item, returns.validatorsInfo)
+        if (error)
+          errors.push(...flattenValidationError(error, returns.isArray ? `[${index}]` : ''))
+        else values.push(value)
+      })
+    }
     if (errors.length > 0) {
       this.logger.error(
         `Function '${fnMetadata.name}' returned a value that does not match its declared ${returns.model.name}`,
@@ -333,7 +337,10 @@ export class ToolInvoker {
         }),
       }
     }
-    return { isError: false, text: JSON.stringify(json), value: response, structured: json }
+    // Send what was validated — only the declared fields — so the result
+    // honours the outputSchema it advertises (no additional properties).
+    const structured = JSON.parse(JSON.stringify(returns.isArray ? values : values[0]))
+    return { isError: false, text: JSON.stringify(structured), value: response, structured }
   }
 
   private isAllowed(info: IToolClassInfo, fn: IToolFunctionInfo): boolean {

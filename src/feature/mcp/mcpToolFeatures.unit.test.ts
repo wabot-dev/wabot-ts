@@ -45,6 +45,12 @@ class ShopTools {
     return { id: 7 }
   }
 
+  @description('Find an order from a richer record')
+  @toolOptions({ returns: OrderView })
+  orderRecord() {
+    return { id: 'R-1', total: 10, items: [], customerEmail: 'ana@shop.test', notes: 'vip' }
+  }
+
   @description('List orders')
   @toolOptions({ returns: [OrderView] })
   listOrders() {
@@ -116,6 +122,12 @@ describe('tool options', () => {
 
     const list = tools.find((t) => t.name === 'listOrders')!
     assert.equal(list.outputSchema!.type, 'array')
+  })
+
+  test('send only the declared fields, as the outputSchema promises', async () => {
+    const result = await harness.callTool('orderRecord')
+    assert.deepEqual(result.structuredContent, { id: 'R-1', total: 10, items: [] })
+    assert.deepEqual(JSON.parse((result.content[0] as any).text), result.structuredContent)
   })
 
   test('return structuredContent plus its JSON as text', async () => {

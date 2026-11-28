@@ -189,11 +189,27 @@ export class McpTestClient {
     return this.result(await this.request('tools/call', { name, arguments: args }, options))
   }
 
+  /** Every resource, following `nextCursor` through all the pages. */
   async listResources(options?: IMcpRequestOptions): Promise<IMcpResource[]> {
-    const result: IMcpListResourcesResult = this.result(
-      await this.request('resources/list', {}, options),
+    const resources: IMcpResource[] = []
+    let cursor: string | undefined
+    for (let pages = 0; pages < 1000; pages++) {
+      const page = await this.listResourcesPage(cursor, options)
+      resources.push(...page.resources)
+      if (page.nextCursor === undefined) return resources
+      cursor = page.nextCursor
+    }
+    throw new Error('resources/list did not stop handing out cursors after 1000 pages')
+  }
+
+  /** One page of `resources/list`, with its `nextCursor` and cache hints. */
+  async listResourcesPage(
+    cursor?: string,
+    options?: IMcpRequestOptions,
+  ): Promise<IMcpListResourcesResult> {
+    return this.result(
+      await this.request('resources/list', cursor === undefined ? {} : { cursor }, options),
     )
-    return result.resources
   }
 
   async listResourceTemplates(options?: IMcpRequestOptions): Promise<IMcpResourceTemplate[]> {
