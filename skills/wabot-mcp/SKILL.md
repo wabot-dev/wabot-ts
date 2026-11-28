@@ -1,6 +1,6 @@
 ---
 name: wabot-mcp
-description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), using the app's own LLM in a tool instead of sampling (sampling and roots are deprecated and not supported), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), prompts (@mcpPrompt), argument autocompletion (completion/complete: automatic from @isIn/@isBoolean, @mcpCompletion for values from your data), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
+description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), using the app's own LLM in a tool instead of sampling (sampling and roots are deprecated and not supported), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), resource subscriptions and change notifications (subscriptions/listen, McpNotifier.resourceUpdated / resourcesListChanged, Postgres LISTEN/NOTIFY across instances, MCP_KEEPALIVE_SECONDS), prompts (@mcpPrompt), argument autocompletion (completion/complete: automatic from @isIn/@isBoolean, @mcpCompletion for values from your data), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
 ---
 
 # MCP servers
@@ -363,6 +363,34 @@ export class ShopMcpServer {
 - **Filter by the caller.** A list method answers for whoever asks: scope the query to `auth.require()` like any tool. The read method must check it too — a client can read any URI, listed or not.
 - Naming a method that is not a template fails at startup; an item outside the template is an internal error.
 
+### Notifying changes — `McpNotifier`
+
+Clients can keep a stream open (`subscriptions/listen`) to hear when a resource they read changes, or when `resources/list` changes. The framework holds those streams; the app only says what changed, wherever it changes — a REST endpoint, a command handler, a tool — after saving it:
+
+```typescript
+@commandHandler(ShipOrderCommand)
+export class ShipOrderHandler implements ICommandHandler<ShipOrderCommand> {
+  constructor(
+    private orders: OrderRepository,
+    private notifier: McpNotifier,
+  ) {}
+
+  async handle(command: ShipOrderCommand) {
+    const order = await this.orders.findOrThrow(command.data.orderId)
+    order.ship()
+    await this.orders.update(order)
+    await this.notifier.resourceUpdated(`shop://orders/${order.id}`) // subscribers re-read it
+    await this.notifier.resourcesListChanged(ShopMcpServer) // an @mcpResourceList changed
+  }
+}
+```
+
+- `resourceUpdated(uri)` reaches the streams watching that exact URI. `resourcesListChanged(Server?)` reaches the streams listening for list changes of that server (all servers without an argument); every client then re-lists and sees its own list.
+- **Across instances**: with `DATABASE_URL`, notifications travel through Postgres `LISTEN/NOTIFY`, so a change saved on one instance reaches clients connected to any other. Each instance holds one pooled connection for it while it has open streams. Without a database they stay in the process.
+- Notifications are hints with no data: one lost while a connection recovers costs a stale view until the next read, an extra one costs a re-read.
+- **Only what the caller can read**: when a stream opens, each URI it asks for is read once, as that caller (guards, `Auth`); URIs that fail are left out of the acknowledgment and never notified. Lists notify only on servers with an `@mcpResourceList` (`listChanged` capability). Tools and prompts never change at runtime, so their list notifications are not offered.
+- Streams sit behind the server class's guards, send a keep-alive comment every 25 s (`MCP_KEEPALIVE_SECONDS`) so proxies keep them open, and end with the spec's completion result on graceful shutdown. At most 100 URIs per stream.
+
 ## Prompts
 
 ```typescript
@@ -605,6 +633,17 @@ test('finds an order', async () => {
 - `discover()`, `listTools()`, `callTool(name, args)`, `listResources()`, `listResourceTemplates()`, `readResource(uri)`, `listPrompts()`, `getPrompt(name, args)` return the result and throw `McpHarnessError` (with `.error.code`, `.error.data`) on a JSON-RPC error. Each takes `{ path }` for a server not on `/mcp`.
 - `request(method, params, { headers?, meta?, clientCapabilities?, path? })` returns `{ status, body, headers, notifications }` for protocol-level assertions. Pass `meta: { progressToken: 't1' }` to receive progress: `notifications` holds what the server streamed before the result.
 - `raw(body, { method?, headers?, path? })` sends anything.
+- `client.listen({ resourceSubscriptions?, resourcesListChanged? })` opens a real stream and resolves once acknowledged: `subscription.acknowledged` is what the server agreed to, `await subscription.next(method?)` waits for the next notification, `subscription.notifications` holds them all, `close()` ends it from the client and `ended` resolves (with the completion result) when the server ends it. Drive changes with `mcp.container.resolve(McpNotifier)`.
+
+  ```typescript
+  const subscription = await mcp
+    .as({ userId: 'u1' })
+    .listen({ resourceSubscriptions: ['shop://orders/A-1'] })
+  await mcp.container.resolve(McpNotifier).resourceUpdated('shop://orders/A-1')
+  assert.equal((await subscription.next()).params.uri, 'shop://orders/A-1')
+  await subscription.close()
+  ```
+
 - `completePrompt(name, argument, value, otherArgs?)` and `completeResource(uriTemplate, argument, value, otherArgs?)` return the `{ values, total?, hasMore? }` suggestions.
 - `client.withElicitation((request, key) => answer, modes?)` — a client that declares elicitation (`['form', 'url']` by default) and plays the user: it answers each `input_required` round with the handler and retries until the call completes. `client.asked` records what the server asked (`{ key, request }`). Without a handler, `callTool`/`getPrompt`/`readResource` throw `McpHarnessInputRequired` (`.result` is the interim result); for step-by-step assertions use `request(...)` with `clientCapabilities: { elicitation: {} }` and send `requestState`/`inputResponses` yourself.
 
@@ -628,5 +667,6 @@ test('finds an order', async () => {
 - Tool names should be 1–128 chars of `A-Z a-z 0-9 _ - .` (the runner warns otherwise).
 - Don't rely on anything from a previous request — no sessions exist.
 - Long tools report progress and honor `request.signal`.
+- Call `McpNotifier` after the change is saved, with the exact URI clients read.
 - `@mcpCompletion` methods filter by `Auth` like any other read, and a server that completes from your data has a `@rateLimit`.
 - A method that calls `request.elicit` runs again on every round: side effects go after the last question. Never ask for secrets in a form — use `elicitUrl`. Set `MCP_STATE_SECRET` when more than one instance serves the app.

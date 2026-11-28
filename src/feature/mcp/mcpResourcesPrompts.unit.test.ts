@@ -136,7 +136,10 @@ async function expectError(promise: Promise<unknown>): Promise<McpHarnessError> 
 
 test('discover advertises resources and prompts, and no tools', async () => {
   const result = await harness.discover(opts)
-  assert.deepEqual(result.capabilities, { resources: {}, prompts: { listChanged: false } })
+  assert.deepEqual(result.capabilities, {
+    resources: { subscribe: true },
+    prompts: { listChanged: false },
+  })
   const res = await harness.request('tools/list', {}, opts)
   assert.equal(res.body.error.code, -32601)
 })

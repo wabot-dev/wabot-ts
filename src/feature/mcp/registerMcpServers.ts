@@ -10,7 +10,7 @@ import { assertHeaderMatches } from './headers'
 import { McpError } from './McpError'
 import { McpAuthError } from './auth/McpAuthError'
 import { McpRequestContext } from './McpRequestContext'
-import { type IMcpMessage, McpServerRuntime } from './McpServerRuntime'
+import { type IMcpListenStream, type IMcpMessage, McpServerRuntime } from './McpServerRuntime'
 import { type IMcpJsonRpcResponse, MCP_ERROR, MCP_HEADERS, type McpRequestId } from './protocol'
 
 export interface IRegisterMcpServersOptions {
@@ -187,6 +187,14 @@ async function handlePost(
       }),
     })
 
+    if (message.method === 'subscriptions/listen') {
+      // Long-lived: answers only if the server ends it (graceful closure).
+      await withPropagatedContext(meta.raw, () =>
+        runtime.listen(message, requestContainer, response),
+      )
+      return
+    }
+
     const toolName =
       message.method === 'tools/call' && typeof message.params.name === 'string'
         ? message.params.name
@@ -241,7 +249,7 @@ async function handlePost(
  * (progress), so requests that never notify stay a single JSON object.
  * Closing the connection before the answer is the client's cancellation.
  */
-class StreamableHttpResponse {
+class StreamableHttpResponse implements IMcpListenStream {
   private readonly abort = new AbortController()
   private streaming = false
 
@@ -270,6 +278,12 @@ class StreamableHttpResponse {
       this.res.flushHeaders()
     }
     this.writeEvent({ jsonrpc: '2.0', method, params })
+  }
+
+  /** An SSE comment: clients ignore it, proxies see traffic on an idle stream. */
+  keepAlive(): void {
+    if (this.closed || !this.streaming) return
+    this.res.write(': keepalive\n\n')
   }
 
   /** The final answer: ends the stream, or is the whole JSON response. */

@@ -12,6 +12,8 @@ import { isBoolean, isNumber, isString } from '@/core/validation'
 import { toolOptions, tools } from '@/feature/tool'
 import { createMcpHarness, McpHarness } from '@/testing'
 import {
+  McpNotifier,
+  McpSubscriptions,
   mcpCompletion,
   mcpPrompt,
   mcpResource,
@@ -246,6 +248,36 @@ test('the SDK client completes a prompt argument', async () => {
       argument: { name: 'topic', value: 'li' },
     })
     assert.deepEqual(completion.values, ['limits', 'linear algebra'])
+  } finally {
+    await client.close()
+  }
+})
+
+test('the SDK client listens for resource updates until the server ends the stream', async () => {
+  const client = await connect('/mcp', { pin: '2026-07-28' })
+  try {
+    const updated: string[] = []
+    client.setNotificationHandler('notifications/resources/updated', async (n: any) => {
+      updated.push(n.params.uri)
+    })
+    const subscription = await client.listen({
+      resourceSubscriptions: ['calc://constants', 'calc://nope'],
+    })
+    assert.deepEqual(subscription.honoredFilter, { resourceSubscriptions: ['calc://constants'] })
+
+    await harness.container.resolve(McpNotifier).resourceUpdated('calc://constants')
+    const deadline = Date.now() + 2000
+    while (updated.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    assert.deepEqual(updated, ['calc://constants'])
+
+    harness.container.resolve(McpSubscriptions).closeAll()
+    assert.equal(await subscription.closed, 'graceful')
+
+    const second = await client.listen({ resourceSubscriptions: ['calc://constants'] })
+    await second.close()
+    assert.equal(await second.closed, 'local')
   } finally {
     await client.close()
   }

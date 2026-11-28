@@ -18,6 +18,7 @@ export const MCP_META = {
   clientInfo: 'io.modelcontextprotocol/clientInfo',
   logLevel: 'io.modelcontextprotocol/logLevel',
   serverInfo: 'io.modelcontextprotocol/serverInfo',
+  subscriptionId: 'io.modelcontextprotocol/subscriptionId',
 } as const
 
 /** Request headers the Streamable HTTP transport mirrors from the body. */
@@ -339,6 +340,15 @@ export interface IMcpCompletion {
 
 export interface IMcpCompleteResult extends IMcpResult {
   completion: IMcpCompletion
+}
+
+/** What a `subscriptions/listen` stream asks for (and what the server agreed to). */
+export interface IMcpListenFilter {
+  toolsListChanged?: boolean
+  promptsListChanged?: boolean
+  resourcesListChanged?: boolean
+  /** Resource URIs to receive `notifications/resources/updated` for. */
+  resourceSubscriptions?: string[]
 }
 
 export interface IMcpJsonRpcError {

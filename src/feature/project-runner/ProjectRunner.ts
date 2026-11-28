@@ -23,7 +23,7 @@ import {
   VoiceControllerMetadataStore,
 } from '@/feature/voice-call'
 import { runRestControllers } from '@/feature/rest-controller'
-import { discoverWidgets, McpServerMetadataStore, runMcpServers } from '@/feature/mcp'
+import { discoverWidgets, McpChangeBus, McpServerMetadataStore, runMcpServers } from '@/feature/mcp'
 import {
   runCommandHandlers,
   runCronHandlers,
@@ -458,7 +458,7 @@ export class ProjectRunner {
 
     // Repositories resolve through the adapter registry, so only their custom
     // queries need importing — each extension registers itself on import.
-    const [lockerMod, idempotencyMod, rateLimitMod, auditMod, repoAdapterMod, txMod] =
+    const [lockerMod, idempotencyMod, rateLimitMod, auditMod, repoAdapterMod, txMod, mcpBusMod] =
       await Promise.all([
         import('../../feature/pg/PgLocker'),
         import('../../feature/pg/PgIdempotency'),
@@ -466,6 +466,7 @@ export class ProjectRunner {
         import('../../feature/pg/PgAuditLog'),
         import('../../feature/pg/PgJsonRepositoryAdapter'),
         import('../../addon/async/pg/PgTransactionAdapter'),
+        import('../../feature/pg/PgMcpChangeBus'),
         import('../../addon/chat-bot/pg/index'),
         hasCommandHandlers || hasCronHandlers
           ? import('../../addon/async/pg/index')
@@ -476,6 +477,8 @@ export class ProjectRunner {
     container.register(Idempotency, { useToken: idempotencyMod.PgIdempotency as any })
     container.register(RateLimiter, { useToken: rateLimitMod.PgRateLimiter as any })
     container.register(AuditLog, { useToken: auditMod.PgAuditLog as any })
+    // MCP resource notifications reach the subscription streams of every instance.
+    container.register(McpChangeBus, { useToken: mcpBusMod.PgMcpChangeBus as any })
     const pgAdapter = new repoAdapterMod.PgJsonRepositoryAdapter(this.pool)
     const registry = container.resolve(RepositoryAdapterRegistry)
     registry.setDefault(pgAdapter)

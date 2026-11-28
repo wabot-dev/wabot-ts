@@ -1,5 +1,6 @@
 import { Auth } from '@/core/auth'
 import { DescriptionMetadataStore } from '@/core/description'
+import { Env } from '@/core/env'
 import { type IConstructor } from '@/core/generics'
 import { type DependencyContainer } from '@/core/injection'
 import { Logger } from '@/core/logger'
@@ -12,6 +13,8 @@ import { McpRequestContext } from './McpRequestContext'
 import { digest, McpRequestStateSigner } from './McpRequestState'
 import { McpServerMembers } from './McpServerMembers'
 import { McpWidgets } from './McpWidgets'
+import { McpChangeBus, type IMcpChange } from './subscriptions/McpChangeBus'
+import { McpSubscriptions } from './subscriptions/McpSubscriptions'
 import { McpAccessToken } from './auth/McpAccessToken'
 import { McpOAuth } from './auth/McpOAuth'
 import { clientSupportsMcpApps } from './app/appProtocol'
@@ -25,6 +28,8 @@ import {
   type IMcpGetPromptResult,
   type IMcpImplementation,
   type IMcpInputRequiredResult,
+  type IMcpJsonRpcResponse,
+  type IMcpListenFilter,
   type IMcpListPromptsResult,
   type IMcpListResourcesResult,
   type IMcpListResourceTemplatesResult,
@@ -43,6 +48,21 @@ const DEFAULT_PATH = '/mcp'
 const DEFAULT_TTL_MS = 5 * 60 * 1000
 /** Tool names SHOULD be 1-128 characters from this set (spec, `tools.md`). */
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/
+
+/** URIs one `subscriptions/listen` stream may watch. */
+const MAX_RESOURCE_SUBSCRIPTIONS = 100
+const LISTEN_FLAGS = ['toolsListChanged', 'promptsListChanged', 'resourcesListChanged'] as const
+
+/** The open response a `subscriptions/listen` stream writes to (SSE on HTTP). */
+export interface IMcpListenStream {
+  /** Aborts when the client closes the stream. */
+  readonly signal: AbortSignal
+  notify(method: string, params: Record<string, unknown>): void
+  /** A line clients ignore, sent to keep idle connections open through proxies. */
+  keepAlive(): void
+  /** The final response: ends the stream. */
+  send(status: number, body: IMcpJsonRpcResponse): void
+}
 
 /** A JSON-RPC message that passed the envelope checks. */
 export type IMcpMessage =
@@ -233,7 +253,14 @@ export class McpServerRuntime {
   get capabilities(): IMcpServerCapabilities {
     return {
       ...(this.servesTools ? { tools: { listChanged: false } } : {}),
-      ...(this.servesResources ? { resources: {} } : {}),
+      ...(this.servesResources
+        ? {
+            resources: {
+              ...(this.members.hasResources ? { subscribe: true } : {}),
+              ...(this.members.hasLists ? { listChanged: true } : {}),
+            },
+          }
+        : {}),
       ...(this.members.prompts.length > 0 ? { prompts: { listChanged: false } } : {}),
       ...(this.members.hasCompletions ? { completions: {} } : {}),
     }
@@ -369,6 +396,129 @@ export class McpServerRuntime {
       return this.complete(params, container)
     }
     throw McpError.methodNotFound(method)
+  }
+
+  /**
+   * Serve a `subscriptions/listen` request: acknowledge the part of the
+   * filter this server honors, then stream the matching notifications until
+   * the client closes the stream or the process shuts down (which answers
+   * the request, the spec's graceful closure).
+   *
+   * Tools and prompts never change at runtime, so their list notifications
+   * are not acknowledged. A resource URI is watched only if the caller can
+   * read it: each one is read once, as the caller, before acknowledging.
+   */
+  async listen(
+    message: Extract<IMcpMessage, { kind: 'request' }>,
+    container: DependencyContainer,
+    stream: IMcpListenStream,
+  ): Promise<void> {
+    const requested = this.readListenFilter(message.params.notifications)
+    const watched = new Set<string>()
+    if (this.members.hasResources) {
+      for (const uri of new Set(requested.resourceSubscriptions ?? [])) {
+        if (await this.canRead(uri, container)) watched.add(uri)
+      }
+    }
+    const listChanged = requested.resourcesListChanged === true && this.members.hasLists
+    const acknowledged: IMcpListenFilter = {
+      ...(listChanged ? { resourcesListChanged: true } : {}),
+      ...(requested.resourceSubscriptions !== undefined && this.members.hasResources
+        ? { resourceSubscriptions: [...watched] }
+        : {}),
+    }
+    if (stream.signal.aborted) return
+
+    const meta = { [MCP_META.subscriptionId]: message.id }
+    // Nothing may go out before the acknowledgment: hold changes until it is sent.
+    let held: IMcpChange[] | undefined = []
+    const forward = (change: IMcpChange) => {
+      if (change.type === 'resource-updated' && watched.has(change.uri)) {
+        stream.notify('notifications/resources/updated', { _meta: meta, uri: change.uri })
+      } else if (
+        change.type === 'resources-list-changed' &&
+        listChanged &&
+        (change.server === undefined || change.server === this.path)
+      ) {
+        stream.notify('notifications/resources/list_changed', { _meta: meta })
+      }
+    }
+    const unsubscribe = await container
+      .resolve(McpChangeBus)
+      .subscribe((change) => (held ? held.push(change) : forward(change)))
+    const keepAliveMs =
+      container.resolve(Env).requireNumber('MCP_KEEPALIVE_SECONDS', { default: 25 }) * 1000
+    const keepAlive = setInterval(() => stream.keepAlive(), keepAliveMs)
+    let untrack = () => {}
+    try {
+      stream.notify('notifications/subscriptions/acknowledged', {
+        _meta: meta,
+        notifications: acknowledged,
+      })
+      const pending = held
+      held = undefined
+      pending.forEach(forward)
+
+      await new Promise<void>((resolve) => {
+        if (stream.signal.aborted) return resolve()
+        stream.signal.addEventListener('abort', () => resolve(), { once: true })
+        untrack = container.resolve(McpSubscriptions).track(() => {
+          stream.send(200, {
+            jsonrpc: '2.0',
+            id: message.id,
+            result: { resultType: 'complete', _meta: { ...this.resultMeta(), ...meta } },
+          })
+          resolve()
+        })
+      })
+    } finally {
+      clearInterval(keepAlive)
+      unsubscribe()
+      untrack()
+    }
+  }
+
+  private readListenFilter(value: unknown): IMcpListenFilter {
+    if (!isObject(value)) {
+      throw McpError.invalidParams(
+        'Invalid params: subscriptions/listen requires a notifications object',
+      )
+    }
+    for (const flag of LISTEN_FLAGS) {
+      if (value[flag] !== undefined && typeof value[flag] !== 'boolean') {
+        throw McpError.invalidParams(`Invalid params: notifications.${flag} must be a boolean`)
+      }
+    }
+    const uris = value.resourceSubscriptions
+    if (uris !== undefined) {
+      if (!Array.isArray(uris) || !uris.every((uri) => typeof uri === 'string')) {
+        throw McpError.invalidParams(
+          'Invalid params: notifications.resourceSubscriptions must be an array of URIs',
+        )
+      }
+      if (uris.length > MAX_RESOURCE_SUBSCRIPTIONS) {
+        throw McpError.invalidParams(
+          `Invalid params: at most ${MAX_RESOURCE_SUBSCRIPTIONS} resourceSubscriptions per stream`,
+        )
+      }
+    }
+    return value as IMcpListenFilter
+  }
+
+  /** Whether the caller can read `uri` (widgets never change at runtime: not watchable). */
+  private async canRead(uri: string, container: DependencyContainer): Promise<boolean> {
+    if (this.widgets.has(uri)) return false
+    try {
+      await this.members.read(uri, container)
+      return true
+    } catch (err) {
+      const expected =
+        err instanceof McpError ||
+        err instanceof McpInputRequired ||
+        err instanceof McpCapabilityRequired
+      if (!expected) this.logger.warn(`Reading ${uri} to subscribe to it failed`, err)
+      return false
+    }
   }
 
   /**

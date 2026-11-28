@@ -16,6 +16,7 @@ import {
   IMcpImplementation,
   IMcpInputRequest,
   IMcpInputRequiredResult,
+  IMcpListenFilter,
   IMcpJsonRpcError,
   IMcpListPromptsResult,
   IMcpListResourcesResult,
@@ -117,6 +118,91 @@ export type McpInputHandler = (
 export interface IMcpAskedInput {
   key: string
   request: IMcpInputRequest
+}
+
+/**
+ * An open `subscriptions/listen` stream (from `client.listen`). Read what
+ * arrived in `notifications`, or wait for the next one with `next()`.
+ */
+export class McpTestSubscription {
+  /** Notifications received after the acknowledgment, in order. */
+  readonly notifications: any[] = []
+  /** SSE keep-alive comments received. */
+  keepAlives = 0
+  /** The final response, when the server ended the stream (graceful closure). */
+  result?: any
+  /** Resolves when the stream ends, with the final response if there was one. */
+  readonly ended: Promise<any>
+
+  private consumed = 0
+  private waiters: (() => void)[] = []
+  private resolveEnded!: (result: any) => void
+
+  constructor(
+    /** The `subscriptions/listen` request id, which every message carries. */
+    readonly id: string | number,
+    /** What the server agreed to send. */
+    readonly acknowledged: IMcpListenFilter,
+    private readonly abort: AbortController,
+  ) {
+    this.ended = new Promise((resolve) => (this.resolveEnded = resolve))
+  }
+
+  /**
+   * The next notification not returned yet (of `method`, when given),
+   * waiting up to `timeoutMs` for it.
+   */
+  async next(method?: string, timeoutMs = 2000): Promise<any> {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      const index = this.notifications.findIndex(
+        (n, i) => i >= this.consumed && (method === undefined || n.method === method),
+      )
+      if (index >= 0) {
+        this.consumed = index + 1
+        return this.notifications[index]
+      }
+      const left = deadline - Date.now()
+      if (left <= 0) {
+        throw new Error(`No ${method ?? 'notification'} within ${timeoutMs}ms`)
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, left)
+        this.waiters.push(() => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+    }
+  }
+
+  /** Close the stream from the client side (what cancels a subscription on HTTP). */
+  async close(): Promise<void> {
+    this.abort.abort()
+    await this.ended
+  }
+
+  /** @internal */
+  receive(message: any): void {
+    if (message.method !== undefined && message.id === undefined) {
+      this.notifications.push(message)
+    } else {
+      this.result = message
+    }
+    this.wake()
+  }
+
+  /** @internal */
+  end(): void {
+    this.resolveEnded(this.result)
+    this.wake()
+  }
+
+  private wake(): void {
+    const waiters = this.waiters
+    this.waiters = []
+    waiters.forEach((wake) => wake())
+  }
 }
 
 /** Rounds a client answers before giving up on a request that keeps asking. */
@@ -295,6 +381,109 @@ export class McpTestClient {
     return this.fulfil('prompts/get', { name, arguments: args }, options)
   }
 
+  /**
+   * Open a `subscriptions/listen` stream. Resolves once the server
+   * acknowledged it (`subscription.acknowledged`); throws `McpHarnessError`
+   * when the request is refused.
+   */
+  async listen(
+    notifications: IMcpListenFilter,
+    options: IMcpRequestOptions = {},
+  ): Promise<McpTestSubscription> {
+    const id = options.id ?? this.nextId++
+    const abort = new AbortController()
+    const response = await fetch(new URL(options.path ?? this.defaultPath, this.baseUrl()), {
+      method: 'POST',
+      signal: abort.signal,
+      headers: {
+        ...this.defaultHeaders,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
+        'Mcp-Method': 'subscriptions/listen',
+        ...options.headers,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        method: 'subscriptions/listen',
+        params: {
+          notifications,
+          _meta: {
+            [MCP_META.protocolVersion]: MCP_PROTOCOL_VERSION,
+            [MCP_META.clientInfo]: this.clientInfo,
+            [MCP_META.clientCapabilities]: options.clientCapabilities ?? this.clientCapabilities,
+            ...options.meta,
+          },
+        },
+      }),
+    })
+    if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      const text = await response.text()
+      let body: any = text
+      try {
+        body = JSON.parse(text)
+      } catch {
+        // not JSON
+      }
+      if (body?.error) throw new McpHarnessError(response.status, body.error)
+      throw new Error(`subscriptions/listen failed with HTTP ${response.status}: ${text}`)
+    }
+
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let subscription: McpTestSubscription | undefined
+    let acknowledged!: (value: McpTestSubscription) => void
+    let failed!: (err: unknown) => void
+    const ready = new Promise<McpTestSubscription>((resolve, reject) => {
+      acknowledged = resolve
+      failed = reject
+    })
+    const handle = (event: string) => {
+      const data = event
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trimStart())
+        .join('\n')
+      if (data === '') {
+        if (subscription && /^:/m.test(event)) subscription.keepAlives++
+        return
+      }
+      const message = JSON.parse(data)
+      if (!subscription) {
+        if (message.method !== 'notifications/subscriptions/acknowledged') {
+          failed(new Error(`subscriptions/listen: expected the acknowledgment first, got ${data}`))
+          return
+        }
+        subscription = new McpTestSubscription(id, message.params.notifications, abort)
+        subscription.receive(message)
+        subscription.notifications.length = 0
+        acknowledged(subscription)
+        return
+      }
+      subscription.receive(message)
+    }
+    void (async () => {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const events = buffer.split(/\r?\n\r?\n/)
+          buffer = events.pop() ?? ''
+          events.forEach(handle)
+        }
+      } catch {
+        // aborted by close(), or the connection dropped
+      } finally {
+        if (subscription) subscription.end()
+        else failed(new Error('subscriptions/listen: the stream ended before the acknowledgment'))
+      }
+    })()
+    return ready
+  }
+
   /** Suggestions for an argument of a prompt, given what was typed and the other arguments. */
   completePrompt(
     name: string,
@@ -454,11 +643,11 @@ export class McpHarness extends McpTestClient {
       await discoverWidgets(options.widgetFiles)
     }
     const harness = new McpHarness(options)
-    await harness.listen()
+    await harness.startServer()
     return harness
   }
 
-  private listen(): Promise<void> {
+  private startServer(): Promise<void> {
     return new Promise((resolve, reject) => {
       this.server.once('error', reject)
       this.server.listen(0, '127.0.0.1', () => {
@@ -522,6 +711,8 @@ export class McpHarness extends McpTestClient {
   async close(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       this.server.close((err) => (err ? reject(err) : resolve()))
+      // Open subscriptions/listen streams would keep it waiting forever.
+      this.server.closeAllConnections()
     })
   }
 }
