@@ -286,11 +286,28 @@ describe('widget bridge', () => {
     host.send({ jsonrpc: '2.0', id: request.id, result: { content: [], structuredContent: 1 } })
     assert.deepEqual(await call, { content: [], structuredContent: 1 })
 
+    // content is an array of blocks (MCP Apps 2026-01-26): claude.ai drops a bare object.
     const message = widget.sendMessage('hola')
     const sent = host.sent.at(-1)
-    assert.deepEqual(sent.params, { role: 'user', content: { type: 'text', text: 'hola' } })
-    host.send({ jsonrpc: '2.0', id: sent.id, error: { code: -32000, message: 'Denied' } })
-    await assert.rejects(message, /Denied/)
+    assert.deepEqual(sent.params, { role: 'user', content: [{ type: 'text', text: 'hola' }] })
+    host.send({ jsonrpc: '2.0', id: sent.id, result: {} })
+    await message
+    const denied = widget.sendMessage('hola')
+    host.send({
+      jsonrpc: '2.0',
+      id: host.sent.at(-1).id,
+      error: { code: -32000, message: 'Denied' },
+    })
+    await assert.rejects(denied, /Denied/)
+    // A host that refuses answers a result with isError.
+    const refused = widget.sendMessage('hola')
+    host.send({ jsonrpc: '2.0', id: host.sent.at(-1).id, result: { isError: true } })
+    await assert.rejects(refused, /did not send the message/)
+
+    const link = widget.openLink('https://example.com')
+    assert.deepEqual(host.sent.at(-1).params, { url: 'https://example.com' })
+    host.send({ jsonrpc: '2.0', id: host.sent.at(-1).id, result: { isError: true } })
+    await assert.rejects(link, /did not open the link/)
 
     const mode = widget.requestDisplayMode('fullscreen')
     host.send({ jsonrpc: '2.0', id: host.sent.at(-1).id, result: { mode: 'inline' } })

@@ -271,7 +271,10 @@ export interface IWidgetApi {
   ): Promise<IMcpCallToolResult & { structuredContent?: S }>
   /** Read a resource of the same MCP server. */
   readResource(uri: string): Promise<IMcpReadResourceResult>
-  /** Post a message to the conversation as the user. The host may ask for consent. */
+  /**
+   * Post a message to the conversation as the user. The host may ask for
+   * consent; rejects if it refuses or cannot deliver it.
+   */
   sendMessage(text: string): Promise<void>
   /**
    * Tell the model what the view shows now (selection, filters, …). Each
@@ -282,7 +285,7 @@ export interface IWidgetApi {
     content?: IMcpContentBlock[]
     structuredContent?: Record<string, unknown>
   }): Promise<void>
-  /** Open a URL in the user's browser. */
+  /** Open a URL in the user's browser; rejects if the host refuses. */
   openLink(url: string): Promise<void>
   /** Ask for another display mode; resolves with the mode the host actually set. */
   requestDisplayMode(mode: McpDisplayMode): Promise<McpDisplayMode>
@@ -295,13 +298,18 @@ const api: IWidgetApi = {
   callTool: (name, args = {}) => requireBridge().request('tools/call', { name, arguments: args }),
   readResource: (uri) => requireBridge().request('resources/read', { uri }),
   sendMessage: async (text) => {
-    await requireBridge().request('ui/message', { role: 'user', content: { type: 'text', text } })
+    const result = await requireBridge().request('ui/message', {
+      role: 'user',
+      content: [{ type: 'text', text }],
+    })
+    if (result?.isError) throw new WidgetRequestError(-32000, 'The host did not send the message')
   },
   updateModelContext: async (context) => {
     await requireBridge().request('ui/update-model-context', context)
   },
   openLink: async (url) => {
-    await requireBridge().request('ui/open-link', { url })
+    const result = await requireBridge().request('ui/open-link', { url })
+    if (result?.isError) throw new WidgetRequestError(-32000, 'The host did not open the link')
   },
   requestDisplayMode: async (mode) => {
     const result = await requireBridge().request('ui/request-display-mode', { mode })

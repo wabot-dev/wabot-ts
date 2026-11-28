@@ -538,6 +538,8 @@ Rules for widgets:
 - Server code never runs in the widget: import only from `@wabot-dev/framework/ui` and browser-safe modules.
 - Tools must still return a meaningful text: clients that cannot render widgets (and the model) only see `content`. Those clients get the tools without `_meta.ui`, and app-only tools (`visibility: ['app']`) are hidden from them.
 - An app-only tool is still a tool any client of the endpoint can call: guard and validate it like the rest.
+- `sendMessage` only from a user's click, and expect it can fail: claude.ai asks the user to allow each message and shows it as the app's words, not the user's, so write it as the widget speaking ("The user rolled 1 and 3 in the dice widget"). It rejects if the host refuses — show that in the view.
+- The model only saw the result of the call that opened the widget. When the user changes something in the view that the model should know — reloads, picks, edits — say it with `updateModelContext`, or the model answers from stale data (seen in claude.ai: the user re-rolled the dice, Claude kept quoting the first roll).
 
 Build and dev: the runner discovers `*.widget.tsx` files and bundles a widget from source on every read (served with `ttlMs: 0`, so hosts always get the latest). The production build (`wabot build`) bundles each widget once, minified, and embeds its HTML in the server bundle — no assets to deploy.
 
