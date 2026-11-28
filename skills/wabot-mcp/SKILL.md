@@ -1,6 +1,6 @@
 ---
 name: wabot-mcp
-description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), prompts (@mcpPrompt), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
+description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), using the app's own LLM in a tool instead of sampling (sampling and roots are deprecated and not supported), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), prompts (@mcpPrompt), argument autocompletion (completion/complete: automatic from @isIn/@isBoolean, @mcpCompletion for values from your data), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
 ---
 
 # MCP servers
@@ -250,6 +250,25 @@ MCP_STATE_SECRET=<long random string>  # same value on every instance; without i
 MCP_STATE_TTL_SECONDS=900              # optional: how long the user has to answer (default 15 min)
 ```
 
+### Using an LLM inside a tool — no sampling
+
+MCP sampling (asking the _client's_ model) and roots (the client's folders) are deprecated in 2026-07-28 and this framework does not implement them. A tool that needs a model calls the app's own, through an agent (`wabot-agents`) — the adapter comes from the provider API key the runner already detects:
+
+```typescript
+@tools()
+export class TicketMcpTools {
+  constructor(private agents: AgentFactory) {}
+
+  @description('Classify a support ticket')
+  async classify(args: TicketArgs) {
+    const session = this.agents.for(TriageAgent).session(args.text)
+    return await session.ask('How severe is this ticket?', Triage) // validated instance of Triage
+  }
+}
+```
+
+Files and folders the tool works on arrive as tool arguments or resource URIs, never as client roots: the server runs elsewhere and cannot read the user's disk.
+
 ## Resources
 
 Data the client reads by URI, declared as methods of the `@mcpServer` class. The class is resolved per request, so its constructor can inject services, `Auth` and `McpRequestContext`.
@@ -367,6 +386,55 @@ reply(args: ReplyArgs) {
 - `@mcpPrompt({ name?, title?, description?, icons? })` on a method of the `@mcpServer` class. `name` defaults to the method name.
 - The args class becomes the prompt's `arguments` (name, `@description`, required unless `@isOptional`). Clients send every argument as a string; values are converted to the declared type (`@isNumber`, `@isBoolean`, `@isDate`) and validated. Invalid or missing arguments answer `-32602` with `data.issues`.
 - Return a string (one user message), `McpContent` (one user message per block) or a list of `{ role: 'user' | 'assistant', content: string | McpContent | block }`.
+
+## Completions — suggesting argument values
+
+While the user fills in a prompt's arguments or a resource template's variables, clients ask for suggestions (`completion/complete`). Declared values complete by themselves: an argument with `@isIn([...])` suggests those values (the ones starting with what was typed first, then those containing it, ignoring case), and `@isBoolean()` suggests `true` / `false`. For values that live in your data, add a method with `@mcpCompletion(method, argument)`:
+
+```typescript
+class ReviewArgs {
+  @isIn(['python', 'typescript', 'rust'])
+  @description('Language of the code')
+  language!: string // completes by itself
+
+  @isString()
+  @description('Framework it uses')
+  framework!: string
+}
+
+@mcpServer({ name: 'shop' })
+@jwtGuard()
+@rateLimit({ limit: 60, windowSeconds: 60 }) // clients ask on every keystroke
+export class ShopMcpServer {
+  constructor(
+    private orders: OrderRepository,
+    private auth: Auth<{ userId: string }>,
+  ) {}
+
+  @mcpPrompt({ description: 'Review code' })
+  review(args: ReviewArgs) { … }
+
+  @mcpCompletion('review', 'framework')
+  frameworks(value: string, context: IMcpCompletionContext) {
+    // context.arguments: what the user already chose for the other arguments
+    return (FRAMEWORKS[context.arguments.language ?? ''] ?? []).filter((f) => f.startsWith(value))
+  }
+
+  @mcpResourceTemplate({ uriTemplate: 'shop://orders/{id}' })
+  order(params: OrderUri) { … }
+
+  @mcpCompletion('order', 'id')
+  async orderIds(value: string) {
+    const page = await this.orders.findByCustomerId(this.auth.require().userId, { limit: 20 })
+    return page.items.map((o) => o.id).filter((id) => id.startsWith(value))
+  }
+}
+```
+
+- `@mcpCompletion(method, argument)` names the `@mcpPrompt` or `@mcpResourceTemplate` method and one of its arguments (a template variable). Stack it to complete several arguments with one method; `context.argument` says which. A name that does not exist, or a second method for the same argument, fails at startup.
+- The method gets what the user typed (`value`, a string) and `context.arguments` (strings). Return the matches best first — `string[]` or `{ values, total?, hasMore? }`. Only the first 100 go out; the framework adds `total` and `hasMore` for the rest.
+- It runs like any method of the server class: per request, behind the class's guards and middlewares, with `Auth` and services injected. Suggest only what the caller may see — completions are a way to discover data.
+- The server declares the `completions` capability when any argument has suggestions; otherwise `completion/complete` is `-32601`. An unknown prompt, template or argument answers `-32602`.
 
 ## Widgets — MCP Apps
 
@@ -537,6 +605,7 @@ test('finds an order', async () => {
 - `discover()`, `listTools()`, `callTool(name, args)`, `listResources()`, `listResourceTemplates()`, `readResource(uri)`, `listPrompts()`, `getPrompt(name, args)` return the result and throw `McpHarnessError` (with `.error.code`, `.error.data`) on a JSON-RPC error. Each takes `{ path }` for a server not on `/mcp`.
 - `request(method, params, { headers?, meta?, clientCapabilities?, path? })` returns `{ status, body, headers, notifications }` for protocol-level assertions. Pass `meta: { progressToken: 't1' }` to receive progress: `notifications` holds what the server streamed before the result.
 - `raw(body, { method?, headers?, path? })` sends anything.
+- `completePrompt(name, argument, value, otherArgs?)` and `completeResource(uriTemplate, argument, value, otherArgs?)` return the `{ values, total?, hasMore? }` suggestions.
 - `client.withElicitation((request, key) => answer, modes?)` — a client that declares elicitation (`['form', 'url']` by default) and plays the user: it answers each `input_required` round with the handler and retries until the call completes. `client.asked` records what the server asked (`{ key, request }`). Without a handler, `callTool`/`getPrompt`/`readResource` throw `McpHarnessInputRequired` (`.result` is the interim result); for step-by-step assertions use `request(...)` with `clientCapabilities: { elicitation: {} }` and send `requestState`/`inputResponses` yourself.
 
   ```typescript
@@ -559,4 +628,5 @@ test('finds an order', async () => {
 - Tool names should be 1–128 chars of `A-Z a-z 0-9 _ - .` (the runner warns otherwise).
 - Don't rely on anything from a previous request — no sessions exist.
 - Long tools report progress and honor `request.signal`.
+- `@mcpCompletion` methods filter by `Auth` like any other read, and a server that completes from your data has a `@rateLimit`.
 - A method that calls `request.elicit` runs again on every round: side effects go after the last question. Never ask for secrets in a form — use `elicitUrl`. Set `MCP_STATE_SECRET` when more than one instance serves the app.

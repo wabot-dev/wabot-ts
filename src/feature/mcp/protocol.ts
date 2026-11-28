@@ -65,6 +65,7 @@ export interface IMcpServerCapabilities {
   tools?: { listChanged?: boolean }
   resources?: { subscribe?: boolean; listChanged?: boolean }
   prompts?: { listChanged?: boolean }
+  completions?: object
   extensions?: Record<string, object>
 }
 
@@ -321,6 +322,23 @@ export interface IMcpListPromptsResult extends IMcpCacheableResult {
 export interface IMcpGetPromptResult extends IMcpResult {
   description?: string
   messages: IMcpPromptMessage[]
+}
+
+/** What `completion/complete` completes: a prompt argument or a URI template variable. */
+export type IMcpCompletionRef =
+  { type: 'ref/prompt'; name: string } | { type: 'ref/resource'; uri: string }
+
+/** Suggestions for one argument, best first: at most 100 values. */
+export interface IMcpCompletion {
+  values: string[]
+  /** Matches in all, when more exist than the values sent. */
+  total?: number
+  /** Whether more matches exist than the values sent. */
+  hasMore?: boolean
+}
+
+export interface IMcpCompleteResult extends IMcpResult {
+  completion: IMcpCompletion
 }
 
 export interface IMcpJsonRpcError {

@@ -19,6 +19,8 @@ import { type IMcpServerConfig, McpServerMetadataStore } from './metadata'
 import {
   type IMcpCallToolResult,
   type IMcpClientCapabilities,
+  type IMcpCompleteResult,
+  type IMcpCompletionRef,
   type IMcpDiscoverResult,
   type IMcpGetPromptResult,
   type IMcpImplementation,
@@ -233,6 +235,7 @@ export class McpServerRuntime {
       ...(this.servesTools ? { tools: { listChanged: false } } : {}),
       ...(this.servesResources ? { resources: {} } : {}),
       ...(this.members.prompts.length > 0 ? { prompts: { listChanged: false } } : {}),
+      ...(this.members.hasCompletions ? { completions: {} } : {}),
     }
   }
 
@@ -361,6 +364,9 @@ export class McpServerRuntime {
       if (method === 'prompts/get') {
         return this.withInput(message, container, () => this.getPrompt(params, container))
       }
+    }
+    if (this.members.hasCompletions && method === 'completion/complete') {
+      return this.complete(params, container)
     }
     throw McpError.methodNotFound(method)
   }
@@ -538,6 +544,45 @@ export class McpServerRuntime {
     }
     const prompt = await this.members.getPrompt(name, args ?? {}, container)
     return { resultType: 'complete', ...prompt, _meta: this.resultMeta() }
+  }
+
+  private async complete(
+    params: Record<string, unknown>,
+    container: DependencyContainer,
+  ): Promise<IMcpCompleteResult> {
+    const { ref, argument, context } = params
+    const validRef =
+      isObject(ref) &&
+      ((ref.type === 'ref/prompt' && typeof ref.name === 'string') ||
+        (ref.type === 'ref/resource' && typeof ref.uri === 'string'))
+    if (!validRef) {
+      throw McpError.invalidParams(
+        'Invalid params: ref must be { type: "ref/prompt", name } or { type: "ref/resource", uri }',
+      )
+    }
+    if (!isObject(argument) || typeof argument.name !== 'string') {
+      throw McpError.invalidParams('Invalid params: argument must be { name, value }')
+    }
+    if (typeof argument.value !== 'string') {
+      throw McpError.invalidParams('Invalid params: argument.value must be a string')
+    }
+    const args = isObject(context) ? context.arguments : undefined
+    const validContext =
+      context === undefined ||
+      (isObject(context) &&
+        (args === undefined ||
+          (isObject(args) && Object.values(args).every((v) => typeof v === 'string'))))
+    if (!validContext) {
+      throw McpError.invalidParams('Invalid params: context.arguments must map names to strings')
+    }
+    const completion = await this.members.complete(
+      ref as IMcpCompletionRef,
+      argument.name,
+      argument.value,
+      (args ?? {}) as Record<string, string>,
+      container,
+    )
+    return { resultType: 'complete', completion, _meta: this.resultMeta() }
   }
 
   private async callTool(

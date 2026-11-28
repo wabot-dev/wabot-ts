@@ -68,6 +68,14 @@ export interface IMcpResourceListOptions<T = any> {
   entry?: (item: T) => IMcpResourceListEntry
 }
 
+/** What a completion method gets besides the typed value. */
+export interface IMcpCompletionContext {
+  /** The argument being completed (one method may complete several). */
+  argument: string
+  /** Values the user already chose for the other arguments, as strings. */
+  arguments: Record<string, string>
+}
+
 export interface IMcpPromptOptions {
   /** Prompt name. Defaults to the method name. */
   name?: string

@@ -7,6 +7,8 @@ import {
   validateModel,
   ValidationMetadataStore,
 } from '@/core/validation'
+import { validateIsBoolean } from '@/core/validation/validators/is-boolean/validateIsBoolean'
+import { validateIsIn } from '@/core/validation/validators/is-in/validateIsIn'
 import { McpContent, McpResourceContents } from './McpContent'
 import { McpError } from './McpError'
 import {
@@ -15,6 +17,8 @@ import {
   McpServerMetadataStore,
 } from './metadata'
 import {
+  type IMcpCompletion,
+  type IMcpCompletionRef,
   type IMcpContentBlock,
   type IMcpPrompt,
   type IMcpPromptMessage,
@@ -27,6 +31,9 @@ import { UriTemplate } from './UriTemplate'
 
 type Member<K extends IMcpMemberMetadata['kind']> = Extract<IMcpMemberMetadata, { kind: K }>
 
+/** Where an argument's suggestions come from: its own method, or its declared values. */
+type ICompletionSource = { member: Member<'completion'> } | { values: string[] }
+
 interface IResourceEntry {
   member: Member<'resource'>
   definition: IMcpResource
@@ -37,6 +44,7 @@ interface ITemplateEntry {
   definition: IMcpResourceTemplate
   template: UriTemplate
   params?: IModelValidatorsInfo<any>
+  completions: Map<string, ICompletionSource>
 }
 
 interface IListEntry {
@@ -48,6 +56,7 @@ interface IPromptEntry {
   member: Member<'prompt'>
   definition: IMcpPrompt
   args?: IModelValidatorsInfo<any>
+  completions: Map<string, ICompletionSource>
 }
 
 /** Parameter types reflected for plain values: the method gets the raw record. */
@@ -77,6 +86,8 @@ function encodeListCursor(list: string, cursor?: string): string {
 }
 
 const DEFAULT_PAGE_SIZE = 100
+/** `completion/complete` sends at most this many values. */
+const MAX_COMPLETION_VALUES = 100
 
 function withoutUndefined<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
@@ -105,14 +116,45 @@ function coerceString(value: string, typeDescriptor: string | undefined): unknow
   }
 }
 
+/** Suggestions that need no code: the values of `@isIn`, or true/false for `@isBoolean`. */
+function declaredValues(
+  info: IModelValidatorsInfo<any> | undefined,
+  properties: readonly string[],
+): Map<string, ICompletionSource> {
+  const completions = new Map<string, ICompletionSource>()
+  for (const property of properties) {
+    for (const { validator, validatorOptions } of info?.properties[property]?.validators ?? []) {
+      if (validator === validateIsIn) {
+        const values = (validatorOptions as { values: readonly unknown[] }).values
+        completions.set(property, {
+          values: values.filter((v) => v !== null && v !== undefined).map(String),
+        })
+      } else if (validator === validateIsBoolean) {
+        completions.set(property, { values: ['true', 'false'] })
+      }
+    }
+  }
+  return completions
+}
+
+/** Values matching what the user typed: those starting with it first, then those containing it. */
+function matching(values: string[], typed: string): string[] {
+  const needle = typed.toLowerCase()
+  const starts = values.filter((v) => v.toLowerCase().startsWith(needle))
+  const contains = values.filter(
+    (v) => !v.toLowerCase().startsWith(needle) && v.toLowerCase().includes(needle),
+  )
+  return [...starts, ...contains]
+}
+
 function typeOf(info: IModelValidatorsInfo<any>, property: string): string | undefined {
   return (info.properties[property]?.validators ?? []).find((v: any) => v?.typeDescriptor)
     ?.typeDescriptor
 }
 
 /**
- * The `@mcpResource`, `@mcpResourceTemplate` and `@mcpPrompt` methods of one
- * `@mcpServer` class: their definitions, built and checked once at startup,
+ * The `@mcpResource`, `@mcpResourceTemplate`, `@mcpResourceList`,
+ * `@mcpPrompt` and `@mcpCompletion` methods of one `@mcpServer` class: their definitions, built and checked once at startup,
  * and the calls that run them on a per-request instance of the server class.
  */
 export class McpServerMembers {
@@ -138,9 +180,10 @@ export class McpServerMembers {
       else if (member.kind === 'template') this.addTemplate(member, validation)
       else if (member.kind === 'prompt') this.addPrompt(member, validation, descriptions)
     }
-    // Lists name their template, which may be declared after them.
+    // Lists and completions name their template or prompt, which may be declared after them.
     for (const member of members) {
       if (member.kind === 'list') this.addList(member)
+      else if (member.kind === 'completion') this.addCompletion(member)
     }
     this.resources = [...this.resourceEntries.values()].map((e) => e.definition)
     this.resourceTemplates = this.templateEntries.map((e) => e.definition)
@@ -149,6 +192,13 @@ export class McpServerMembers {
 
   get hasResources(): boolean {
     return this.resources.length > 0 || this.resourceTemplates.length > 0
+  }
+
+  /** Whether any prompt argument or template variable has suggestions (`completions` capability). */
+  get hasCompletions(): boolean {
+    return [...this.templateEntries, ...this.promptEntries.values()].some(
+      (entry) => entry.completions.size > 0,
+    )
   }
 
   /** Whether any `@mcpResourceList` exists: `resources/list` is then paginated. */
@@ -208,6 +258,7 @@ export class McpServerMembers {
       member,
       template,
       params,
+      completions: declaredValues(params, template.variables),
       definition: withoutUndefined({
         uriTemplate,
         name: name ?? member.functionName,
@@ -263,6 +314,10 @@ export class McpServerMembers {
     this.promptEntries.set(name, {
       member,
       args,
+      completions: declaredValues(
+        args,
+        promptArguments.map((a) => a.name),
+      ),
       definition: withoutUndefined({
         name,
         title: member.options.title,
@@ -271,6 +326,100 @@ export class McpServerMembers {
         arguments: promptArguments.length > 0 ? promptArguments : undefined,
       }),
     })
+  }
+
+  private addCompletion(member: Member<'completion'>) {
+    for (const { target, argument } of member.options.refs) {
+      const entry =
+        [...this.promptEntries.values()].find((e) => e.member.functionName === target) ??
+        this.templateEntries.find((e) => e.member.functionName === target)
+      if (!entry) {
+        throw new Error(
+          `${this.where(member)}: @mcpCompletion('${target}', …) names no @mcpPrompt or @mcpResourceTemplate method of ${this.serverConstructor.name}`,
+        )
+      }
+      if (!this.argumentsOf(entry).includes(argument)) {
+        throw new Error(
+          `${this.where(member)}: '${argument}' is not an argument of ${this.serverConstructor.name}.${target}`,
+        )
+      }
+      const previous = entry.completions.get(argument)
+      if (previous && 'member' in previous) {
+        throw new Error(
+          `${this.where(member)}: ${target}.${argument} is already completed by ${this.where(previous.member)}`,
+        )
+      }
+      entry.completions.set(argument, { member })
+    }
+  }
+
+  /** Names a client can complete: the prompt's arguments, or the template's variables. */
+  private argumentsOf(entry: IPromptEntry | ITemplateEntry): string[] {
+    return 'template' in entry
+      ? entry.template.variables
+      : (entry.definition.arguments ?? []).map((a) => a.name)
+  }
+
+  /**
+   * Suggestions for `argument` of a prompt (by name) or a resource template
+   * (by its exact URI template), given what the user typed so far.
+   */
+  async complete(
+    ref: IMcpCompletionRef,
+    argument: string,
+    value: string,
+    args: Record<string, string>,
+    container: DependencyContainer,
+  ): Promise<IMcpCompletion> {
+    const entry =
+      ref.type === 'ref/prompt'
+        ? this.promptEntries.get(ref.name)
+        : this.templateEntries.find((e) => e.definition.uriTemplate === ref.uri)
+    if (!entry) {
+      throw McpError.invalidParams(
+        ref.type === 'ref/prompt'
+          ? `Unknown prompt: ${ref.name}`
+          : `Invalid params: no resource template '${ref.uri}'`,
+      )
+    }
+    if (!this.argumentsOf(entry).includes(argument)) {
+      throw McpError.invalidParams(`Invalid params: '${argument}' is not an argument to complete`)
+    }
+    const source = entry.completions.get(argument)
+    if (!source) return { values: [] }
+    if ('values' in source) return this.capped({ values: matching(source.values, value) })
+    const result = await this.call(source.member, [value, { argument, arguments: args }], container)
+    return this.capped(this.completion(result, source.member))
+  }
+
+  private completion(value: unknown, member: Member<'completion'>): IMcpCompletion {
+    const completion: IMcpCompletion = Array.isArray(value)
+      ? { values: value }
+      : (value as IMcpCompletion)
+    if (
+      !completion ||
+      !Array.isArray(completion.values) ||
+      !completion.values.every((v) => typeof v === 'string')
+    ) {
+      throw new Error(
+        `${this.where(member)} must return string[] or { values: string[], total?, hasMore? }`,
+      )
+    }
+    return withoutUndefined({
+      values: completion.values,
+      total: completion.total,
+      hasMore: completion.hasMore,
+    })
+  }
+
+  /** At most 100 values; the rest are announced with `total` and `hasMore`. */
+  private capped(completion: IMcpCompletion): IMcpCompletion {
+    if (completion.values.length <= MAX_COMPLETION_VALUES) return completion
+    return {
+      values: completion.values.slice(0, MAX_COMPLETION_VALUES),
+      total: Math.max(completion.total ?? 0, completion.values.length),
+      hasMore: true,
+    }
   }
 
   /** Validators of the method's model parameter; undefined for none or a plain record. */
@@ -344,7 +493,7 @@ export class McpServerMembers {
     const { pageSize = DEFAULT_PAGE_SIZE, entry: toEntry } = entry.member.options
     const value: any = await this.call(
       entry.member,
-      cursor === undefined ? { limit: pageSize } : { limit: pageSize, cursor },
+      [cursor === undefined ? { limit: pageSize } : { limit: pageSize, cursor }],
       container,
     )
     const page = Array.isArray(value) ? { items: value } : value
@@ -402,14 +551,14 @@ export class McpServerMembers {
   async read(uri: string, container: DependencyContainer): Promise<IMcpReadResult> {
     const resource = this.resourceEntries.get(uri)
     if (resource) {
-      const value = await this.call(resource.member, undefined, container)
+      const value = await this.call(resource.member, [], container)
       return this.contents(uri, value, resource.member.options.mimeType, resource.member)
     }
     for (const entry of this.templateEntries) {
       const variables = entry.template.match(uri)
       if (!variables) continue
       const arg = entry.params ? this.parse(entry.params, variables, uri) : variables
-      const value = await this.call(entry.member, arg, container)
+      const value = await this.call(entry.member, [arg], container)
       return this.contents(uri, value, entry.member.options.mimeType, entry.member)
     }
     throw McpError.resourceNotFound(uri)
@@ -434,7 +583,7 @@ export class McpServerMembers {
       : entry.member.paramType
         ? args
         : undefined
-    const value = await this.call(entry.member, arg, container)
+    const value = await this.call(entry.member, [arg], container)
     return withoutUndefined({
       description: entry.definition.description,
       messages: this.messages(value, entry.member),
@@ -466,12 +615,12 @@ export class McpServerMembers {
    */
   private async call(
     member: IMcpMemberMetadata,
-    arg: unknown,
+    args: unknown[],
     container: DependencyContainer,
   ): Promise<unknown> {
     const instance = container.resolve<any>(this.serverConstructor)
     try {
-      return await instance[member.functionName](arg)
+      return await instance[member.functionName](...args)
     } catch (err: any) {
       const status = typeof err?.httpCode === 'number' ? err.httpCode : undefined
       if (!(err instanceof McpError) && status !== undefined && status >= 400 && status < 500) {

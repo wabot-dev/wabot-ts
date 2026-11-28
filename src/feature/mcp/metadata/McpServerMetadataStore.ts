@@ -26,6 +26,7 @@ export type IMcpMemberMetadata = {
   | { kind: 'template'; options: IMcpResourceTemplateOptions }
   | { kind: 'list'; options: IMcpResourceListOptions & { template: string } }
   | { kind: 'prompt'; options: IMcpPromptOptions }
+  | { kind: 'completion'; options: { refs: { target: string; argument: string }[] } }
 )
 
 /** A tool function linked to a widget with `@mcpWidget`. */
@@ -96,6 +97,14 @@ export class McpServerMetadataStore {
     let classMembers = this.members.get(metadata.constructor)
     if (!classMembers) {
       this.members.set(metadata.constructor, (classMembers = new Map()))
+    }
+    const previous = classMembers.get(metadata.functionName)
+    if (previous?.kind === 'completion' && metadata.kind === 'completion') {
+      // Stacked @mcpCompletion: one method completing several arguments.
+      metadata = {
+        ...metadata,
+        options: { refs: [...previous.options.refs, ...metadata.options.refs] },
+      }
     }
     classMembers.set(metadata.functionName, metadata)
   }

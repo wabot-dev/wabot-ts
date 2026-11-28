@@ -11,7 +11,14 @@ import { description } from '@/core/description'
 import { isBoolean, isNumber, isString } from '@/core/validation'
 import { toolOptions, tools } from '@/feature/tool'
 import { createMcpHarness, McpHarness } from '@/testing'
-import { mcpPrompt, mcpResource, mcpResourceTemplate, mcpServer, McpRequestContext } from '.'
+import {
+  mcpCompletion,
+  mcpPrompt,
+  mcpResource,
+  mcpResourceTemplate,
+  mcpServer,
+  McpRequestContext,
+} from '.'
 
 class MultiplyArgs {
   @isNumber()
@@ -105,6 +112,11 @@ class CalcMcpServer {
   @mcpPrompt({ description: 'Explain a math topic' })
   explain(args: ExplainArgs) {
     return `Explain ${args.topic} simply`
+  }
+
+  @mcpCompletion('explain', 'topic')
+  topics(value: string) {
+    return ['limits', 'linear algebra', 'logarithms'].filter((t) => t.startsWith(value))
   }
 }
 
@@ -220,6 +232,20 @@ test('the SDK client answers an elicitation and retries the call by itself', asy
     const result = await client.callTool({ name: 'confirmedMultiply', arguments: { a: 6, b: 7 } })
     assert.deepEqual(result.content, [{ type: 'text', text: '42' }])
     assert.deepEqual(messages, ['Multiply 6 by 7?'])
+  } finally {
+    await client.close()
+  }
+})
+
+test('the SDK client completes a prompt argument', async () => {
+  const client = await connect('/mcp', { pin: '2026-07-28' })
+  try {
+    assert.deepEqual(client.getServerCapabilities()?.completions, {})
+    const { completion } = await client.complete({
+      ref: { type: 'ref/prompt', name: 'explain' },
+      argument: { name: 'topic', value: 'li' },
+    })
+    assert.deepEqual(completion.values, ['limits', 'linear algebra'])
   } finally {
     await client.close()
   }

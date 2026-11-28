@@ -7,6 +7,9 @@ import { ExpressProvider } from '@/feature/express'
 import { HttpServerProvider } from '@/feature/http'
 import {
   IMcpCallToolResult,
+  IMcpCompleteResult,
+  IMcpCompletion,
+  IMcpCompletionRef,
   IMcpDiscoverResult,
   IMcpElicitResult,
   IMcpGetPromptResult,
@@ -290,6 +293,46 @@ export class McpTestClient {
     options?: IMcpRequestOptions,
   ): Promise<IMcpGetPromptResult> {
     return this.fulfil('prompts/get', { name, arguments: args }, options)
+  }
+
+  /** Suggestions for an argument of a prompt, given what was typed and the other arguments. */
+  completePrompt(
+    name: string,
+    argument: string,
+    value: string,
+    args?: Record<string, string>,
+    options?: IMcpRequestOptions,
+  ): Promise<IMcpCompletion> {
+    return this.complete({ type: 'ref/prompt', name }, argument, value, args, options)
+  }
+
+  /** Suggestions for a variable of a resource template (its exact URI template). */
+  completeResource(
+    uriTemplate: string,
+    argument: string,
+    value: string,
+    args?: Record<string, string>,
+    options?: IMcpRequestOptions,
+  ): Promise<IMcpCompletion> {
+    return this.complete({ type: 'ref/resource', uri: uriTemplate }, argument, value, args, options)
+  }
+
+  private async complete(
+    ref: IMcpCompletionRef,
+    argument: string,
+    value: string,
+    args: Record<string, string> | undefined,
+    options?: IMcpRequestOptions,
+  ): Promise<IMcpCompletion> {
+    const params = {
+      ref,
+      argument: { name: argument, value },
+      ...(args ? { context: { arguments: args } } : {}),
+    }
+    const result: IMcpCompleteResult = this.result(
+      await this.request('completion/complete', params, options),
+    )
+    return result.completion
   }
 
   /** Send a request that may ask for input, answering each round with the handler. */
