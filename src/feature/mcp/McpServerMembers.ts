@@ -599,9 +599,11 @@ export class McpServerMembers {
     const { value, error } = validateModel(coerced, info)
     if (error) {
       const issues = flattenValidationError(error)
+      // Clients show the message, not `data`: say what is wrong in it.
+      const detail = issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ')
       throw new McpError({
         code: MCP_ERROR.invalidParams,
-        message: uri ? 'Resource not found' : 'Invalid params: invalid prompt arguments',
+        message: uri ? 'Resource not found' : `Invalid params: invalid prompt arguments: ${detail}`,
         data: uri ? { uri, issues } : { issues },
       })
     }

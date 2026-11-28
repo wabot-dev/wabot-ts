@@ -278,6 +278,11 @@ describe('prompts', () => {
 
     const notANumber = await expectError(harness.getPrompt('brainstorm', { count: 'x' }, opts))
     assert.equal(notANumber.error.code, -32602)
+    // Clients show only the message, so it names the argument and the problem.
+    assert.equal(
+      notANumber.error.message,
+      'Invalid params: invalid prompt arguments: count: number value is required',
+    )
 
     const res = await harness.request(
       'prompts/get',

@@ -198,14 +198,10 @@ export class ImportTools {
 A tool, a prompt or a resource method can stop to ask the user something through the client: a confirmation, a choice, missing data. Declare the form as a class with validators, like any arguments class, and `await request.elicit(...)`:
 
 ```typescript
-export class ConfirmCancel {
-  @isBoolean()
-  @description('Tick to cancel the order for good')
-  confirm: boolean = false // field initializers are the form's defaults
-
+export class CancelReason {
   @isIn(['changed my mind', 'too slow', 'other'])
   @description('Why')
-  reason: string = 'changed my mind'
+  reason: string = 'changed my mind' // field initializers are the form's defaults
 }
 
 @tools()
@@ -218,10 +214,10 @@ export class OrderMcpTools {
   @description('Cancel an order, after the user confirms')
   async cancelOrder(args: OrderIdArgs) {
     const order = await this.orders.findOwned(args.id) // reads are fine: they run every round
-    const answer = await this.request.elicit(ConfirmCancel, {
+    const answer = await this.request.elicit(CancelReason, {
       message: `Cancel order ${order.number} (${order.total})?`,
     })
-    if (answer.action !== 'accept' || !answer.content.confirm) return 'The order was kept'
+    if (answer.action !== 'accept') return 'The order was kept' // Accept is the yes
     await this.orders.cancel(order.id, answer.content.reason) // side effects only after the answers
     return 'Order cancelled'
   }
@@ -237,6 +233,7 @@ How it runs — there is no session (MCP's multi round-trip requests):
 So everything before an `elicit` runs once per round: reads are fine, but writes, emails and charges go after the last question.
 
 - The result is `{ action: 'accept', content }` (`content` is a validated instance of the class) or `{ action: 'decline' | 'cancel' }`. Handle all three. Content that fails the validators is asked again; the method never sees it.
+- **The client's Accept / Decline buttons are the yes and the no.** A plain confirmation is a form with no fields — `class DeleteConfirmation {}` and `if (answer.action !== 'accept')`. Never add a "tick to confirm" checkbox: people press Accept and leave it unticked (seen with Claude Code), so the action silently doesn't happen. Fields are for data you need: a reason, a date, a choice.
 - Forms are flat: strings (`@isString`, `@isDate` → date-time), numbers, booleans, `@isIn` enums and `@isArray()` + `@isIn` multi-selects. `@description` is the field help, `@isOptional` makes it optional. A nested `@isModel` throws.
 - **Never ask for passwords, API keys, tokens or payment data in a form.** Send the user to a page of yours instead: `await request.elicitUrl({ message, url })` returns `'accept' | 'decline' | 'cancel'`. Accepting means they agreed to open it, not that they finished: check your own state (e.g. the stored third-party token) and, if it is not there yet, return a message or ask again with another `key`. That page must verify that whoever opens it is the same user (session cookie / same `sub`) — never put personal data or a pre-authenticated link in the URL.
 - A client that did not declare elicitation gets a `-32021` protocol error (missing client capability), never a form. Use `request.canElicit()` (or `canElicit('url')`) to do something else for those clients — e.g. proceed without confirming a harmless action, or refuse a destructive one with a message.
@@ -414,6 +411,7 @@ reply(args: ReplyArgs) {
 - `@mcpPrompt({ name?, title?, description?, icons? })` on a method of the `@mcpServer` class. `name` defaults to the method name.
 - The args class becomes the prompt's `arguments` (name, `@description`, required unless `@isOptional`). Clients send every argument as a string; values are converted to the declared type (`@isNumber`, `@isBoolean`, `@isDate`) and validated. Invalid or missing arguments answer `-32602` with `data.issues`.
 - Return a string (one user message), `McpContent` (one user message per block) or a list of `{ role: 'user' | 'assistant', content: string | McpContent | block }`.
+- **Keep argument values to one word.** Claude Code runs a prompt as `/mcp__<server>__<prompt> arg1 arg2` and splits on spaces, quotes included, so no value can contain a space: use `@isIn(['short', 'bullets', 'detailed'])`, not `'one line'`, and prefer ids over free text. Clients with a form (claude.ai) don't have the limit.
 
 ## Completions — suggesting argument values
 
@@ -580,6 +578,8 @@ What it does:
 - No token or an invalid one → `401` with `WWW-Authenticate: Bearer resource_metadata="…", scope="…"` (plus `error="invalid_token"`); a token without the required scopes → `403` `error="insufficient_scope"`. That challenge is what makes the client start or step up the sign-in.
 - Assigns `Auth` with the token's claims (`authInfo: (token) => ({ userId: token.subject })` to shape it) and registers `McpAccessToken` (`scopes`, `subject`, `clientId`, `claims`) in the request container.
 
+The token's `aud` must hold `MCP_OAUTH_RESOURCE`. Clients send it as the `resource` parameter, but some authorization servers ignore it — Keycloak does: add an Audience mapper with that URL to the client scope clients request (e.g. a default `mcp:use` scope). Clients find the scope in the `401` challenge and register themselves (dynamic client registration, or a Client ID Metadata Document where the server supports it), so the authorization server must allow that for their redirect URIs: `https://claude.ai/api/mcp/auth_callback` for claude.ai and a loopback `http://localhost:<any port>/callback` for Claude Code.
+
 Per-tool scopes: `@mcpScopes('orders:write')` next to `@description`. A call whose token lacks it gets `403 insufficient_scope` naming every scope the call needs, and the client re-authorizes with them. `scopeSatisfies(granted, required)` handles scope hierarchies.
 
 Other `oauth` fields: `scopesSupported` (default: required + every `@mcpScopes`), `algorithms`, `clockToleranceSeconds` (30), `resourceName`, `resourceDocumentation`, and `verifyToken(token) => claims` to replace JWT validation (opaque tokens checked by introspection — the audience check is then yours). Don't combine `oauth` with `@jwtGuard`/`@apiKeyGuard` on the same server: both would assign `Auth`. Never forward the client's token to other APIs (token passthrough is forbidden): call them with the server's own credentials.
@@ -650,7 +650,7 @@ test('finds an order', async () => {
   ```typescript
   const client = mcp.as({ userId: 'u1' }).withElicitation(() => ({
     action: 'accept',
-    content: { confirm: true, reason: 'too slow' },
+    content: { reason: 'too slow' },
   }))
   const result = await client.callTool('cancelOrder', { id: 'A-1041' })
   assert.equal(client.asked[0].request.params.message, 'Cancel order A-1041 (11.570)?')
