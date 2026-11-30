@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken'
 import { AuditActorResolver, setAuditActor } from '@/core/audit'
 import { Auth } from '@/core/auth'
 import { type DependencyContainer } from '@/core/injection'
+import { type IMcpAuthorization, type IMcpProtectedResourceMetadata } from './IMcpAuthorization'
 import { JwksKeyStore } from './JwksKeyStore'
 import { McpAccessToken } from './McpAccessToken'
 import { McpAuthError } from './McpAuthError'
@@ -22,16 +23,6 @@ const DEFAULT_ALGORITHMS = [
 
 const WELL_KNOWN = '/.well-known/oauth-protected-resource'
 
-/** RFC 9728 protected-resource metadata. */
-export interface IMcpProtectedResourceMetadata {
-  resource: string
-  authorization_servers: string[]
-  scopes_supported?: string[]
-  bearer_methods_supported: string[]
-  resource_name?: string
-  resource_documentation?: string
-}
-
 function isLocalhost(url: URL): boolean {
   return url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]'
 }
@@ -42,7 +33,7 @@ function isLocalhost(url: URL): boolean {
  * authorization server's JWKS, issuer, audience, expiry) and checks scopes,
  * answering `401`/`403` with the challenge MCP clients follow to authorize.
  */
-export class McpOAuth {
+export class McpOAuth implements IMcpAuthorization {
   readonly config: IMcpOAuthConfig
   readonly metadata: IMcpProtectedResourceMetadata
   /** URL of the metadata document, sent in every challenge. */
@@ -143,6 +134,13 @@ export class McpOAuth {
     container.resolve<Auth<any>>(Auth).assign(authInfo as any)
     setAuditActor(container.resolve(AuditActorResolver).fromAuth(authInfo))
     return token
+  }
+
+  assertAllowed(container: DependencyContainer, scopes: readonly string[]): void {
+    const token = container.isRegistered(McpAccessToken)
+      ? container.resolve(McpAccessToken)
+      : undefined
+    this.assertScopes(token, scopes)
   }
 
   /** Throw `403 insufficient_scope` unless `token` has every scope in `required`. */

@@ -85,6 +85,7 @@ Load the skill that matches the task:
 | Receive chat messages, configure channels (cmd, socket, telegram, whatsapp)                      | `wabot-chat`        |
 | Expose REST endpoints                                                                            | `wabot-rest`        |
 | Expose tools, resources, prompts and widgets (MCP Apps) to MCP clients (Claude, ChatGPT, Cursor) | `wabot-mcp`         |
+| Let a team use the MCP servers from their own agents: invitations, passkeys, roles per server    | `wabot-mcp-teams`   |
 | Expose Socket.IO namespaces with custom realtime events                                          | `wabot-socket`      |
 | Server-render web pages, forms, and interactive islands                                          | `wabot-ui`          |
 | Background commands, cron schedules, DB transactions                                             | `wabot-async`       |

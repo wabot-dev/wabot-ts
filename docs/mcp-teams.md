@@ -1,6 +1,8 @@
 # MCP Teams — Diseño
 
-> Estado: **diseño revisado, decisiones cerradas (§15), sin implementar.**
+> Estado: **fase 1 implementada (passkeys), sin commit, pendiente de validar con agentes reales.**
+> Código en `src/addon/mcp-teams` (subpaths `@wabot-dev/framework/mcp-teams` y `/mcp-teams/client`);
+> documentación para apps en la skill `wabot-mcp-teams`. Diferencias con este diseño: ver §16.
 > Fecha: 2026-11-28.
 > Base: rama `feat/mcp-server` (`ab7fca0`) — servidor MCP 2026-07-28 validado con Claude Code y
 > claude.ai (OAuth con Keycloak, herramientas, formularios, widgets, notificaciones).
@@ -597,6 +599,29 @@ Todas cerradas el 2026-11-28.
 | 2    | Fuente OIDC con `google()`, `microsoft()`, `oidc()`; restricción por dominio y tenant; `maxSessionAge`                                                                                                                                                                                                                                                                                                                    |
 | 3    | `github()`, `slack()`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 4    | Tokens personales; Enterprise Managed Auth                                                                                                                                                                                                                                                                                                                                                                                |
+
+### Fase 1: diferencias con lo diseñado
+
+- `completeJoin(token)` queda para la fase 2: solo hace falta con fuentes que no son passkey. Con
+  passkey, la unión va por `joinWithPasskey` / `waitForConfirmation` del ayudante de navegador.
+- `MCP_TEAMS_OWNER_EMAIL` no está: necesita un proveedor que compruebe el correo (fase 2).
+- `McpTeammate` no trae `identities`.
+- Redirecciones: solo `https` o `http` de loopback (cualquier puerto). Un esquema propio como
+  `cursor://` se rechaza; se amplía si un cliente real lo necesita.
+- Sin ventana de gracia en el refresh: reintentar con un refresh recién rotado revoca la familia.
+- Una passkey por miembro: quien la pierde se remueve y se invita de nuevo.
+- Los clientes registrados por DCR que nunca se usan no se limpian.
+- La sesión del navegador es una cookie firmada (HMAC con llave derivada de la de firma), no una
+  tabla.
+- `inviteTeammate` recibe varios servidores como lista `"servidor:rol"`: los argumentos de
+  herramienta no admiten registros.
+- El enlace de dueño se imprime con `console.log`, como las líneas de arranque del runner: el logger
+  no muestra nada por defecto.
+- `useMemoryRepositories()` (testing) registra también un `InMemoryAuditLog` si no hay uno.
+- Agregado en la validación: cuando un admin cambia lo que un miembro puede usar, sus agentes reciben
+  `notifications/tools/list_changed` por `subscriptions/listen` (solo los de ese miembro) y vuelven a
+  listar sin reconectar. Las confirmaciones siguen siendo formularios vacíos; el mensaje dice qué hace
+  cada botón, porque los nombra el cliente ("Enviar" en claude.ai).
 
 ## 17. Validación real
 

@@ -47,6 +47,9 @@ const INTEGRATION_SDKS: Record<string, string[]> = {
   './deepseek': ['openai'],
   './google': ['@google/genai'],
   './hubspot': ['@hubspot/api-client'],
+  // Loaded lazily by the passkey ceremonies, so a team without passkeys needs no package.
+  './mcp-teams': [],
+  './mcp-teams/client': ['@simplewebauthn/browser'],
   './openai': ['openai'],
   './openrouter': ['@openrouter/sdk'],
   './slack': ['@slack/bolt'],

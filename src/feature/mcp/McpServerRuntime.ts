@@ -16,6 +16,8 @@ import { McpWidgets } from './McpWidgets'
 import { McpChangeBus, type IMcpChange } from './subscriptions/McpChangeBus'
 import { McpSubscriptions } from './subscriptions/McpSubscriptions'
 import { McpAccessToken } from './auth/McpAccessToken'
+import { type IMcpAuthorization } from './auth/IMcpAuthorization'
+import { McpAuthorizationStore } from './auth/McpAuthorizationStore'
 import { McpOAuth } from './auth/McpOAuth'
 import { clientSupportsMcpApps } from './app/appProtocol'
 import { type IMcpServerConfig, McpServerMetadataStore } from './metadata'
@@ -151,8 +153,11 @@ export class McpServerRuntime {
   readonly serverInfo: IMcpImplementation
   readonly middlewares: IConstructor<IMiddleware>[]
   readonly config: IMcpServerConfig
-  /** The OAuth resource server, when the endpoint is protected with `oauth`. */
-  readonly oauth?: McpOAuth
+  /**
+   * How callers are authorized: the OAuth resource server of `oauth`, or the
+   * provider an addon registered for this class (MCP Teams).
+   */
+  readonly authorization?: IMcpAuthorization
 
   /** `tools/list` for clients that render MCP App widgets (with `_meta.ui`). */
   private readonly tools: IMcpTool[]
@@ -193,7 +198,13 @@ export class McpServerRuntime {
 
     this.toolMetadataStore = baseContainer.resolve(ToolMetadataStore)
     this.descriptionStore = baseContainer.resolve(DescriptionMetadataStore)
-    this.toolClasses = config.tools ?? []
+    const provider = baseContainer.resolve(McpAuthorizationStore).get(serverConstructor)
+    if (provider && config.oauth) {
+      throw new Error(
+        `@mcpServer ${serverConstructor.name}: use either the oauth option or a team, not both`,
+      )
+    }
+    this.toolClasses = [...(config.tools ?? []), ...(provider?.tools ?? [])]
     this.widgets = new McpWidgets(
       this.serverInfo.name,
       this.toolClasses,
@@ -225,18 +236,30 @@ export class McpServerRuntime {
         if (plainTools.some((tool) => tool.name === name)) this.toolScopes.set(name, scopes)
       }
     }
+    const scopes = [...new Set([...this.toolScopes.values()].flat())]
     if (config.oauth) {
-      this.oauth = new McpOAuth(config.oauth, baseContainer, {
+      this.authorization = new McpOAuth(config.oauth, baseContainer, {
         resourceName: this.serverInfo.title ?? this.serverInfo.name,
-        scopesSupported: [...new Set([...this.toolScopes.values()].flat())],
+        scopesSupported: scopes,
         mountPath: this.path,
+      })
+    } else if (provider) {
+      this.authorization = provider.create({
+        serverConstructor,
+        config,
+        name: this.serverInfo.name,
+        title: this.serverInfo.title,
+        path: this.path,
+        scopes,
+        baseContainer,
       })
     }
 
     this.ttlMs = config.cache?.ttlMs ?? DEFAULT_TTL_MS
     // Guarded answers depend on who asks: never let a shared cache reuse them.
     this.cacheScope =
-      config.cache?.scope ?? (this.middlewares.length > 0 || config.oauth ? 'private' : 'public')
+      config.cache?.scope ??
+      (this.middlewares.length > 0 || this.authorization ? 'private' : 'public')
   }
 
   /** Tools are advertised when configured, or when the server has nothing else to offer. */
@@ -250,9 +273,14 @@ export class McpServerRuntime {
     return this.members.hasResources || this.widgets.size > 0
   }
 
+  /** Tool lists that depend on the caller, with a way to tell each caller theirs changed. */
+  private get toolsChangePerCaller(): boolean {
+    return !!this.authorization?.canSee && !!this.authorization.subject
+  }
+
   get capabilities(): IMcpServerCapabilities {
     return {
-      ...(this.servesTools ? { tools: { listChanged: false } } : {}),
+      ...(this.servesTools ? { tools: { listChanged: this.toolsChangePerCaller } } : {}),
       ...(this.servesResources
         ? {
             resources: {
@@ -374,7 +402,7 @@ export class McpServerRuntime {
       return this.discover()
     }
     if (this.servesTools) {
-      if (method === 'tools/list') return this.listTools(params, rendersApps)
+      if (method === 'tools/list') return this.listTools(params, rendersApps, container)
       if (method === 'tools/call') {
         return this.withInput(message, container, () => this.callTool(params, container))
       }
@@ -404,9 +432,11 @@ export class McpServerRuntime {
    * the client closes the stream or the process shuts down (which answers
    * the request, the spec's graceful closure).
    *
-   * Tools and prompts never change at runtime, so their list notifications
-   * are not acknowledged. A resource URI is watched only if the caller can
-   * read it: each one is read once, as the caller, before acknowledging.
+   * Prompts never change at runtime, and tools only change per caller when
+   * the authorization hides tools and names callers (`subject`): only then
+   * is `toolsListChanged` acknowledged, for the caller's own changes. A
+   * resource URI is watched only if the caller can read it: each one is read
+   * once, as the caller, before acknowledging.
    */
   async listen(
     message: Extract<IMcpMessage, { kind: 'request' }>,
@@ -421,7 +451,11 @@ export class McpServerRuntime {
       }
     }
     const listChanged = requested.resourcesListChanged === true && this.members.hasLists
+    const toolsChanged =
+      requested.toolsListChanged === true && this.servesTools && this.toolsChangePerCaller
+    const subject = toolsChanged ? this.authorization?.subject?.(container) : undefined
     const acknowledged: IMcpListenFilter = {
+      ...(toolsChanged ? { toolsListChanged: true } : {}),
       ...(listChanged ? { resourcesListChanged: true } : {}),
       ...(requested.resourceSubscriptions !== undefined && this.members.hasResources
         ? { resourceSubscriptions: [...watched] }
@@ -441,6 +475,13 @@ export class McpServerRuntime {
         (change.server === undefined || change.server === this.path)
       ) {
         stream.notify('notifications/resources/list_changed', { _meta: meta })
+      } else if (
+        change.type === 'tools-list-changed' &&
+        toolsChanged &&
+        (change.server === undefined || change.server === this.path) &&
+        (change.subject === undefined || change.subject === subject)
+      ) {
+        stream.notify('notifications/tools/list_changed', { _meta: meta })
       }
     }
     const unsubscribe = await container
@@ -604,9 +645,18 @@ export class McpServerRuntime {
     }
   }
 
-  private listTools(params: Record<string, unknown>, rendersApps: boolean): IMcpListToolsResult {
+  private listTools(
+    params: Record<string, unknown>,
+    rendersApps: boolean,
+    container: DependencyContainer,
+  ): IMcpListToolsResult {
     this.assertNoCursor(params)
-    const tools = rendersApps ? this.tools : this.plainTools
+    const all = rendersApps ? this.tools : this.plainTools
+    const canSee = this.authorization?.canSee?.bind(this.authorization)
+    // Per caller when the authorization hides tools; the cache scope is then private.
+    const tools = canSee
+      ? all.filter((tool) => canSee(container, this.toolScopes.get(tool.name) ?? []))
+      : all
     return { resultType: 'complete', tools, ...this.cacheable() }
   }
 
@@ -751,12 +801,8 @@ export class McpServerRuntime {
     if (!invoker.has(name)) {
       throw McpError.invalidParams(`Unknown tool: ${name}`)
     }
-    const scopes = this.toolScopes.get(name)
-    if (scopes && this.oauth) {
-      const token = container.isRegistered(McpAccessToken)
-        ? container.resolve(McpAccessToken)
-        : undefined
-      this.oauth.assertScopes(token, scopes)
+    if (this.authorization) {
+      this.authorization.assertAllowed(container, this.toolScopes.get(name) ?? [])
     }
     const invocation = await invoker.invoke(name, args ?? {})
     const content =

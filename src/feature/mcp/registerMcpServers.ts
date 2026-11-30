@@ -72,9 +72,10 @@ function mountStreamableHttp(
   baseContainer: DependencyContainer,
 ): void {
   // RFC 9728 protected-resource metadata: public, readable from any origin.
-  if (runtime.oauth) {
-    const metadata = runtime.oauth.metadata
-    for (const metadataPath of runtime.oauth.metadataPaths) {
+  if (runtime.authorization) {
+    runtime.authorization.mount?.(app)
+    const metadata = runtime.authorization.metadata
+    for (const metadataPath of runtime.authorization.metadataPaths) {
       app.get(metadataPath, (_req: Request, res: Response) => {
         res.setHeader('Access-Control-Allow-Origin', '*')
         res.setHeader('Cache-Control', 'public, max-age=3600')
@@ -151,8 +152,8 @@ async function handlePost(
 
   try {
     // OAuth first: an unauthenticated client learns nothing about the request.
-    if (runtime.oauth) {
-      await runtime.oauth.authenticate(req, requestContainer)
+    if (runtime.authorization) {
+      await runtime.authorization.authenticate(req, requestContainer)
     }
 
     const message = runtime.parseMessage(req.body)

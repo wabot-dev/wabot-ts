@@ -15,7 +15,10 @@ function isChange(value: any): value is IMcpChange {
   return (
     (value?.type === 'resource-updated' && typeof value.uri === 'string') ||
     (value?.type === 'resources-list-changed' &&
-      (value.server === undefined || typeof value.server === 'string'))
+      (value.server === undefined || typeof value.server === 'string')) ||
+    (value?.type === 'tools-list-changed' &&
+      (value.server === undefined || typeof value.server === 'string') &&
+      (value.subject === undefined || typeof value.subject === 'string'))
   )
 }
 

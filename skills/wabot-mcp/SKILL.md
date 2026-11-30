@@ -385,7 +385,7 @@ export class ShipOrderHandler implements ICommandHandler<ShipOrderCommand> {
 - `resourceUpdated(uri)` reaches the streams watching that exact URI. `resourcesListChanged(Server?)` reaches the streams listening for list changes of that server (all servers without an argument); every client then re-lists and sees its own list.
 - **Across instances**: with `DATABASE_URL`, notifications travel through Postgres `LISTEN/NOTIFY`, so a change saved on one instance reaches clients connected to any other. Each instance holds one pooled connection for it while it has open streams. Without a database they stay in the process.
 - Notifications are hints with no data: one lost while a connection recovers costs a stale view until the next read, an extra one costs a re-read.
-- **Only what the caller can read**: when a stream opens, each URI it asks for is read once, as that caller (guards, `Auth`); URIs that fail are left out of the acknowledgment and never notified. Lists notify only on servers with an `@mcpResourceList` (`listChanged` capability). Tools and prompts never change at runtime, so their list notifications are not offered.
+- **Only what the caller can read**: when a stream opens, each URI it asks for is read once, as that caller (guards, `Auth`); URIs that fail are left out of the acknowledgment and never notified. Lists notify only on servers with an `@mcpResourceList` (`listChanged` capability). Prompts never change at runtime, and neither do tools — except on a server with `@mcpTeam` (see `wabot-mcp-teams`), where each member's list follows their role: there `toolsListChanged` is offered and a member's streams are told when their role changes.
 - Streams sit behind the server class's guards, send a keep-alive comment every 25 s (`MCP_KEEPALIVE_SECONDS`) so proxies keep them open, and end with the spec's completion result on graceful shutdown. At most 100 URIs per stream.
 
 ## Prompts
@@ -585,6 +585,10 @@ The token's `aud` must hold `MCP_OAUTH_RESOURCE`. Clients send it as the `resour
 Per-tool scopes: `@mcpScopes('orders:write')` next to `@description`. A call whose token lacks it gets `403 insufficient_scope` naming every scope the call needs, and the client re-authorizes with them. `scopeSatisfies(granted, required)` handles scope hierarchies.
 
 Other `oauth` fields: `scopesSupported` (default: required + every `@mcpScopes`), `algorithms`, `clockToleranceSeconds` (30), `resourceName`, `resourceDocumentation`, and `verifyToken(token) => claims` to replace JWT validation (opaque tokens checked by introspection — the audience check is then yours). Don't combine `oauth` with `@jwtGuard`/`@apiKeyGuard` on the same server: both would assign `Auth`. Never forward the client's token to other APIs (token passthrough is forbidden): call them with the server's own credentials.
+
+### Teams — `@mcpTeam`
+
+When the people using the server are a team — teammates connecting their own agents, a role per server, invitations — and there is no authorization server to reuse, put `@mcpTeam({ login: [passkey()], roles })` from `@wabot-dev/framework/mcp-teams` on the server instead of `oauth`: the app becomes its own authorization server, members sign in with passkeys and admins run the team from their agent. See `wabot-mcp-teams`.
 
 In tests, register the settings instead of using env: `createMcpHarness({ servers, register: [[McpOAuthConfig, { resource, authorizationServers: [issuer] }]] })` and sign tokens with a test key served from a small local JWKS endpoint.
 

@@ -8,6 +8,12 @@ export type IMcpChange =
   | { type: 'resource-updated'; uri: string }
   /** `server` is the endpoint path of one server; absent means every server. */
   | { type: 'resources-list-changed'; server?: string }
+  /**
+   * What `tools/list` returns changed for one caller: `subject` as the
+   * server's authorization names them (`IMcpAuthorization.subject`), absent
+   * for everyone. Only servers whose authorization hides tools send it.
+   */
+  | { type: 'tools-list-changed'; server?: string; subject?: string }
 
 export type McpChangeListener = (change: IMcpChange) => void
 

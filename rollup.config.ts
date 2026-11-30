@@ -106,6 +106,8 @@ const integrationEntries: Record<string, string> = {
   deepseek: 'src/addon/chat-bot/deepseek/index.ts',
   google: 'src/addon/chat-bot/google/index.ts',
   hubspot: 'src/addon/chat-controller/hubspot/index.ts',
+  'mcp-teams': 'src/addon/mcp-teams/index.ts',
+  'mcp-teams/client': 'src/addon/mcp-teams/client/index.ts',
   openai: 'src/addon/chat-bot/openia/index.ts',
   openrouter: 'src/addon/chat-bot/openrouter/index.ts',
   slack: 'src/addon/chat-controller/slack/index.ts',
