@@ -48,4 +48,9 @@ export class TestTeamPages {
   deny(input: McpTeamRequestDto) {
     return this.team.deny(input.request)
   }
+
+  @action()
+  switchAccount(input: McpTeamRequestDto) {
+    return this.team.switchAccount(input.request)
+  }
 }

@@ -6,9 +6,11 @@ import { type DependencyContainer } from '@/core/injection'
 import { Locker } from '@/core/lock'
 import { Logger } from '@/core/logger'
 import { RateLimiter } from '@/core/rate-limit'
-import { McpTeamError, TeamOAuthError } from './errors'
+import { McpTeamError, type McpTeamErrorCode, TeamOAuthError } from './errors'
 import { TeamInvitations } from './invitations/TeamInvitations'
+import { McpTeamConfig } from './McpTeamConfig'
 import { McpTeamSigner } from './McpTeamSigner'
+import { type IMcpTeamMessages } from './messages'
 import { TeamMembership } from './members/TeamMembership'
 import { TeamPasskeyRepository } from './members/TeamPasskey'
 import { TeamClients } from './oauth/TeamClients'
@@ -87,19 +89,21 @@ function sendOAuthError(res: Response, err: unknown): void {
   res.status(500).json({ error: 'server_error', error_description: 'Unexpected error' })
 }
 
-/** Errors for the browser helper: the shape `callAction` understands. */
-function sendPageError(res: Response, err: unknown): void {
+/** Errors for the browser helper: a code, and its message in the team's language. */
+function sendPageError(res: Response, err: unknown, messages: IMcpTeamMessages): void {
+  const send = (status: number, code: McpTeamErrorCode) =>
+    res.status(status).json({ error: { message: messages.errors[code], code } })
   if (err instanceof TooManyRequests) {
     res.setHeader('Retry-After', String(err.retryAfter))
-    res.status(429).json({ error: { message: 'Too many attempts: wait a minute' } })
+    send(429, 'too_many_attempts')
     return
   }
   if (err instanceof McpTeamError) {
-    res.status(err.httpCode ?? 400).json({ error: { message: err.message, code: err.code } })
+    send(err.httpCode ?? 400, err.code)
     return
   }
   logger.error('MCP Teams endpoint failed', err)
-  res.status(500).json({ error: { message: 'Unexpected error' } })
+  send(500, 'unexpected')
 }
 
 /**
@@ -120,6 +124,7 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
   container.resolve(TeamPages).check()
 
   const signer = container.resolve(McpTeamSigner)
+  const config = container.resolve(McpTeamConfig)
   const sessions = container.resolve(TeamSessions)
   const limiter = container.resolve(RateLimiter)
   const metadata = authorizationServerMetadata(signer.issuer)
@@ -145,11 +150,11 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
       setTeamPageHeaders(res)
       try {
         if (!isSameOrigin(req, signer.issuer)) {
-          throw new McpTeamError('invalid_request', 403, 'Cross-site request refused')
+          throw new McpTeamError('cross_site', 403)
         }
         await handler(req, res)
       } catch (err) {
-        sendPageError(res, err)
+        sendPageError(res, err, config.messages)
       }
     }
   }
@@ -244,7 +249,7 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
       const session = sessions.read(req)
       const challenge = session?.challenge
       if (!session || challenge?.purpose !== 'login' || challenge.expiresAt < Date.now()) {
-        throw new McpTeamError('invalid_request', 400, 'The sign-in expired: try again')
+        throw new McpTeamError('sign_in_expired', 400)
       }
       session.challenge = undefined
       sessions.write(res, session)
@@ -254,13 +259,13 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
         .resolve(TeamPasskeyRepository)
         .findOneByCredentialId(credentialId)
       if (!passkey) {
-        throw new McpTeamError('not_a_member', 401, 'This passkey is not registered in the team')
+        throw new McpTeamError('passkey_unknown', 401)
       }
       const counter = await container
         .resolve(TeamPasskeys)
         .verifyAuthentication(response, challenge.value, passkey)
       if (counter === undefined) {
-        throw new McpTeamError('invalid_request', 401, 'The passkey could not be verified')
+        throw new McpTeamError('passkey_failed', 401)
       }
       const membership = container.resolve(TeamMembership)
       const member = await membership.findActiveById(passkey.memberId)
@@ -299,8 +304,7 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
     pageEndpoint(async (req, res) => {
       await limit(req, 'passkey')
       const session = sessions.read(req)
-      if (!session)
-        throw new McpTeamError('invalid_request', 400, 'The registration expired: try again')
+      if (!session) throw new McpTeamError('registration_expired', 400)
       try {
         const result = await invitations().finishPasskeyJoin(
           String(req.body?.token ?? ''),

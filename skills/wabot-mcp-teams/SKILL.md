@@ -68,12 +68,16 @@ A tool without `@mcpScopes` is available to everyone with any role on the server
 ```bash
 MCP_TEAMS_URL=https://mcp.acme.com          # the app's public origin: no path
 MCP_TEAMS_SIGNING_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+MCP_TEAMS_LANGUAGE=es                       # optional: en (default) or es
+WABOT_TRUST_PROXY=1                         # behind a load balancer or tunnel (see below)
 ```
 
 - `MCP_TEAMS_URL` is the issuer of every token and the domain passkeys are bound to. **Choose the final domain before inviting anyone**: passkeys created on one domain don't work on another, so moving the app means everybody joins again. Outside production it defaults to `http://localhost:<PORT>`.
 - `MCP_TEAMS_SIGNING_KEY` is a P-256 private key in PEM (newlines or `\n`) that signs the access tokens. Generate it with `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`. Outside production one is generated in `.wabot/mcp-teams/signing-key.pem`.
 - Both are required in production (`NODE_ENV=production`): the app refuses to start without them.
+- `MCP_TEAMS_LANGUAGE` is the language of what the framework writes for people: the confirmation forms of the administration tools (shown by the agent's client) and the error messages (`describeError`, and what the passkey endpoints answer to the islands). `en` or `es`; set it to the language of your pages. Tool results and descriptions stay in English: they are for the model, which answers in the person's language.
 - Behind a tunnel (ngrok) for claude.ai, set `MCP_TEAMS_URL` to the tunnel's https origin.
+- Behind a load balancer, reverse proxy or tunnel, set `WABOT_TRUST_PROXY` (how many proxies are in front, e.g. `1`). The sign-in and registration limits count per client address; without it every client shares the proxy's address and therefore one limit. See `wabot-ops`.
 
 ### First start: the owner
 
@@ -108,10 +112,11 @@ Mark one `@view` per kind with `@mcpTeamPage(kind)`. The app refuses to start if
 - `authorizationRequest(request)` → the same plus `teammate: { email, name?, role?, teamRole? }`.
 - `approve(request)` / `deny(request)` → a redirect back to the agent. Call them from `@action`s.
 - `teammate()` → who is signed in on this browser; `connectOptions()` → per server they can use, how to add it to each agent (`claudeCode` command, `url`, `cursor` and `vscode` install links).
-- `describeError(code)` → `{ code, message }` with a default English message.
+- `switchAccount(request)` → "Use another account" on the consent page: signs the browser out and goes to the login page of the same request, where the passkey prompt lets the person pick another account. Call it from an `@action`.
+- `describeError(code)` → `{ code, message }`, the message in `MCP_TEAMS_LANGUAGE`.
 - `signOut()`.
 
-The browser side — from `@wabot-dev/framework/mcp-teams/client`, for islands: `passkeysSupported()`, `joinWithPasskey({ token, email?, name? })` → `{ status: 'pending', code } | { status: 'confirmed' }`, `waitForConfirmation({ token })`, `joinStatus(token)`, `signInWithPasskey({ request })` (navigates on by itself).
+The browser side — from `@wabot-dev/framework/mcp-teams/client`, for islands: `passkeysSupported()`, `joinWithPasskey({ token, email?, name? })` → `{ status: 'pending', code } | { status: 'confirmed' }`, `waitForConfirmation({ token })`, `joinStatus(token)`, `signInWithPasskey({ request })` (navigates on by itself). They throw `McpTeamClientError`: `message` in `MCP_TEAMS_LANGUAGE`, `status`, and `code` (`passkey_unknown`, `too_many_attempts`…, see `McpTeamErrorCode`) for a page in another language to show its own text. Without a `code`, the answer came from something in between (a proxy's 502 or 503).
 
 Copy these files into `src/membership/` and adapt the text and look (see `wabot-ui` for views and islands). Keep what each page shows: the consent page must show the client's name **and where it returns** (`client.redirectHost`) — that is how a person notices a look-alike agent.
 
@@ -221,6 +226,12 @@ export class MembershipController {
             </button>
           </form>
         </div>
+        <form method="post" action={actionUrl('/team', 'switchAccount')}>
+          <input type="hidden" name="request" value={id} />
+          <button type="submit" class="link">
+            Not {teammate.email}? Use another account
+          </button>
+        </form>
       </Page>
     )
   }
@@ -244,6 +255,11 @@ export class MembershipController {
   @action()
   deny(input: McpTeamRequestDto) {
     return this.team.deny(input.request)
+  }
+
+  @action()
+  switchAccount(input: McpTeamRequestDto) {
+    return this.team.switchAccount(input.request)
   }
 }
 ```
@@ -449,7 +465,7 @@ The page path (`/team` here) is the app's choice; the framework finds the pages 
 
 1. An admin asks their agent: "invite ana@acme.com as lector on pedidos". `inviteTeammate` answers with a link (valid 7 days by default, `days` 1–30). The admin sends it to Ana however they like.
 2. Ana opens it and creates a passkey. Her page shows a code like `K7P-4QX` and waits.
-3. Ana tells the admin the code (chat, call). The admin asks: "confirm Ana, her code is K7P-4QX". `confirmTeammate` shows a confirmation form ("Is Ana <ana@acme.com>? They will join as lector on pedidos"); on accept, Ana's page continues by itself and she is in.
+3. Ana tells the admin the code (chat, call). The admin asks: "confirm Ana, her code is K7P-4QX". `confirmTeammate` shows a confirmation form ("Confirm that the passkey registered from Safari on macOS 2 minutes ago is Ana <ana@acme.com>? They will join as lector on pedidos."); on accept, Ana's page continues by itself and she is in.
 
 The code is what ties the passkey to the person the admin invited: if the link leaks, a stranger registering with it gets a different code, the admin never confirms it, and confirming Ana's rejects the others. Inviting the same email again revokes the previous link.
 
@@ -459,7 +475,7 @@ Then Ana connects her agent — the page shows how (`connectOptions()`):
 - **claude.ai / Claude Desktop**: Settings → Connectors → Add custom connector → the URL.
 - **Cursor, VS Code**: the install links, or the URL in their MCP config.
 
-The browser opens `login` (passkey) and `consent` once per agent; the consent is remembered, so reconnecting the same agent goes straight back.
+The browser opens `login` (passkey) and `consent` once per agent; the consent is remembered, so reconnecting the same agent goes straight back. The browser stays signed in for a week: on a shared computer, the consent page's "Use another account" (`switchAccount`) lets the next person sign in with their own passkey.
 
 ## The administration tools
 
@@ -478,7 +494,7 @@ Every `@mcpTeam` server also exposes these tools to the owner and admins (permis
 | `setTeamRole`      | Owner only: make a member `admin`, hand over `owner`, or back to `none`                           |
 | `listRoles`        | The roles of each server and their permissions                                                    |
 
-Changes ask for confirmation with a form (elicitation). A client without forms gets "Not done: this action needs a confirmation form…" and nothing changes. An admin has `team:manage` and their own server role; they can't change the owner or other admins.
+Changes ask for confirmation with a form (elicitation), written in `MCP_TEAMS_LANGUAGE`. The form has no fields: the client's accept button is the yes, and the message ends saying what the buttons do, because the client names them ("Enviar" on claude.ai in Spanish). A client without forms gets "Not done: this action needs a confirmation form…" and nothing changes. An admin has `team:manage` and their own server role; they can't change the owner or other admins.
 
 ## In tools — `McpTeammate`
 

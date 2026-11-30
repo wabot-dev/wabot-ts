@@ -3,12 +3,13 @@ import { type Request, type Response } from 'express'
 import { inject, injectable } from '@/core/injection'
 import { EXPRESS_REQ, EXPRESS_RES } from '@/feature/rest-controller'
 import { redirect, type UiRedirect } from '@/feature/ui-controller'
-import { MCP_TEAM_ERROR_MESSAGES, McpTeamError, type McpTeamErrorCode } from '../errors'
+import { McpTeamError, type McpTeamErrorCode } from '../errors'
 import {
   type IInvitationInfo,
   type JoinStatus,
   TeamInvitations,
 } from '../invitations/TeamInvitations'
+import { McpTeamConfig } from '../McpTeamConfig'
 import { McpTeamRegistry } from '../McpTeamRegistry'
 import { type TeamRole } from '../members/TeamMember'
 import { TeamMembership } from '../members/TeamMembership'
@@ -58,7 +59,18 @@ export class McpTeam {
     private readonly membership: TeamMembership,
     private readonly registry: McpTeamRegistry,
     private readonly access: TeamAccess,
+    private readonly config: McpTeamConfig,
   ) {}
+
+  /** A refusal from the team reaches the page in the team's language. */
+  private async localized<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work()
+    } catch (err) {
+      if (err instanceof McpTeamError) err.localized(this.config.messages)
+      throw err
+    }
+  }
 
   private session() {
     return this.sessions.read(this.req)
@@ -73,26 +85,32 @@ export class McpTeam {
 
   /** The invitation behind the join page's `?token=`. */
   invitation(token: string): Promise<IInvitationInfo> {
-    return this.invitations.describe(token, this.session())
+    return this.localized(() => this.invitations.describe(token, this.session()))
   }
 
   /**
    * Whether an admin confirmed this browser's registration yet. Once they do,
    * the browser is signed in as the new member.
    */
-  async joinStatus(token: string): Promise<JoinStatus> {
-    const result = await this.invitations.status(token, this.session())
-    if (result.session) this.sessions.write(this.res, result.session)
-    return result.status
+  joinStatus(token: string): Promise<JoinStatus> {
+    return this.localized(async () => {
+      const result = await this.invitations.status(token, this.session())
+      if (result.session) this.sessions.write(this.res, result.session)
+      return result.status
+    })
   }
 
   /** The request behind the login page's `?request=`: the client, the server and how to sign in. */
   loginRequest(request: string): Promise<IAuthorizationRequestInfo> {
-    return this.oauth.describe(request, this.session())
+    return this.localized(() => this.oauth.describe(request, this.session()))
   }
 
   /** The request behind the consent page's `?request=`, with who is signed in. */
-  async authorizationRequest(request: string): Promise<IConsentRequestInfo> {
+  authorizationRequest(request: string): Promise<IConsentRequestInfo> {
+    return this.localized(() => this.consentRequest(request))
+  }
+
+  private async consentRequest(request: string): Promise<IConsentRequestInfo> {
     const session = this.session()
     const info = await this.oauth.describe(request, session)
     const member = session?.memberId
@@ -117,13 +135,28 @@ export class McpTeam {
   /** Allow: back to the agent with the authorization code (`code`, `state`, `iss`). */
   async approve(request: string): Promise<UiRedirect> {
     this.assertTeamPage('approve')
-    return redirect(await this.oauth.approve(request, this.session()), 303)
+    return redirect(await this.localized(() => this.oauth.approve(request, this.session())), 303)
   }
 
   /** Deny: back to the agent with `access_denied`. */
   async deny(request: string): Promise<UiRedirect> {
     this.assertTeamPage('deny')
-    return redirect(await this.oauth.deny(request, this.session()), 303)
+    return redirect(await this.localized(() => this.oauth.deny(request, this.session())), 303)
+  }
+
+  /**
+   * "Use another account" on the consent page: signs this browser out and
+   * goes to the login page of the same request, where the passkey prompt lets
+   * the person pick another account. Call it from an `@action`.
+   */
+  async switchAccount(request: string): Promise<UiRedirect> {
+    this.assertTeamPage('switchAccount')
+    const session = this.sessions.create()
+    const location = await this.localized(() =>
+      this.oauth.switchAccount(request, this.session(), session),
+    )
+    this.sessions.write(this.res, session)
+    return redirect(location, 303)
   }
 
   /** Who is signed in on this browser, if anyone. */
@@ -181,11 +214,15 @@ export class McpTeam {
     this.sessions.clear(this.res)
   }
 
-  /** A default message for the error page's `?error=` code. Unknown codes read as invalid requests. */
+  /**
+   * A default message, in the team's language (`MCP_TEAMS_LANGUAGE`), for the
+   * error page's `?error=` code. Unknown codes read as invalid requests.
+   */
   describeError(code: string | undefined): { code: McpTeamErrorCode; message: string } {
+    const { errors } = this.config.messages
     const known = (
-      code && code in MCP_TEAM_ERROR_MESSAGES ? code : 'invalid_request'
+      code && Object.hasOwn(errors, code) ? code : 'invalid_request'
     ) as McpTeamErrorCode
-    return { code: known, message: MCP_TEAM_ERROR_MESSAGES[known] }
+    return { code: known, message: errors[known] }
   }
 }

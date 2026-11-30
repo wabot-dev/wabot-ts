@@ -206,18 +206,14 @@ export class TeamInvitations {
     if (invitation.kind === 'member') {
       const servers = Object.keys(invitation.roles).map((name) => this.registry.get(name))
       if (!servers.some((server) => server?.sources.includes('passkey'))) {
-        throw new McpTeamError(
-          'invitation_invalid',
-          400,
-          'None of the invited servers use passkeys',
-        )
+        throw new McpTeamError('invitation_no_passkey', 400)
       }
     }
     let email = invitation.email
     let name = invitation.name
     if (invitation.kind === 'owner') {
       if (!isEmail(input.email)) {
-        throw new McpTeamError('invalid_request', 400, 'Type your email to become the owner')
+        throw new McpTeamError('email_required', 400)
       }
       email = TeamMember.normalizeEmail(input.email)
       name =
@@ -257,14 +253,13 @@ export class TeamInvitations {
       challenge.invitationId !== invitation.id ||
       challenge.expiresAt < Date.now()
     ) {
-      throw new McpTeamError('invalid_request', 400, 'The passkey registration expired: try again')
+      throw new McpTeamError('registration_expired', 400)
     }
     session.challenge = undefined
     const credential = await this.passkeys.verifyRegistration(response, challenge.value)
-    if (!credential)
-      throw new McpTeamError('invalid_request', 400, 'The passkey could not be verified')
+    if (!credential) throw new McpTeamError('passkey_failed', 400)
     if (await this.passkeyRepository.findOneByCredentialId(credential.credentialId)) {
-      throw new McpTeamError('invalid_request', 409, 'This passkey is already registered')
+      throw new McpTeamError('passkey_registered', 409)
     }
 
     if (invitation.kind === 'owner') {
@@ -296,11 +291,7 @@ export class TeamInvitations {
       (request) => request.status === 'pending',
     )
     if (pending.length >= MAX_PENDING_PER_INVITATION) {
-      throw new McpTeamError(
-        'invalid_request',
-        429,
-        'Too many registrations with this invitation: ask your admin for a new one',
-      )
+      throw new McpTeamError('too_many_registrations', 429)
     }
     const code = generateCode()
     const request = new TeamJoinRequest({

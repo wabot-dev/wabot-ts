@@ -1,8 +1,8 @@
 import { type Request, type Response } from 'express'
 
-import { CustomError } from '@/core/error'
 import { injectable } from '@/core/injection'
 import { type IMiddleware } from '@/feature/rest-controller'
+import { McpTeamError } from '../errors'
 import { McpTeamConfig } from '../McpTeamConfig'
 
 /** Marks a response as served by a team page: `McpTeam` refuses to change state elsewhere. */
@@ -42,7 +42,7 @@ export class McpTeamPageGuard implements IMiddleware {
   async handle(req: Request, res: Response): Promise<void> {
     setTeamPageHeaders(res)
     if (req.method !== 'GET' && req.method !== 'HEAD' && !isSameOrigin(req, this.config.url)) {
-      throw new CustomError({ httpCode: 403, message: 'Cross-site request refused' })
+      throw new McpTeamError('cross_site', 403, this.config.messages)
     }
     res.locals[TEAM_PAGE_LOCAL] = true
   }

@@ -11,6 +11,22 @@ const PREFIX = '/_teams'
 export type McpTeamJoinStatus =
   'none' | 'pending' | 'confirmed' | 'rejected' | 'expired' | 'revoked'
 
+/**
+ * A refusal from the team: `message` is in the team's language
+ * (`MCP_TEAMS_LANGUAGE`); `code` (`McpTeamErrorCode`, e.g. `passkey_unknown`,
+ * `too_many_attempts`) lets a page show its own text instead.
+ */
+export class McpTeamClientError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message)
+    this.name = 'McpTeamClientError'
+  }
+}
+
 async function call<T>(path: string, init: RequestInit): Promise<T> {
   const response = await fetch(`${PREFIX}${path}`, {
     credentials: 'same-origin',
@@ -25,7 +41,12 @@ async function call<T>(path: string, init: RequestInit): Promise<T> {
     // not JSON
   }
   if (!response.ok) {
-    throw new Error(parsed?.error?.message ?? `Request failed with status ${response.status}`)
+    // A proxy or tunnel in between answers without our JSON (a 502, a 503…).
+    throw new McpTeamClientError(
+      parsed?.error?.message ?? `Request failed with status ${response.status}`,
+      response.status,
+      typeof parsed?.error?.code === 'string' ? parsed.error.code : undefined,
+    )
   }
   return parsed as T
 }

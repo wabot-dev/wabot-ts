@@ -5,6 +5,12 @@ import { join } from 'node:path'
 import { Env } from '@/core/env'
 import { singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
+import {
+  type IMcpTeamMessages,
+  MCP_TEAM_LANGUAGES,
+  MCP_TEAM_MESSAGES,
+  type McpTeamLanguage,
+} from './messages'
 
 const logger = new Logger('wabot:mcp-teams')
 
@@ -63,11 +69,19 @@ export function developmentSigningKey(dir: string): string {
  *   Defaults to `http://localhost:<PORT>` outside production.
  * - `MCP_TEAMS_SIGNING_KEY`: P-256 private key (PEM) that signs the access
  *   tokens. Outside production, one is generated in `.wabot/mcp-teams/`.
+ * - `MCP_TEAMS_LANGUAGE`: `en` (default) or `es`, the language of what the
+ *   framework writes for people: confirmation forms and error messages.
  */
 @singleton()
 export class McpTeamConfig {
   url: string
   signingKey: string
+  language: McpTeamLanguage = 'en'
+
+  /** The built-in texts in the team's language. */
+  get messages(): IMcpTeamMessages {
+    return MCP_TEAM_MESSAGES[this.language] ?? MCP_TEAM_MESSAGES.en
+  }
 
   constructor(env: Env) {
     const production = env.requireString('NODE_ENV', { default: '' }) === 'production'
@@ -83,6 +97,15 @@ export class McpTeamConfig {
     } else {
       this.url = `http://localhost:${env.requireString('PORT', { default: '3000' })}`
     }
+
+    const language = env.requireString('MCP_TEAMS_LANGUAGE', { default: 'en' }).trim()
+    if (!(MCP_TEAM_LANGUAGES as readonly string[]).includes(language)) {
+      throw new Error(
+        `MCP Teams: MCP_TEAMS_LANGUAGE must be one of ${MCP_TEAM_LANGUAGES.join(', ')} ` +
+          `(got '${language}')`,
+      )
+    }
+    this.language = language as McpTeamLanguage
 
     const key = env.requireString('MCP_TEAMS_SIGNING_KEY', { default: '' })
     if (key) {

@@ -128,7 +128,7 @@ class AdminController {
 
 ### Rate limiting
 
-For rate limiting, use the built-in `@rateLimit` rather than a hand-rolled middleware. It counts each request in a fixed window (in-memory or Postgres, chosen by `DATABASE_URL`), sets `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `Retry-After`, and throws HTTP 429 when the limit is exceeded:
+For rate limiting, use the built-in `@rateLimit` rather than a hand-rolled middleware. It counts each request per client address in a fixed window (in-memory or Postgres, chosen by `DATABASE_URL`), sets `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `Retry-After`, and throws HTTP 429 when the limit is exceeded. Behind a load balancer or tunnel, set `WABOT_TRUST_PROXY` (see `wabot-ops`), or every client shares the proxy's address and one limit:
 
 ```typescript
 import { onPost, rateLimit, restController } from '@wabot-dev/framework'

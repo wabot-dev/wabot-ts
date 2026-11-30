@@ -1,4 +1,5 @@
 import { CustomError } from '@/core/error'
+import { type IMcpTeamMessages, MCP_TEAM_MESSAGES } from './messages'
 
 /** An OAuth error answered by the token, registration and revocation endpoints (RFC 6749 §5.2). */
 export class TeamOAuthError extends Error {
@@ -13,11 +14,13 @@ export class TeamOAuthError extends Error {
 }
 
 /**
- * Why the person ends on the `error` page. The page gets only the code (never
- * free text from the request, which could be used for phishing) and shows its
- * own message; `McpTeam.describeError` has a default one.
+ * Why something a person did on a team page failed. The error page gets only
+ * the code (never free text from the request, which could be used for
+ * phishing) and shows its own message, or `McpTeam.describeError`'s; the
+ * passkey endpoints answer the code with the message in the team's language.
  */
 export type McpTeamErrorCode =
+  // the error page
   | 'invalid_request'
   | 'invalid_client'
   | 'invalid_redirect_uri'
@@ -29,27 +32,36 @@ export type McpTeamErrorCode =
   | 'invitation_revoked'
   | 'invitation_used'
   | 'session_required'
-
-export const MCP_TEAM_ERROR_MESSAGES: Record<McpTeamErrorCode, string> = {
-  invalid_request: 'The request is not valid. Start again from your agent.',
-  invalid_client: 'The app asking for access is not registered or could not be verified.',
-  invalid_redirect_uri: 'The app asked to return to an address it did not register.',
-  request_expired: 'This request expired. Start again from your agent.',
-  no_access: 'You do not have access to this server. Ask an admin of your team for a role.',
-  not_a_member: 'You are not a member of this team. Ask an admin to invite you.',
-  invitation_invalid: 'This invitation link is not valid.',
-  invitation_expired: 'This invitation expired. Ask an admin for a new one.',
-  invitation_revoked: 'This invitation was revoked.',
-  invitation_used: 'This invitation was already used.',
-  session_required: 'Sign in first.',
-}
+  // the islands (passkey endpoints) and the pages' actions
+  | 'invitation_no_passkey'
+  | 'cross_site'
+  | 'sign_in_expired'
+  | 'passkey_unknown'
+  | 'passkey_failed'
+  | 'passkey_registered'
+  | 'registration_expired'
+  | 'email_required'
+  | 'too_many_registrations'
+  | 'too_many_attempts'
+  | 'unexpected'
 
 /** A refusal shown to a person on a team page: an HTTP status and a code for the page. */
 export class McpTeamError extends CustomError {
   declare code: McpTeamErrorCode
 
-  constructor(code: McpTeamErrorCode, httpCode = 400, message = MCP_TEAM_ERROR_MESSAGES[code]) {
-    super({ httpCode, message, code })
+  /** `messages`: the team's (`McpTeamConfig.messages`) where it is at hand; English otherwise. */
+  constructor(
+    code: McpTeamErrorCode,
+    httpCode = 400,
+    messages: IMcpTeamMessages = MCP_TEAM_MESSAGES.en,
+  ) {
+    super({ httpCode, message: messages.errors[code], code })
     this.name = 'McpTeamError'
+  }
+
+  /** The same error in the team's language. */
+  localized(messages: IMcpTeamMessages): this {
+    this.message = messages.errors[this.code] ?? this.message
+    return this
   }
 }

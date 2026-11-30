@@ -11,7 +11,15 @@ import { container } from '@/core/injection'
 import { mcpScopes, mcpServer } from '@/feature/mcp'
 import { tools } from '@/feature/tool'
 import { createMcpHarness, McpHarness, McpHarnessError, useMemoryRepositories } from '@/testing'
-import { mcpTeam, McpTeamConfig, McpTeammate, passkey, TeamMember } from '.'
+import {
+  MCP_TEAM_LANGUAGES,
+  MCP_TEAM_MESSAGES,
+  mcpTeam,
+  McpTeamConfig,
+  McpTeammate,
+  passkey,
+  TeamMember,
+} from '.'
 import { developmentSigningKey, parseTeamUrl } from './McpTeamConfig'
 import { McpTeamSigner } from './McpTeamSigner'
 import { TeamMemberRepository } from './members/TeamMemberRepository'
@@ -381,6 +389,55 @@ describe('MCP Teams: configuration', () => {
     )
     assert.equal(fromEnv.url, ORIGIN)
     assert.equal(fromEnv.signingKey, key, 'escaped newlines are restored')
+  })
+
+  test('MCP_TEAMS_LANGUAGE picks the built-in texts: en (default) or es', () => {
+    const env = (vars: Record<string, string>) =>
+      Object.assign(new Env(), {
+        requireString: (name: string, options?: { default?: string }) =>
+          vars[name] ?? options?.default ?? '',
+      })
+    assert.equal(new McpTeamConfig(env({})).language, 'en')
+    const es = new McpTeamConfig(env({ MCP_TEAMS_LANGUAGE: 'es' }))
+    assert.equal(es.messages, MCP_TEAM_MESSAGES.es)
+    assert.throws(
+      () => new McpTeamConfig(env({ MCP_TEAMS_LANGUAGE: 'fr' })),
+      /MCP_TEAMS_LANGUAGE must be one of en, es \(got 'fr'\)/,
+    )
+    assert.equal(teamConfig().messages, MCP_TEAM_MESSAGES.en, 'a config built in code is English')
+  })
+
+  test('every language has a message for every error code', () => {
+    const codes = Object.keys(MCP_TEAM_MESSAGES.en.errors).sort()
+    for (const language of MCP_TEAM_LANGUAGES) {
+      assert.deepEqual(Object.keys(MCP_TEAM_MESSAGES[language].errors).sort(), codes, language)
+    }
+  })
+
+  test('the confirmation of a registration says how long ago it was, in each language', () => {
+    const p = {
+      who: 'Ana <ana@acme.test>',
+      device: 'Safari on macOS',
+      registeredAt: new Date(Date.now() - 5 * 60_000),
+      roles: [
+        { role: 'lector', server: 'pedidos' },
+        { role: 'contador', server: 'facturacion' },
+      ],
+    }
+    assert.equal(
+      MCP_TEAM_MESSAGES.en.confirm.teammate(p),
+      'Confirm that the passkey registered from Safari on macOS 5 minutes ago is ' +
+        'Ana <ana@acme.test>? They will join as lector on pedidos and contador on facturacion.',
+    )
+    assert.equal(
+      MCP_TEAM_MESSAGES.es.confirm.teammate(p),
+      '¿Confirmas que la passkey registrada desde Safari on macOS hace 5 minutos es de ' +
+        'Ana <ana@acme.test>? Entrará como lector en pedidos y contador en facturacion.',
+    )
+    assert.match(
+      MCP_TEAM_MESSAGES.es.confirm.teammate({ ...p, registeredAt: new Date() }),
+      /registrada desde Safari on macOS hace un momento es de/,
+    )
   })
 
   test('outside production, a signing key is generated once and reused', () => {

@@ -142,10 +142,11 @@ class Browser {
     return ((await res.json()) as { status: string }).status
   }
 
-  async signIn(request?: string): Promise<string | null> {
+  /** Sign in with a passkey: this browser's, or another person's on a shared computer. */
+  async signIn(request?: string, authenticator = this.authenticator): Promise<string | null> {
     const options = await this.post('/_teams/passkey/login/options', { request })
     assert.equal(options.status, 200)
-    const response = this.authenticator.get(await options.json())
+    const response = authenticator.get(await options.json())
     const verify = await this.post('/_teams/passkey/login/verify', { request, response })
     assert.equal(verify.status, 200, await verify.clone().text())
     return ((await verify.json()) as { redirect: string | null }).redirect
@@ -374,7 +375,7 @@ describe('MCP Teams flows', () => {
     assert.ok(!result.isError, JSON.stringify(result))
     assert.match(
       admin.asked[0]!.request.params.message,
-      /is Ana <ana@acme.test>\? They will join as lector on pedidos/,
+      /registered (from .+ )?just now is Ana <ana@acme.test>\? They will join as lector on pedidos\./,
     )
     // Clients name the buttons ("Enviar" on claude.ai): the message says what they do.
     assert.match(
@@ -477,6 +478,39 @@ describe('MCP Teams flows', () => {
     assert.equal(info.client.name, 'Test Agent')
     const next = await laptop.signIn(request)
     assert.ok(next?.startsWith(`${ORIGIN}/team/consent?request=${request}`), String(next))
+  })
+
+  test('“use another account” on the consent page signs out and keeps the request', async () => {
+    const shared = new Browser(ana.authenticator)
+    await shared.signIn()
+    const agent = new Agent()
+    await agent.register()
+    const res = await shared.fetch(agent.authorizeUrl(`${ORIGIN}/pedidos`))
+    const consent = res.headers.get('location')!
+    assert.ok(consent.includes('/team/consent?request='), consent)
+    assert.equal((await shared.page(consent)).teammate.email, 'ana@acme.test')
+    const request = new URL(consent).searchParams.get('request')!
+    const form = { 'Content-Type': 'application/x-www-form-urlencoded' }
+
+    const fromElsewhere = await owner.fetch('/team/_action/switchAccount', {
+      method: 'POST',
+      headers: form,
+      body: new URLSearchParams({ request }),
+    })
+    assert.equal(fromElsewhere.status, 403, 'only the browser that started the request')
+
+    const switched = await shared.fetch('/team/_action/switchAccount', {
+      method: 'POST',
+      headers: form,
+      body: new URLSearchParams({ request }),
+    })
+    assert.equal(switched.status, 303, await switched.clone().text())
+    assert.equal(switched.headers.get('location'), `${ORIGIN}/team/login?request=${request}`)
+    assert.equal((await shared.fetch(consent)).status, 401, 'nobody is signed in now')
+
+    const next = await shared.signIn(request, owner.authenticator)
+    assert.ok(next?.startsWith(`${ORIGIN}/team/consent?request=${request}`), String(next))
+    assert.equal((await shared.page(next!)).teammate.email, 'olga@acme.test')
   })
 
   test('a member without a role on a server ends on the error page', async () => {
@@ -619,6 +653,42 @@ describe('MCP Teams flows', () => {
       'authorization_code',
       'refresh_token',
     ])
+  })
+
+  test('with MCP_TEAMS_LANGUAGE=es, the forms and errors people read are in Spanish', async () => {
+    const config = scope.resolve(McpTeamConfig)
+    config.language = 'es'
+    try {
+      const admin = mcp(ownerToken).withElicitation(() => ({ action: 'decline' as const }))
+      const result = await admin.callTool('setRole', { email: 'ana@acme.test', role: 'editor' })
+      assert.ok(!result.isError, JSON.stringify(result))
+      assert.equal(
+        admin.asked[0]!.request.params.message,
+        '¿Dar a ana@acme.test el rol editor en pedidos (ahora: lector)? ' +
+          'Envía para confirmar, o rechaza para no cambiar nada.',
+      )
+
+      // What the islands get from the passkey endpoints: the code and its message.
+      const expired = await owner.post('/_teams/passkey/login/verify', { response: {} })
+      assert.equal(expired.status, 400)
+      assert.deepEqual(await expired.json(), {
+        error: {
+          code: 'sign_in_expired',
+          message: 'El inicio de sesión venció. Inténtalo de nuevo.',
+        },
+      })
+
+      assert.equal(
+        (await owner.page('/team/error?error=no_access')).message,
+        'No tienes acceso a este servidor. Pídele un rol a un admin de tu equipo.',
+      )
+      // A refusal thrown while rendering a page, too.
+      const join = await owner.fetch('/team/join?token=nope')
+      assert.equal(join.status, 404)
+      assert.match(await join.text(), /Este enlace de invitación no es válido\./)
+    } finally {
+      config.language = 'en'
+    }
   })
 
   test('the admin changes Ana’s role: it applies on her next call, with the same token', async () => {

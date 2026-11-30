@@ -622,6 +622,17 @@ Todas cerradas el 2026-11-28.
   `notifications/tools/list_changed` por `subscriptions/listen` (solo los de ese miembro) y vuelven a
   listar sin reconectar. Las confirmaciones siguen siendo formularios vacíos; el mensaje dice qué hace
   cada botón, porque los nombra el cliente ("Enviar" en claude.ai).
+- Después de la validación:
+  - **Idioma**: `MCP_TEAMS_LANGUAGE` (`en` por defecto, `es`) elige el texto de los formularios de
+    confirmación y de los mensajes de error. Cada error de las páginas y de los endpoints de passkey
+    tiene su código (`McpTeamErrorCode`); el ayudante de navegador lanza `McpTeamClientError` con
+    `code`, para que una página en otro idioma muestre su propio texto. Los resultados y
+    descripciones de las herramientas siguen en inglés: son para el modelo. El registro por
+    confirmar se nombra por cuánto hace ("hace 2 minutos"), no con una hora ISO.
+  - **Usar otra cuenta**: `McpTeam.switchAccount(request)` en la página de consentimiento cierra la
+    sesión del navegador, mueve la solicitud a una sesión nueva y va al login de la misma solicitud.
+  - **`WABOT_TRUST_PROXY`** (en todo el framework, no solo en equipos): `trust proxy` de Express,
+    para que detrás de un proxy o túnel los límites cuenten por cliente y no por el proxy.
 
 ## 17. Validación real
 

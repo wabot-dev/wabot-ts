@@ -13,6 +13,7 @@ import {
 import { McpRequestContext, mcpScopes } from '@/feature/mcp'
 import { toolOptions, tools } from '@/feature/tool'
 import { TeamInvitations } from '../invitations/TeamInvitations'
+import { McpTeamConfig } from '../McpTeamConfig'
 import { McpTeamRegistry } from '../McpTeamRegistry'
 import { McpTeammate, TEAM_MANAGE } from '../McpTeammate'
 import { type TeamMember } from '../members/TeamMember'
@@ -23,12 +24,6 @@ import { TeamAdminError, TeamMembership } from '../members/TeamMembership'
  * yes. Never a "tick to confirm" box: people submit without ticking it.
  */
 export class McpTeamConfirmation {}
-
-/**
- * Clients name the buttons ("Accept", "Submit", "Enviar"…), not the server:
- * the message says what each one does.
- */
-const CONFIRM_HINT = 'Submit to confirm, or decline to change nothing.'
 
 const NO_FORMS =
   'Not done: this action needs a confirmation form, and this client does not support MCP ' +
@@ -139,7 +134,13 @@ export class McpTeamAdminTools {
     private readonly membership: TeamMembership,
     private readonly invitations: TeamInvitations,
     private readonly registry: McpTeamRegistry,
+    private readonly config: McpTeamConfig,
   ) {}
+
+  /** What the confirmation forms say, in the team's language (`MCP_TEAMS_LANGUAGE`). */
+  private get say() {
+    return this.config.messages.confirm
+  }
 
   private async actor(): Promise<TeamMember> {
     const member = await this.membership.findActiveById(this.teammate.id)
@@ -151,7 +152,7 @@ export class McpTeamAdminTools {
   private async confirm(message: string, key: string): Promise<string | undefined> {
     if (!this.request.canElicit()) return NO_FORMS
     const answer = await this.request.elicit(McpTeamConfirmation, {
-      message: `${message} ${CONFIRM_HINT}`,
+      message: `${message} ${this.say.hint}`,
       key,
     })
     return answer.action === 'accept' ? undefined : 'Cancelled: nothing was changed'
@@ -211,13 +212,21 @@ export class McpTeamAdminTools {
     const actor = await this.actor()
     const pending = await this.invitations.pendingByCode(args.code)
     const { invitation, request } = pending
-    const who = invitation.name ? `${invitation.name} <${invitation.email}>` : invitation.email
+    // Only member invitations wait for a confirmation, and they always name an email.
+    const email = invitation.email ?? ''
+    const who = invitation.name ? `${invitation.name} <${email}>` : email
     const roles = Object.entries(invitation.roles)
       .map(([server, role]) => `${role} on ${server}`)
       .join(', ')
     const declined = await this.confirm(
-      `Confirm that the passkey registered${request.device ? ` from ${request.device}` : ''} at ` +
-        `${request.createdAt.toISOString()} is ${who}? They will join as ${roles}.`,
+      this.say.teammate({
+        who,
+        device: request.device,
+        registeredAt: request.createdAt,
+        roles: Object.entries(invitation.roles).flatMap(([server, role]) =>
+          role ? [{ server, role }] : [],
+        ),
+      }),
       `confirm-${request.id}`,
     )
     if (declined) return declined
@@ -259,7 +268,7 @@ export class McpTeamAdminTools {
   async revokeInvitation(args: TeammateArgs) {
     await this.actor()
     const declined = await this.confirm(
-      `Revoke the invitation for ${args.email}?`,
+      this.say.revokeInvitation({ email: args.email }),
       `revoke-invitation-${args.email}`,
     )
     if (declined) return declined
@@ -279,7 +288,7 @@ export class McpTeamAdminTools {
     const current = await this.membership.currentRole(target.id, server)
     if (current === args.role) return `${target.email} is already ${args.role} on ${server}`
     const declined = await this.confirm(
-      `Make ${target.email} ${args.role} on ${server}${current ? ` (now ${current})` : ''}?`,
+      this.say.setRole({ email: target.email, role: args.role, server, current }),
       `set-role-${target.id}-${server}`,
     )
     if (declined) return declined
@@ -295,7 +304,7 @@ export class McpTeamAdminTools {
     const server = this.serverOrCurrent(args.server)
     const target = await this.membership.member(args.email)
     const declined = await this.confirm(
-      `Remove ${target.email}'s access to ${server}? Their agents lose it on the next request.`,
+      this.say.revokeAccess({ email: target.email, server }),
       `revoke-access-${target.id}-${server}`,
     )
     if (declined) return declined
@@ -312,7 +321,7 @@ export class McpTeamAdminTools {
     const actor = await this.actor()
     const target = await this.membership.member(args.email)
     const declined = await this.confirm(
-      `Remove ${target.email} from the team? They lose access to every server right away.`,
+      this.say.removeTeammate({ email: target.email }),
       `remove-${target.id}`,
     )
     if (declined) return declined
@@ -328,10 +337,10 @@ export class McpTeamAdminTools {
     const target = await this.membership.member(args.email)
     const message =
       args.teamRole === 'owner'
-        ? `Hand over ownership to ${target.email}? You become an admin.`
+        ? this.say.handOverOwnership({ email: target.email })
         : args.teamRole === 'admin'
-          ? `Make ${target.email} an admin of the team?`
-          : `Take away ${target.email}'s admin role?`
+          ? this.say.makeAdmin({ email: target.email })
+          : this.say.removeAdmin({ email: target.email })
     const declined = await this.confirm(message, `team-role-${target.id}-${args.teamRole}`)
     if (declined) return declined
     await this.membership.setTeamRole(actor, args.email, args.teamRole)

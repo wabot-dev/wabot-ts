@@ -159,6 +159,21 @@ export class TeamOAuthServer {
     return this.next(authorization, session)
   }
 
+  /**
+   * "Use another account" on the consent page: move the request to `session`,
+   * a new one with nobody signed in, and send the browser to the login page.
+   */
+  async switchAccount(
+    id: string,
+    previous: ITeamSession | undefined,
+    session: ITeamSession,
+  ): Promise<string> {
+    const authorization = await this.pending(id, previous)
+    authorization.rebind(session.sid)
+    await this.authorizations.update(authorization)
+    return this.pages.url('login', { request: id })
+  }
+
   private serverFor(resource: string | undefined): IMcpTeamServer | undefined {
     if (resource) return this.registry.byResource(resource)
     // MCP clients must send `resource`; without it, only an unambiguous team qualifies.

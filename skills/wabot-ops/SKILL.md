@@ -1,6 +1,6 @@
 ---
 name: wabot-ops
-description: Use when reaching for cross-cutting utilities in a Wabot app — structured logging (pretty/JSON + correlation ids), OpenTelemetry tracing & metrics, process lifecycle (graceful shutdown, crash handlers, readiness probes), distributed/in-process locking, idempotency / webhook deduplication, rate limiting, custom errors with HTTP codes, password hashing, or secure random generators. Covers Logger (6 levels via debug + optional IErrorMonitor), graceful shutdown + ShutdownManager.isShuttingDown, setupCrashHandlers (setupErrorHandlers deprecated), Locker / ILockKey / ILockerKey, Idempotency (alreadyProcessed / runOnce), RateLimiter (fixed-window) and the @rateLimit REST decorator — all with in-memory + PG implementations selected by DATABASE_URL — plus CustomError, Password (scrypt-based), and Random.
+description: Use when reaching for cross-cutting utilities in a Wabot app — structured logging (pretty/JSON + correlation ids), OpenTelemetry tracing & metrics, process lifecycle (graceful shutdown, crash handlers, readiness probes), running behind a proxy or load balancer (WABOT_TRUST_PROXY, client IPs), distributed/in-process locking, idempotency / webhook deduplication, rate limiting, custom errors with HTTP codes, password hashing, or secure random generators. Covers Logger (6 levels via debug + optional IErrorMonitor), graceful shutdown + ShutdownManager.isShuttingDown, setupCrashHandlers (setupErrorHandlers deprecated), Locker / ILockKey / ILockerKey, Idempotency (alreadyProcessed / runOnce), RateLimiter (fixed-window) and the @rateLimit REST decorator — all with in-memory + PG implementations selected by DATABASE_URL — plus CustomError, Password (scrypt-based), and Random.
 ---
 
 # Operations utilities
@@ -149,6 +149,17 @@ export class HealthController {
 
 Point your orchestrator's **readiness** probe at `/ready`; a **liveness** probe can be simpler (process up = 200). What "ready" means beyond shutdown + DB is app-specific — add your own checks (LLM provider reachable, channels connected) as needed.
 
+## Behind a proxy — `WABOT_TRUST_PROXY`
+
+Behind a load balancer, reverse proxy or tunnel (ngrok, Cloudflare), every connection comes from the proxy. Set `WABOT_TRUST_PROXY` so `req.ip` is the client's (from `X-Forwarded-For`) and `req.protocol` is the one the client used. Without it, everything keyed by client address — `@rateLimit`, the MCP Teams sign-in limits — puts every client in the proxy's bucket, and one busy client blocks everyone.
+
+```bash
+WABOT_TRUST_PROXY=1                 # one proxy in front (the usual case); 2 for CDN + load balancer
+WABOT_TRUST_PROXY=loopback          # or the proxies' addresses / subnets, comma separated
+```
+
+It is Express's `trust proxy`: a hop count, addresses or subnets (`loopback`, `uniquelocal`, `10.0.0.0/8`), or `true`. Prefer a count or addresses: with `true` every hop is trusted, so if anything can reach the app directly, a client can claim any address in `X-Forwarded-For`. Unset, the app uses the connection's address, which is right only without a proxy.
+
 ## `CustomError`
 
 ```typescript
@@ -228,7 +239,7 @@ const { allowed, remaining, resetAt } = await limiter.hit(`llm:${userId}`, {
 if (!allowed) throw new CustomError({ httpCode: 429, message: 'Slow down' })
 ```
 
-Use this to protect chat/LLM paths per user. For REST endpoints prefer the `@rateLimit` decorator (sets `X-RateLimit-*` / `Retry-After` and throws 429) — see the `wabot-rest` skill.
+Use this to protect chat/LLM paths per user (key by user, not address). For REST endpoints prefer the `@rateLimit` decorator (sets `X-RateLimit-*` / `Retry-After` and throws 429) — see the `wabot-rest` skill.
 
 This is app-level fairness / cost control, **not a DoS shield** — reject volumetric floods at the edge (nginx / gateway / CDN). The Postgres backend short-circuits in-process once a key is over its limit (no DB round-trip per rejected request) and stores counters in an UNLOGGED table, since rate-limit state is disposable.
 
