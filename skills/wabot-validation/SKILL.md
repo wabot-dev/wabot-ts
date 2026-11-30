@@ -21,7 +21,7 @@ All decorators are exported from `@wabot-dev/framework`. Apply them to public cl
 | `@isString()`                          | Value must be `string`                                                                                               |
 | `@isNumber()`                          | Value must be `number`                                                                                               |
 | `@isBoolean()`                         | Value must be `boolean`                                                                                              |
-| `@isDate()`                            | Value must parse as `Date` (ISO 8601 input)                                                                          |
+| `@isDate()`                            | A `Date`, an ISO 8601 string or epoch ms; the field gets a `Date`                                                    |
 | `@isIn([...values])`                   | Value must be one of the listed literals                                                                             |
 | `@isNotEmpty()`                        | String must be non-empty after trim                                                                                  |
 | `@isPresent()`                         | Field must be present (not `undefined`)                                                                              |
@@ -101,9 +101,38 @@ const game: GameDto = mapper.map(rawRow, GameDto)
 
 `Mapper.map(data, ctor)` will:
 
-- Deep-copy `data` (Storables → plain objects, Dates → epoch ms).
-- Run all validators on the target class.
+- Deep-copy `data` (Storables and entities → their stored data, every `Date` → epoch ms).
+- Run all validators on the target class. A property with `@isDate()` turns that ms (or an ISO string) back into a `Date`; one with `@isNumber()` keeps the ms.
 - Return a typed instance, or throw.
+
+So an entity — whose dates are stored as epoch ms (see `wabot-persistence`) — maps straight to a DTO with `Date` properties. Don't convert the dates yourself:
+
+```typescript
+interface ITaskData extends IEntityData {
+  title: string
+  dueAt?: number // epoch ms, as stored
+}
+
+class Task extends Entity<ITaskData> {
+  get title() {
+    return this.data.title
+  }
+  get dueAt() {
+    return this.data.dueAt
+  }
+}
+
+class TaskDto {
+  @isString() title!: string
+  @isOptional() @isDate() dueAt?: Date // a Date here, an ISO string in JSON responses
+  @isDate() createdAt!: Date
+}
+
+const dto = mapper.map(task, TaskDto)
+dto.dueAt instanceof Date // true
+```
+
+The values come from the entity's stored data, but TypeScript checks the call against its public getters: give the entity a getter for each DTO property (`id` and `createdAt` come with `Entity`). To add fields the entity does not have, map an object built from its getters — the ms still become `Date`s: `mapper.map({ title: task.title, dueAt: task.dueAt, createdAt: task.createdAt, assignee: email }, TaskWithAssigneeDto)`.
 
 ## Rules
 

@@ -35,7 +35,7 @@ export class Game extends Entity<IGameData> {}
 - `wasCreated()`, `validate()`
 - `lockerKey()` — returns the id, so any `Entity` can be passed to `Locker.withKey(...)`
 
-Date values stored on entity data should be epoch milliseconds (`number`) — the `Mapper` and `Storable` deep-copy convert `Date` to ms automatically.
+Date values stored on entity data should be epoch milliseconds (`number`) — the `Mapper` and `Storable` deep-copy convert `Date` to ms automatically. On the way out, a DTO property with `@isDate()` gets them back as a `Date`: `mapper.map(entity, Dto)` needs no conversion (see `wabot-validation`).
 
 ## Repository
 
