@@ -1,6 +1,8 @@
 # MCP Teams — Diseño
 
-> Estado: **fase 1 implementada (passkeys), sin commit, pendiente de validar con agentes reales.**
+> Estado: **fase 1 (passkeys) en `feat/mcp-server` (`1e3976d`, `98e679c`), validada con claude.ai y
+> Claude Code; sin publicar.** Lo que pidió el CRM de prueba (directorio, permisos, zona horaria)
+> está en `767bf23`. La autenticación gestionada de Claude Enterprise (paso 3) sigue en espera.
 > Código en `src/addon/mcp-teams` (subpaths `@wabot-dev/framework/mcp-teams` y `/mcp-teams/client`);
 > documentación para apps en la skill `wabot-mcp-teams`. Diferencias con este diseño: ver §16.
 > Fecha: 2026-11-28.
