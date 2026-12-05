@@ -1,6 +1,6 @@
 ---
 name: wabot-ui
-description: Use when building server-rendered web pages, forms, or interactive UI from a Wabot app. Covers @uiController, @view, @action, @uiMiddleware, the one validated-DTO handler arg, redirect(), islands (island() in *.island.tsx, callAction/actionUrl), signals vs hooks, boosted navigation (app: true) with layout/<Outlet/> and swr, static generation (SSG) via @view({ static }) + StaticPageCache, head resource hints, CSS modules, the tsconfig JSX setup, and custom UiRenderer. Argument validation is shared with wabot-validation.
+description: Use when building server-rendered web pages, forms, or interactive UI from a Wabot app. Covers @uiController, @view, @action, @uiMiddleware, SensitivePageGuard (pages that take passwords or show private data: no cache, no framing, same-site actions), the one validated-DTO handler arg, redirect(), islands (island() in *.island.tsx, callAction/actionUrl), signals vs hooks, boosted navigation (app: true) with layout/<Outlet/> and swr, static generation (SSG) via @view({ static }) + StaticPageCache, head resource hints, the page's own <head> per request (<Head>: title, lang, Open Graph meta), Content-Security-Policy per controller or view (csp), CSS modules, the tsconfig JSX setup, and custom UiRenderer. Argument validation is shared with wabot-validation.
 ---
 
 # UI controllers
@@ -68,11 +68,41 @@ export class BoardController {
 }
 ```
 
-- **`@uiController(path | { path, middlewares?, app?, layout?, head? })`** — `path` is the base every view/action mounts under.
-- **`@view(subpath | { path?, title?, meta?, static?, swr? })`** → `GET <controllerPath>/<path>`. Returns a JSX node (SSR'd) or `redirect(...)`. `title`/`meta` fill the document `<head>`. `static` serves the route as a cached statically generated page (see below).
-- **`@action(subpath | { path? })`** → `POST <controllerPath>/_action/<path>` (path defaults to the method name). Returns a JSON-serializable value (circular refs stripped) or `redirect(...)`.
+- **`@uiController(path | { path, middlewares?, app?, layout?, head?, lang?, csp? })`** — `path` is the base every view/action mounts under. `lang` is the `<html lang>` of its pages (default `en`); `csp` its Content-Security-Policy (see Middlewares / guards).
+- **`@view(subpath | { path?, title?, meta?, lang?, csp?, static?, swr? })`** → `GET <controllerPath>/<path>`. Returns a JSX node (SSR'd) or `redirect(...)`. `title`/`meta`/`lang` fill the document `<head>` with fixed values; for values from the request, use `<Head>` (below). `static` serves the route as a cached statically generated page (see below).
+- **`@action(subpath | { path? })`** → `POST <controllerPath>/_action/<path>` (path defaults to the method name). Returns a JSON-serializable value (circular refs stripped) or `redirect(...)`. A thrown error answers `{ error: { message, … } }`. In production only a 4xx `CustomError` shows its message; anything else shows `Internal error` (plus its `humanMessage`) and never the stack (see `CustomError` in `wabot-ops`).
 - **Handler args:** at most **one** parameter — a class the framework validates exactly like a rest-controller request DTO (see `wabot-validation`). The request object is `body`, `query`, and route `params` merged. Omit the parameter for handlers that need no input.
 - **`redirect(location, status = 302)`** — return it from a view or action to send an HTTP redirect instead of rendering.
+
+### The page's own `<head>` — `<Head>`
+
+A page whose title, language or link preview depends on its data (one form, one product) declares them from inside the view with `<Head>`. It renders nothing where it sits; the document head gets it. `meta` takes `name=` tags and `property=` tags (Open Graph, what WhatsApp, Slack or LinkedIn show for a shared link):
+
+```tsx
+import { Head } from '@wabot-dev/framework/ui'
+
+@view({ path: ':slug', title: 'Form' }) // the default when there is no <Head>
+async form(input: FormPageDto) {
+  const form = await this.forms.findOneBySlugOrThrow(input.slug)
+  return (
+    <>
+      <Head
+        title={form.title}
+        lang={form.language}
+        meta={[
+          { name: 'description', content: form.intro },
+          { property: 'og:title', content: form.title },
+          { property: 'og:description', content: form.intro },
+          { property: 'og:image', content: form.imageUrl }, // an absolute https URL
+        ]}
+      />
+      <LeadForm form={form} />
+    </>
+  )
+}
+```
+
+`<Head>` wins over `@view` / `@uiController`; between several, the last rendered wins (a view's over its layout's), and a meta tag replaces the one with its `name` / `property`. Values are escaped. On a boosted navigation the browser updates the title, `lang` and `name=` tags. Inside an island it does nothing in the browser.
 
 ## Middlewares / guards
 
@@ -101,9 +131,38 @@ export class AdminController {
 
 Middlewares run before the handler; if one sends a response, the handler is skipped.
 
+**Sensitive pages.** A page that takes or shows something sensitive (a password, a payment, a signed-in person's data) uses the framework's `SensitivePageGuard`:
+
+```tsx
+import { SensitivePageGuard, uiController } from '@wabot-dev/framework/ui'
+
+@uiController({ path: '/settings', middlewares: [SensitivePageGuard] })
+```
+
+Every view and action gets `Cache-Control: no-store`, `Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'` (plus `X-Frame-Options: DENY`), `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. Actions only run when the browser says they come from the same site (`Sec-Fetch-Site`, or `Origin` against the request's host); anything else answers 403. With a `SameSite` session cookie that stops CSRF, so the pages need no CSRF tokens. To restrict where forms post, add your own `form-action` to the CSP (`csp`, below). The guard leaves it out, because a form whose action redirects to another site would be blocked. Next to a page's own `csp`, the guard's policy is sent too, and the browser enforces both.
+
+**Content-Security-Policy — `csp`.** A page that shows content someone else wrote (CSS, an image URL or a text an agent or a visitor chose) declares a CSP, on the controller or on one view:
+
+```tsx
+@uiController({
+  path: '/f',
+  csp: {
+    'img-src': ['https:'], // logos and images from any https site
+    'font-src': ['https://fonts.gstatic.com'],
+    'style-src': ['https://fonts.googleapis.com'],
+  },
+})
+```
+
+The sources are added to a safe base: scripts, connections and everything else only from this origin; images also `data:`; inline styles allowed (server-rendered CSS modules and `style` attributes are inline); no plugins (`object-src 'none'`), no `<base>`, forms only to this origin, framed only by this origin. A view's `csp` adds to its controller's; a list with `'none'` replaces that directive (`'frame-ancestors': ["'none'"]`). Every page with a `csp` also gets `X-Content-Type-Options: nosniff`. A source with a space or `;` fails at startup. Without `csp`, no CSP header is sent. The framework's own scripts are files and its navigation data is JSON, so `script-src 'self'` never blocks it; while the dev server's live reload is on the page, its inline script and connection are allowed too.
+
+CSS from someone else still needs care before it goes in a `<style>`: escape `<` so it cannot close the element, and decide what it may load (`@import`, `url()`). The CSP is the second line, not the first.
+
 ## Islands (client interactivity)
 
 Only islands ship JS and hydrate; the rest of the page is static SSR HTML. An island **must** be the default export of a `*.island.tsx` file so the bundler can give it a stable id.
+
+> Interactive views for MCP clients (Claude, ChatGPT) are **widgets**, not islands: `defineWidget` in a `*.widget.tsx` file, rendered by the host next to a tool result. See `wabot-mcp`.
 
 ```tsx
 // Counter.island.tsx
@@ -238,4 +297,4 @@ Inline `<style dangerouslySetInnerHTML={{ __html: css }} />` works too (as in a 
 
 ## Testing
 
-`createUiHarness({ controllers, register? })` from `@wabot-dev/framework/testing` mounts `@uiController` classes on a private ephemeral-port server and exercises the real pipeline (middlewares/guards, validation, SSR, actions). `harness.get(path)` returns the rendered HTML document; `harness.action(path, body?)` POSTs to an action route and `res.json()` parses the reply. Islands render as static SSR HTML — no client bundling needed. See the `wabot-testing` skill.
+`createUiHarness({ controllers, register? })` from `@wabot-dev/framework/testing` mounts `@uiController` classes on a private ephemeral-port server and exercises the real pipeline (middlewares/guards, validation, SSR, actions). `harness.get(path)` renders a page and returns `{ status, text, headers, json() }` — the HTML is `page.text`; `harness.action(path, body?)` POSTs to an action route and `res.json()` parses the reply. Islands render as static SSR HTML — no client bundling needed. See the `wabot-testing` skill.

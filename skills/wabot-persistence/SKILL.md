@@ -35,7 +35,7 @@ export class Game extends Entity<IGameData> {}
 - `wasCreated()`, `validate()`
 - `lockerKey()` — returns the id, so any `Entity` can be passed to `Locker.withKey(...)`
 
-Date values stored on entity data should be epoch milliseconds (`number`) — the `Mapper` and `Storable` deep-copy convert `Date` to ms automatically.
+Date values stored on entity data should be epoch milliseconds (`number`) — the `Mapper` and `Storable` deep-copy convert `Date` to ms automatically. On the way out, a DTO property with `@isDate()` gets them back as a `Date`: `mapper.map(entity, Dto)` needs no conversion (see `wabot-validation`).
 
 ## Repository
 
@@ -180,6 +180,8 @@ do {
 ```
 
 `nextCursor` is an **opaque** base64url token — send it back verbatim as the next `cursor`; never build or parse it. A malformed or stale cursor is treated as the first page. Works identically on every backend (memory, document, columns).
+
+An `@mcpResourceList` method can return such a page as is, to list an MCP server's resources page by page (see `wabot-mcp`).
 
 ### Ordering is fixed to `created_at DESC, id DESC`
 

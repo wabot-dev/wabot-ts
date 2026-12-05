@@ -1,6 +1,6 @@
 ---
 name: wabot-ops
-description: Use when reaching for cross-cutting utilities in a Wabot app — structured logging (pretty/JSON + correlation ids), OpenTelemetry tracing & metrics, process lifecycle (graceful shutdown, crash handlers, readiness probes), distributed/in-process locking, idempotency / webhook deduplication, rate limiting, custom errors with HTTP codes, password hashing, or secure random generators. Covers Logger (6 levels via debug + optional IErrorMonitor), graceful shutdown + ShutdownManager.isShuttingDown, setupCrashHandlers (setupErrorHandlers deprecated), Locker / ILockKey / ILockerKey, Idempotency (alreadyProcessed / runOnce), RateLimiter (fixed-window) and the @rateLimit REST decorator — all with in-memory + PG implementations selected by DATABASE_URL — plus CustomError, Password (scrypt-based), and Random.
+description: Use when reaching for cross-cutting utilities in a Wabot app — structured logging (pretty/JSON + correlation ids), OpenTelemetry tracing & metrics, process lifecycle (graceful shutdown, crash handlers, readiness probes), running behind a proxy or load balancer (WABOT_TRUST_PROXY, client IPs), distributed/in-process locking, idempotency / webhook deduplication, rate limiting, custom errors with HTTP codes, password hashing, keeping credentials sealed (Secrets, Secret, WABOT_SECRETS_KEY rotation, signed links), or secure random generators. Covers Logger (6 levels via debug + optional IErrorMonitor), graceful shutdown + ShutdownManager.isShuttingDown, setupCrashHandlers (setupErrorHandlers deprecated), Locker / ILockKey / ILockerKey, Idempotency (alreadyProcessed / runOnce), RateLimiter (fixed-window) and the @rateLimit REST decorator — all with in-memory + PG implementations selected by DATABASE_URL — plus CustomError, Password (scrypt-based), and Random.
 ---
 
 # Operations utilities
@@ -30,6 +30,8 @@ DEBUG=myapp:orders:*
 ```
 
 **Filtering (prod / JSON)** additionally honors a global floor — `WABOT_LOG_LEVEL=info` emits everything at that level or above without listing namespaces (combine with `DEBUG` to also include specific namespaces).
+
+`fatal` is never filtered, in either format: the process is about to stop, and it always says why, whatever `DEBUG` lists.
 
 Severity levels and intent (matches the framework's own usage):
 
@@ -149,6 +151,21 @@ export class HealthController {
 
 Point your orchestrator's **readiness** probe at `/ready`; a **liveness** probe can be simpler (process up = 200). What "ready" means beyond shutdown + DB is app-specific — add your own checks (LLM provider reachable, channels connected) as needed.
 
+## Behind a proxy — `WABOT_TRUST_PROXY`
+
+Behind a load balancer, reverse proxy or tunnel (ngrok, Cloudflare), every connection comes from the proxy. Set `WABOT_TRUST_PROXY` so `req.ip` is the client's (from `X-Forwarded-For`) and `req.protocol` is the one the client used. Without it, everything keyed by client address — `@rateLimit`, the MCP Teams sign-in limits — puts every client in the proxy's bucket, and one busy client blocks everyone.
+
+```bash
+WABOT_TRUST_PROXY=1                 # one proxy in front (the usual case); 2 for CDN + load balancer
+WABOT_TRUST_PROXY=loopback          # or the proxies' addresses / subnets, comma separated
+```
+
+It is Express's `trust proxy`: a hop count, addresses or subnets (`loopback`, `uniquelocal`, `10.0.0.0/8`), or `true`. Prefer a count or addresses: with `true` every hop is trusted, so if anything can reach the app directly, a client can claim any address in `X-Forwarded-For`. Unset, the app uses the connection's address, which is right only without a proxy.
+
+### The public address — `WABOT_PUBLIC_URL`
+
+Links the app hands out (upload links, `Uploads` in `wabot-mcp`) need the address people reach, not the one the process listens on. Set `WABOT_PUBLIC_URL=https://app.example.com` (the ngrok URL in development). Without it the framework uses `MCP_TEAMS_URL`, else `http://localhost:<PORT>`. Read it in your own code with `publicUrl()`.
+
 ## `CustomError`
 
 ```typescript
@@ -163,7 +180,16 @@ throw new CustomError({
 })
 ```
 
-REST + Socket controllers translate thrown `CustomError`s into the right HTTP status / socket ack `{ error }`. `code` is meant for machine consumers; `humanMessage` is what you show users.
+REST, UI and Socket controllers translate thrown `CustomError`s into the right HTTP status / socket ack `{ error }`. `code` is meant for machine consumers; `humanMessage` is what you show users.
+
+What the client sees depends on the status. The rule is the same for HTTP and socket clients, and for the model that called a tool (MCP or mindset):
+
+- **4xx** (bad input, not found, no permission, a business rule): the client gets `message`, `code`, `humanMessage` and `info`, so it can fix the request. Write them for whoever calls: for a tool, the model reads `message` to correct its call and `humanMessage` is what it can tell the person.
+- **Anything else** (a 5xx `CustomError`, or any other exception: a driver error, a bug, a plain `Error`): the client gets only `{ message: 'Internal error' }` with the status, plus the `humanMessage` if the error has one. It never gets the message, the `info` or the stack. The log keeps everything (`wabot:*:error`). An error page from a `@view` shows the `humanMessage`, or `Internal error`.
+
+HTTP and socket clients get the whole error outside production, stack included, to debug from the browser; with `NODE_ENV=production` they get the rule above. **The model always gets the rule above**, in development too: what it reads is part of how the app behaves, so it must not change between development and production.
+
+So an error the client or the model must act on is a **4xx `CustomError`**, never a plain `Error`: a plain `throw new Error('An active workflow cannot change')` from a tool reaches the model as `Internal error`. `humanMessage` is the one text that always crosses, so never put internal detail in it.
 
 ## `Locker`
 
@@ -228,7 +254,7 @@ const { allowed, remaining, resetAt } = await limiter.hit(`llm:${userId}`, {
 if (!allowed) throw new CustomError({ httpCode: 429, message: 'Slow down' })
 ```
 
-Use this to protect chat/LLM paths per user. For REST endpoints prefer the `@rateLimit` decorator (sets `X-RateLimit-*` / `Retry-After` and throws 429) — see the `wabot-rest` skill.
+Use this to protect chat/LLM paths per user (key by user, not address). For REST endpoints prefer the `@rateLimit` decorator (sets `X-RateLimit-*` / `Retry-After` and throws 429) — see the `wabot-rest` skill.
 
 This is app-level fairness / cost control, **not a DoS shield** — reject volumetric floods at the edge (nginx / gateway / CDN). The Postgres backend short-circuits in-process once a key is over its limit (no DB round-trip per rejected request) and stores counters in an UNLOGGED table, since rate-limit state is disposable.
 
@@ -245,6 +271,43 @@ const tempPassword = Password.generate(16)
 ```
 
 `scrypt` with a random salt; defaults `saltLength: 16`, `keyLength: 64`. The hash format is `<salt>:<key>` (both hex).
+
+## `Secrets` and `Secret` — credentials the app keeps
+
+A password, API key or token the app must use later (a customer's SMTP password, a third-party key per tenant) is stored **sealed**, never in plain text. A password people sign in with is hashed with `Password` instead: it is checked, never read back.
+
+```typescript
+import { Secret, Secrets } from '@wabot-dev/framework'
+
+@singleton()
+export class SenderService {
+  constructor(
+    private secrets: Secrets,
+    private senders: SenderRepository,
+  ) {}
+
+  async connect(id: string, password: string) {
+    this.secrets.assertReady() // 503 with a message for people when there is no key
+    const sender = await this.senders.findOrThrow(id)
+    sender.setSealedPassword(this.secrets.seal(password, { context: `sender:${id}` }))
+    await this.senders.update(sender)
+  }
+
+  async passwordOf(sender: Sender): Promise<Secret> {
+    return this.secrets.open(sender.sealedPassword, { context: `sender:${sender.id}` })
+  }
+}
+
+const password = await service.passwordOf(sender)
+await transport.login(sender.user, password.reveal()) // the one place that uses it
+```
+
+- **The key**: `WABOT_SECRETS_KEY`, 32 bytes in base64 (`openssl rand -base64 32`). Whoever reads the database without it gets nothing usable. Without it `seal`/`open` throw a 503 whose `humanMessage` tells the admin what to set; `secrets.ready` says whether it is there.
+- **AES-256-GCM**: a changed value never opens. `context` binds a value to where it lives: the same context must be given to `open`, so a sealed value copied to another row does not open.
+- **When it does not open**: `open` throws `SecretNotOpenedError` (500) with a `code`: `SECRET_NOT_SEALED` (not a sealed value, e.g. one from an older format), `SECRET_KEY_UNKNOWN` (its key is no longer configured) or `SECRET_CHANGED` (altered, or another context). Only whoever gave the value can give it again, so catch it where the credential is used and ask for it again — e.g. mark the connection as needing to be reconnected — instead of letting a 500 reach the person.
+- **Rotation**: the new key goes in `WABOT_SECRETS_KEY` and the old one in `WABOT_SECRETS_KEYS` (comma-separated, opening only). Each sealed value says which key sealed it; `secrets.isStale(sealed)` tells, `secrets.reseal(sealed, { context })` moves it to the new key. Once nothing old is left, drop the old key.
+- **`Secret`**: `open` returns one. Logs, JSON (audit, responses, entity data) and `console.log` show `[secret]`; `reveal()` gives the value. `equals(other)` compares in constant time. Store the sealed string in entities, never a `Secret`: its JSON is `[secret]`.
+- **Signed links**: `secrets.sign(purpose, value)` / `secrets.verify(purpose, value, signature)` — a short HMAC for links that act without a session (unsubscribe, confirm). Any configured key verifies, so rotation does not break links already sent.
 
 ## `Random`
 
@@ -265,5 +328,6 @@ All generators use `crypto.randomBytes` and reject biased ranges — safe to use
 - Pass `Error` objects to `log.error/log.fatal`, not stringified messages. The monitor pipeline expects the real Error.
 - Use `CustomError` for any error that crosses a controller boundary so HTTP/socket clients get a sensible status.
 - Don't roll your own password hashing — use `Password.hash` / `Password.isValid`.
+- Never store a credential the app uses later in plain text — `Secrets.seal` it, and pass it around as a `Secret`.
 - Don't use `Math.random()` for IDs, tokens, OTPs, or anything user-facing. Use `Random`.
 - Lock keys should encode the _resource_ being protected. Prefer entities (via `ILockerKey`) over loose strings to prevent typos.

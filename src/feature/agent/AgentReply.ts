@@ -2,11 +2,25 @@ import { CustomError } from '@/core/error'
 import { ILanguageModelUsage } from '@/feature/chat-bot'
 import { description } from '@/core/description'
 import { isBoolean } from '@/core/validation'
+import type { IToolCallError } from '@/feature/tool'
 
 /** Name of the synthetic tool used to collect a structured answer. */
 export const ANSWER_TOOL_NAME = '__wabot_final_answer'
 
 export type AgentStopReason = 'budget' | 'maxSteps'
+
+/** A tool the agent called during a turn, in the order it called them. */
+export interface IAgentToolCall {
+  tool: string
+  /** The arguments, parsed; the raw text when the model did not send JSON. */
+  args: unknown
+  /** False when the arguments were invalid or the tool threw. */
+  ok: boolean
+  /** What the model read back: the tool's result or the error. */
+  result: string
+  /** Why the call failed (failed calls only). */
+  error?: IToolCallError
+}
 
 /**
  * The outcome of a single agent turn (`ask` / `order`).
@@ -16,10 +30,14 @@ export type AgentStopReason = 'budget' | 'maxSteps'
  *                structured answer, e.g. it needs clarification back from you.
  * - `stopped`  — the turn hit a budget / step limit before finishing.
  */
-export type AgentReply<T = string> =
-  | { type: 'answer'; value: T; text: string; usage: ILanguageModelUsage }
-  | { type: 'question'; text: string; usage: ILanguageModelUsage }
-  | { type: 'stopped'; reason: AgentStopReason; text: string; usage: ILanguageModelUsage }
+export type AgentReply<T = string> = (
+  { type: 'answer'; value: T } | { type: 'question' } | { type: 'stopped'; reason: AgentStopReason }
+) & {
+  text: string
+  usage: ILanguageModelUsage
+  /** The tools called during this turn (the final structured answer is not one). */
+  calls: IAgentToolCall[]
+}
 
 export type AgentPausedReply = Extract<AgentReply<any>, { type: 'question' | 'stopped' }>
 

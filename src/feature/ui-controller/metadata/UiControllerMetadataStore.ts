@@ -1,5 +1,6 @@
 import { IConstructor } from '@/core/generics'
 import { singleton } from '@/core/injection'
+import type { IMiddleware } from '@/feature/rest-controller'
 import { IUiControllerMetadata } from './IUiControllerMetadata'
 import { IViewMetadata } from './IViewMetadata'
 import { IActionMetadata } from './IActionMetadata'
@@ -23,6 +24,7 @@ export class UiControllerMetadataStore {
   private views = new Map<Function, Map<string, IViewMetadata>>()
   private actions = new Map<Function, Map<string, IActionMetadata>>()
   private middlewares = new Map<Function, Map<string, IUiMiddlewareMetadata[]>>()
+  private addedControllerMiddlewares = new Map<Function, IConstructor<IMiddleware>[]>()
 
   saveControllerMetadata(metadata: IUiControllerMetadata) {
     this.controllers.set(metadata.controllerConstructor, metadata)
@@ -56,6 +58,23 @@ export class UiControllerMetadataStore {
     methodMiddlewares.unshift(metadata)
   }
 
+  /**
+   * Add a middleware to every view and action of a controller from a decorator
+   * other than `@uiController` (a method decorator that protects the whole
+   * controller). It runs before the controller's own middlewares; adding the
+   * same one twice is a no-op.
+   */
+  addControllerMiddleware(
+    controllerConstructor: Function,
+    middlewareConstructor: IConstructor<IMiddleware>,
+  ) {
+    let added = this.addedControllerMiddlewares.get(controllerConstructor)
+    if (!added) {
+      this.addedControllerMiddlewares.set(controllerConstructor, (added = []))
+    }
+    if (!added.includes(middlewareConstructor)) added.push(middlewareConstructor)
+  }
+
   getAllUiControllerConstructors(): IConstructor<any>[] {
     return Array.from(this.controllers.keys()) as IConstructor<any>[]
   }
@@ -65,7 +84,13 @@ export class UiControllerMetadataStore {
     if (!controller) {
       throw new Error(`${controllerConstructor.name} should be decorated with @uiController`)
     }
-    return controller
+    const hierarchy = [controllerConstructor, ...getClassHierarchy(controllerConstructor)]
+    const added = [...hierarchy]
+      .reverse()
+      .flatMap((cls) => this.addedControllerMiddlewares.get(cls) ?? [])
+      .filter((ctor, i, all) => all.indexOf(ctor) === i && !controller.middlewares.includes(ctor))
+    if (added.length === 0) return controller
+    return { ...controller, middlewares: [...added, ...controller.middlewares] }
   }
 
   private collectMethodMiddlewares(

@@ -4,6 +4,7 @@ import { DescriptionMetadataStore } from '@/core/description'
 import { IConstructor } from '@/core/generics'
 import { ValidationMetadataStore } from '@/core/validation'
 import { IToolMetadata } from './IToolMetadata'
+import { IToolOptions } from './IToolOptions'
 
 /**
  * Registry of `@tools` classes (also fed by the deprecated `@mindsetModule`).
@@ -14,6 +15,7 @@ import { IToolMetadata } from './IToolMetadata'
 @singleton()
 export class ToolMetadataStore {
   private readonly toolClasses = new Map<Function, IToolMetadata>()
+  private readonly toolOptions = new Map<Function, Map<string, IToolOptions>>()
 
   constructor(
     private descriptionMetadataStore: DescriptionMetadataStore,
@@ -22,6 +24,36 @@ export class ToolMetadataStore {
 
   public saveToolMetadata(metadata: IToolMetadata): void {
     this.toolClasses.set(metadata.constructor, metadata)
+  }
+
+  public saveToolOptions(toolCtor: Function, functionName: string, options: IToolOptions): void {
+    let classOptions = this.toolOptions.get(toolCtor)
+    if (!classOptions) {
+      this.toolOptions.set(toolCtor, (classOptions = new Map()))
+    }
+    classOptions.set(functionName, { ...classOptions.get(functionName), ...options })
+  }
+
+  /** What `@toolOptions` declared for one tool function, if anything. */
+  public getToolOptions(toolCtor: Function, functionName: string): IToolOptions | undefined {
+    return this.toolOptions.get(toolCtor)?.get(functionName)
+  }
+
+  /** The model a tool declared with `@toolOptions({ returns })`, with its validators. */
+  private returnsInfo(options: IToolOptions | undefined) {
+    if (!options?.returns) return undefined
+    const isArray = Array.isArray(options.returns)
+    const model = (
+      isArray ? (options.returns as IConstructor<any>[])[0] : options.returns
+    ) as IConstructor<any>
+    if (typeof model !== 'function') {
+      throw new Error(`@toolOptions returns must be a model class or [ModelClass]`)
+    }
+    return {
+      model,
+      isArray,
+      validatorsInfo: this.validationMetadataStore.getModelValidatorsInfo(model),
+    }
   }
 
   public getToolClassInfo(toolCtor: IConstructor<any>) {
@@ -56,6 +88,7 @@ export class ToolMetadataStore {
 
         const argsValidators = functionArgsModelValidatorsInfo?.properties ?? {}
 
+        const where = `${toolCtor.name}.${x.propertyName}(${functionArgsModel?.name ?? ''})`
         const argsDescriptionsWithTypes = argsDescriptions.map((argDescription) => {
           const argValidator = argsValidators[argDescription.propertyName]
           const typeValidator = argValidator?.validators?.find((x) => x.typeDescriptor)
@@ -63,15 +96,22 @@ export class ToolMetadataStore {
 
           if (!typeDescriptor) {
             throw new Error(
-              `the property '${argDescription.constructor.name}.${argDescription.propertyName}' should have a type validator`,
+              `${where}: the property '${argDescription.propertyName}' needs a type validator ` +
+                '(@isString, @isNumber, @isBoolean, @isDate, @isIn, @isModel, @isArray…)',
             )
           }
 
           return { ...argDescription, typeDescriptor }
         })
 
-        if (argsDescriptions.length !== Object.keys(argsValidators).length) {
-          throw new Error(`the model '${toolCtor.name}' have properties without descriptions`)
+        const described = new Set(argsDescriptions.map((d) => d.propertyName))
+        const undescribed = Object.keys(argsValidators).filter((name) => !described.has(name))
+        if (undescribed.length > 0) {
+          throw new Error(
+            `${where}: ${undescribed.map((name) => `'${name}'`).join(', ')} ` +
+              `${undescribed.length > 1 ? 'have' : 'has'} validators but no @description: ` +
+              'the model reads it to know what to pass',
+          )
         }
 
         return {
@@ -81,6 +121,8 @@ export class ToolMetadataStore {
           description: x.description,
           argsDescriptions: argsDescriptionsWithTypes,
           argsValidatorsInfo: functionArgsModelValidatorsInfo,
+          options: this.toolOptions.get(toolCtor)?.get(x.propertyName),
+          returns: this.returnsInfo(this.toolOptions.get(toolCtor)?.get(x.propertyName)),
         }
       }),
     }

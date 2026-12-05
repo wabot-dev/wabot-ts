@@ -17,6 +17,9 @@ export * from '@/feature/ui-controller'
 // Layout <Outlet/> for `app: true` controllers (boosted navigation).
 export { Outlet } from '@/addon/ui/preact/outlet'
 
+// <Head> declares the page's title, lang and meta tags from inside a view.
+export { Head } from '@/addon/ui/preact/Head'
+
 // Plain-CSS assets registered by `import href from './x.css'`. Also published
 // as `@wabot-dev/framework/ui/css-runtime`, which is what the generated CSS
 // modules import; re-exported here so app code has a typed path to it.
@@ -56,3 +59,28 @@ export {
   useModel,
 } from '@preact/signals'
 export type { ReadonlySignal, Model, ModelConstructor } from '@preact/signals'
+
+// MCP App widgets: defineWidget() in a `*.widget.tsx` file, and the hooks the
+// widget reads its tool input/result and host context with.
+export { defineWidget, isWidget } from '@/feature/mcp/app/widget'
+export type { IWidgetOptions, WidgetComponent } from '@/feature/mcp/app/widget'
+export {
+  useHostContext,
+  useLiveRefresh,
+  useToolCancelled,
+  useToolInput,
+  useToolInputPartial,
+  useToolResult,
+  useWidget,
+  WidgetRequestError,
+} from '@/feature/mcp/app/bridge'
+export type { IWidgetApi, IWidgetToolResult } from '@/feature/mcp/app/bridge'
+// Send a picked or dropped file to an upload link (Uploads.create) from a widget or an island.
+export { uploadFile, UploadFileError } from '@/feature/upload/uploadFile'
+export type { IUploadFileOptions, IUploadFileResult } from '@/feature/upload/uploadFile'
+export type {
+  IMcpHostContext,
+  IMcpWidgetCsp,
+  IMcpWidgetPermissions,
+  McpDisplayMode,
+} from '@/feature/mcp/app/appProtocol'

@@ -1,4 +1,5 @@
-import { CustomError, errorToPlainObject } from '@/core/error'
+import { CustomError } from '@/core/error'
+import { clientError, type IClientError, isProduction } from '@/core/error/clientError'
 import { IConstructor } from '@/core/generics'
 import { container, Container, DependencyContainer } from '@/core/injection'
 import { Logger } from '@/core/logger'
@@ -24,6 +25,7 @@ export function runSocketControllers(
   const socketServerProvider =
     options.socketServerProvider ?? baseContainer.resolve(SocketServerProvider)
   const socketServer = socketServerProvider.getSocketServer()
+  const production = isProduction()
 
   controllers.forEach((controller) => {
     const controllerInfo = metadataStore.getSocketControllerInfo(controller)
@@ -49,7 +51,12 @@ export function runSocketControllers(
         connectionContainer.registerInstance(Socket, socket)
         next()
       } catch (err) {
-        next(err as any)
+        // Socket.IO hands the client the error's message (`connect_error`): a
+        // refusal (4xx) says why, anything else is logged and kept private.
+        const { status, error } = clientError(err, production)
+        if (status >= 500) logger.error(`Handshake on '${namespace}' failed`, err)
+        const shown = status < 500 || !production
+        next(shown && err instanceof Error ? err : refusal(error))
         connectionContainer.dispose()
       }
     })
@@ -108,15 +115,8 @@ export function runSocketControllers(
         }
       } catch (err) {
         logger.error(`Event '${event.config.event}' on '${namespace}' failed`, err)
-        if (err instanceof Error) {
-          const { name: _name, httpCode: _httpCode, ...info } = errorToPlainObject(err)
-          if (typeof callback === 'function') {
-            callback({ error: info })
-          }
-        } else {
-          if (typeof callback === 'function') {
-            callback({ error: { message: 'Unspected error' } })
-          }
+        if (typeof callback === 'function') {
+          callback({ error: clientError(err, production).error })
         }
       }
     }
@@ -157,4 +157,11 @@ export function runSocketControllers(
   })
 
   socketServerProvider.listen()
+}
+
+/** The error the client's `connect_error` gets: `Internal error`, with a `humanMessage` in `data`. */
+function refusal(error: IClientError['error']): Error {
+  const err = new Error(error.message) as Error & { data?: unknown }
+  if (error.humanMessage) err.data = { humanMessage: error.humanMessage }
+  return err
 }

@@ -1,5 +1,6 @@
 import { IConstructor } from '@/core/generics'
 import type { IMiddleware } from '@/feature/rest-controller'
+import type { IContentSecurityPolicy } from '../document/contentSecurityPolicy'
 
 /** A resource to `<link rel="preload">` (font, critical image, …). */
 export interface IPreloadLink {
@@ -59,4 +60,14 @@ export interface IUiControllerConfig {
    * boosted navigation and is cached for the whole session.
    */
   head?: IControllerHead
+  /** `<html lang>` of every page of the controller (a view's or `<Head lang>` wins). Defaults to `en`. */
+  lang?: string
+  /**
+   * Send a Content-Security-Policy with every page of the controller: a safe
+   * base (scripts and connections only to this origin, no plugins, no
+   * `<base>`, forms and framing only by this origin) plus the sources given
+   * here, e.g. `{ 'img-src': ['https:'], 'font-src': ['https://fonts.gstatic.com'] }`.
+   * A view's `csp` adds to it. Without one, the framework sends none.
+   */
+  csp?: IContentSecurityPolicy
 }

@@ -46,6 +46,14 @@ export type IModelValidatorsInfo<V> = {
   modelConstructor: IConstructor<V>
   modelHierarchy: IConstructor<any>[]
   properties: {
-    [prop: string]: { isOptional?: boolean; validators?: IPropertyValidatorInfo[] } | undefined
+    [prop: string]:
+      | {
+          /** `@isOptional()`, or a field initializer: the value may be left out. */
+          isOptional?: boolean
+          /** The field initializer's value, taken when the value is left out. */
+          default?: unknown
+          validators?: IPropertyValidatorInfo[]
+        }
+      | undefined
   }
 }

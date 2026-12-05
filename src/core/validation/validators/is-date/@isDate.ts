@@ -10,6 +10,7 @@ export function isDate() {
       modelConstructor: target.constructor as any,
       propertyName,
       validator: validateIsDate,
+      validatorOptions: { field: `${target.constructor.name}.${propertyName}` },
       typeDescriptor: 'date',
     })
   }

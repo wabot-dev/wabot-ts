@@ -1,3 +1,5 @@
 export * from './renderDocument'
 export * from './helpers'
 export * from './escape'
+export * from './pageHead'
+export * from './contentSecurityPolicy'

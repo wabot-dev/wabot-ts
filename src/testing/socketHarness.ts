@@ -6,6 +6,7 @@ import { container, Container, DependencyContainer } from '@/core/injection'
 import { HttpServerProvider } from '@/feature/http'
 import { SocketServerConfig, SocketServerProvider } from '@/feature/socket'
 import { runSocketControllers } from '@/feature/socket-controller'
+import { registerTestDefaults } from './testDefaults'
 
 export interface ISocketHarnessOptions {
   controllers: IConstructor<any>[]
@@ -36,6 +37,7 @@ export class SocketHarness {
   ) {
     const child = container.createChildContainer()
     child.register(Container, { useValue: child })
+    registerTestDefaults(child)
     for (const [token, instance] of options.register ?? []) {
       child.registerInstance(token, instance)
     }

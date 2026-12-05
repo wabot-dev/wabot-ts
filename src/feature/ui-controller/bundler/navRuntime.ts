@@ -22,6 +22,7 @@ interface IFragment {
   html: string
   title?: string | null
   meta?: Record<string, string> | null
+  lang?: string
   scripts?: string[]
   styles?: string[]
   maxAge?: number
@@ -34,11 +35,12 @@ interface ICacheEntry extends IFragment {
 }
 
 const NAV_HEADER = 'X-Wabot-Nav'
+/** Must match `runUiControllers.ts`. */
+const APP_BOOTSTRAP_ID = 'wabot-app'
 const NOT_MODIFIED = Symbol('not-modified')
 
 declare global {
   interface Window {
-    __wabotApp?: { routes: string[] }
     __wabotNav?: {
       revalidate(url?: string): void
       mutate(url: string, fragment?: Partial<IFragment>): void
@@ -72,7 +74,7 @@ export function startNavigation(hooks: INavHooks): void {
   // Soft-navigate only the controller's declared view routes (matched as
   // patterns so ":param" routes work), so an app mounted at "/" doesn't
   // intercept links to the rest of the origin.
-  const routes = window.__wabotApp?.routes
+  const routes = readAppRoutes()
   if (!routes || routes.length === 0) return
   const matchers = routes.map(compileRoute)
 
@@ -200,6 +202,7 @@ export function startNavigation(hooks: INavHooks): void {
     swapContent(target, entry.html)
     hooks.unmountRemoved()
     if (entry.title != null) document.title = entry.title
+    if (entry.lang) document.documentElement.lang = entry.lang
     applyMeta(entry.meta ?? null)
     await Promise.all((entry.scripts ?? []).map((src) => import(src).catch(() => {})))
     hooks.hydrateAll()
@@ -256,6 +259,20 @@ export function startNavigation(hooks: INavHooks): void {
 
   function hardNav(href: string): void {
     location.href = href
+  }
+}
+
+/** The routes the page declares, in its JSON bootstrap (data, not code: no inline script). */
+function readAppRoutes(): string[] | undefined {
+  const text = document.getElementById(APP_BOOTSTRAP_ID)?.textContent
+  if (!text) return undefined
+  try {
+    const routes = (JSON.parse(text) as { routes?: unknown }).routes
+    return Array.isArray(routes)
+      ? routes.filter((r): r is string => typeof r === 'string')
+      : undefined
+  } catch {
+    return undefined
   }
 }
 

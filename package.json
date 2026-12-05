@@ -1,6 +1,6 @@
 {
   "name": "@wabot-dev/framework",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Framework for IA Chat Bots",
   "type": "module",
   "main": "dist/src/index.js",
@@ -35,6 +35,14 @@
       "types": "./dist/src/hubspot.d.ts",
       "import": "./dist/src/addon/chat-controller/hubspot/index.js"
     },
+    "./mcp-teams": {
+      "types": "./dist/src/mcp-teams.d.ts",
+      "import": "./dist/src/addon/mcp-teams/index.js"
+    },
+    "./mcp-teams/client": {
+      "types": "./dist/src/mcp-teams/client.d.ts",
+      "import": "./dist/src/addon/mcp-teams/client/index.js"
+    },
     "./openai": {
       "types": "./dist/src/openai.d.ts",
       "import": "./dist/src/addon/chat-bot/openia/index.js"
@@ -46,6 +54,10 @@
     "./slack": {
       "types": "./dist/src/slack.d.ts",
       "import": "./dist/src/addon/chat-controller/slack/index.js"
+    },
+    "./smtp": {
+      "types": "./dist/src/smtp.d.ts",
+      "import": "./dist/src/addon/email/smtp/index.js"
     },
     "./telegram": {
       "types": "./dist/src/telegram.d.ts",
@@ -153,6 +165,7 @@
     "@anthropic-ai/sdk": "^0.60.0",
     "@google/genai": "^1.51.0",
     "@hubspot/api-client": "^13.5.0",
+    "@modelcontextprotocol/client": "^2.4.0",
     "@openrouter/sdk": "^0.12.2",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/context-async-hooks": "^2.9.0",
@@ -163,16 +176,20 @@
     "@rollup/plugin-commonjs": "28.0.3",
     "@rollup/plugin-json": "6.1.0",
     "@rollup/plugin-node-resolve": "16.0.1",
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
     "@slack/bolt": "^3.17.0",
     "@types/debug": "^4.1.12",
     "@types/html-to-text": "^9.0.4",
     "@types/node": "22.14.1",
+    "@types/nodemailer": "^8.0.2",
     "@types/ws": "^8.5.10",
     "@typescript/typescript6": "^6.0.2",
     "@yucacodes/ts": "^0.2.0",
     "dotenv": "^16.5.0",
     "esbuild": "^0.25.12",
     "grammy": "^1.36.0",
+    "nodemailer": "^10.6.3",
     "openai": "^6.10.0",
     "pg": "^8.15.6",
     "preact": "^10.29.3",
@@ -193,8 +210,11 @@
     "@openrouter/sdk": "^0.12.2",
     "@opentelemetry/api": "^1.9.0",
     "@preact/signals": "^2.9.2",
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
     "@slack/bolt": "^3.17.0",
     "grammy": "^1.36.0",
+    "nodemailer": ">=7.0.0",
     "openai": "^6.10.0",
     "pg": "^8.15.6",
     "preact": "^10.29.3",
@@ -219,10 +239,19 @@
     "@opentelemetry/api": {
       "optional": true
     },
+    "@simplewebauthn/browser": {
+      "optional": true
+    },
+    "@simplewebauthn/server": {
+      "optional": true
+    },
     "@slack/bolt": {
       "optional": true
     },
     "grammy": {
+      "optional": true
+    },
+    "nodemailer": {
       "optional": true
     },
     "openai": {

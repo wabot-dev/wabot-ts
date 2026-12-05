@@ -1,7 +1,7 @@
 import { IEndPointMetadata } from './IEndPointMetadata'
 import { IRestControllerMetadata } from './IRestControllerMetadata'
 import { IConstructor } from '@/core/generics'
-import { IMiddlewareMetadata } from './IMiddlewareMetadata'
+import { IClassMiddlewareMetadata, IMiddlewareMetadata } from './IMiddlewareMetadata'
 import { singleton } from '@/core/injection'
 
 function getClassHierarchy(cls: Function): Function[] {
@@ -20,6 +20,7 @@ function getClassHierarchy(cls: Function): Function[] {
 export class RestControllerMetadataStore {
   private endPoints = new Map<Function, Map<string, IEndPointMetadata>>()
   private middlewares = new Map<Function, Map<string, IMiddlewareMetadata[]>>()
+  private classMiddlewares = new Map<Function, IClassMiddlewareMetadata[]>()
   private restControllers = new Map<Function, IRestControllerMetadata>()
 
   saveControllerMetadata(controllerMetadata: IRestControllerMetadata) {
@@ -49,6 +50,25 @@ export class RestControllerMetadataStore {
     methodMiddlewares.unshift(middlewareMetadata)
   }
 
+  saveClassMiddlewareMetadata(middlewareMetadata: IClassMiddlewareMetadata) {
+    let classMiddlewares = this.classMiddlewares.get(middlewareMetadata.controllerConstructor)
+    if (!classMiddlewares) {
+      this.classMiddlewares.set(middlewareMetadata.controllerConstructor, (classMiddlewares = []))
+    }
+    // Decorators apply bottom-up: unshift keeps them in top-to-bottom order.
+    classMiddlewares.unshift(middlewareMetadata)
+  }
+
+  /**
+   * Middlewares declared on the class (and its base classes, base first).
+   * Also read by features that mount a whole class on one route, such as
+   * `@mcpServer`.
+   */
+  getClassMiddlewares(controllerConstructor: IConstructor<any>): IClassMiddlewareMetadata[] {
+    const hierarchy = [controllerConstructor, ...getClassHierarchy(controllerConstructor)]
+    return [...hierarchy].reverse().flatMap((cls) => this.classMiddlewares.get(cls) ?? [])
+  }
+
   getAllRestControllerConstructors(): IConstructor<any>[] {
     return Array.from(this.restControllers.keys()) as IConstructor<any>[]
   }
@@ -75,12 +95,17 @@ export class RestControllerMetadataStore {
       return []
     }
 
+    const classMiddlewares = this.getClassMiddlewares(controllerConstructor)
+
     return [...endPointsMap.values()].map((endPoint) => {
-      const middlewares: IMiddlewareMetadata[] = []
+      const middlewares: IMiddlewareMetadata[] = classMiddlewares.map((x) => ({
+        ...x,
+        functionName: endPoint.functionName,
+      }))
       for (const cls of [...hierarchy].reverse()) {
-        const classMiddlewares = this.middlewares.get(cls)?.get(endPoint.functionName)
-        if (classMiddlewares) {
-          middlewares.push(...classMiddlewares)
+        const methodMiddlewares = this.middlewares.get(cls)?.get(endPoint.functionName)
+        if (methodMiddlewares) {
+          middlewares.push(...methodMiddlewares)
         }
       }
 

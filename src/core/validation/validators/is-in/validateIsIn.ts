@@ -7,7 +7,9 @@ export interface IValidateIsInOptions {
 export function validateIsIn(value: any, options: IValidateIsInOptions): IValidationResult<any> {
   if (!options.values.includes(value)) {
     return {
-      error: { description: `value not included in array` },
+      error: {
+        description: `must be one of: ${options.values.map((v) => JSON.stringify(v)).join(', ')}`,
+      },
     }
   }
 

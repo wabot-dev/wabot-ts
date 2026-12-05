@@ -4,7 +4,7 @@ import test, { after } from 'node:test'
 import { apiKeyGuard, ApiKeyRepository, jwtGuard } from '@/addon/auth'
 import { Auth } from '@/core/auth'
 import { isNotEmpty, isString } from '@/core/validation'
-import { onGet, onPost, restController } from '@/feature/rest-controller'
+import { onGet, onPost, rateLimit, restController } from '@/feature/rest-controller'
 
 import { TestApiKeyRepository } from './auth'
 import { createRestHarness, RestHarness } from './restHarness'
@@ -22,6 +22,12 @@ class ItemsController {
   @onGet('/public')
   async list() {
     return { items: ['a', 'b'] }
+  }
+
+  @onGet('/limited')
+  @rateLimit({ limit: 1, windowSeconds: 60 })
+  async limited() {
+    return { ok: true }
   }
 
   @onPost()
@@ -42,12 +48,30 @@ class ItemsController {
   }
 }
 
+// A guard on the class protects every endpoint; method guards run after it.
+@restController('/api/admin')
+@jwtGuard()
+class AdminController {
+  constructor(private auth: Auth<{ userId: string }>) {}
+
+  @onGet('/whoami')
+  async whoami() {
+    return { userId: this.auth.require().userId }
+  }
+
+  @onGet('/keys')
+  @apiKeyGuard()
+  async keys() {
+    return { ok: true }
+  }
+}
+
 const apiKeys = new TestApiKeyRepository<{ userId: string }>()
 let harness: RestHarness
 
 test.before(async () => {
   harness = await createRestHarness({
-    controllers: [ItemsController],
+    controllers: [ItemsController, AdminController],
     jwt: true,
     register: [[ApiKeyRepository, apiKeys]],
   })
@@ -61,6 +85,11 @@ test('serves a public endpoint', async () => {
   const res = await harness.request('GET', '/api/items/public')
   assert.equal(res.status, 200)
   assert.deepEqual(res.body, { items: ['a', 'b'] })
+})
+
+test('@rateLimit works without registering a limiter: one in memory per harness', async () => {
+  assert.equal((await harness.request('GET', '/api/items/limited')).status, 200)
+  assert.equal((await harness.request('GET', '/api/items/limited')).status, 429)
 })
 
 test('validates the request model and returns 400 with details', async () => {
@@ -103,4 +132,22 @@ test('apiKeyGuard works against the in-RAM TestApiKeyRepository', async () => {
     headers: { Authorization: 'Api-Key sk_invalid' },
   })
   assert.equal(bad.status, 401)
+})
+
+test('a guard on the controller class protects every endpoint', async () => {
+  assert.equal((await harness.request('GET', '/api/admin/whoami')).status, 401)
+
+  const ok = await harness.as({ userId: 'u3' }).request('GET', '/api/admin/whoami')
+  assert.equal(ok.status, 200)
+  assert.deepEqual(ok.body, { userId: 'u3' })
+})
+
+test('class guards run before method guards', async () => {
+  const secret = await apiKeys.addKey({ userId: 'u4' })
+  // The api key alone does not pass the class-level jwtGuard.
+  const res = await harness.request('GET', '/api/admin/keys', {
+    headers: { Authorization: `Api-Key ${secret}` },
+  })
+  assert.equal(res.status, 401)
+  assert.match(res.body.error.message, /token/i)
 })

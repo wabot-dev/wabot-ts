@@ -1,6 +1,6 @@
 ---
 name: wabot-rest
-description: Use when exposing HTTP endpoints from a Wabot app. Covers @restController, @onGet / @onPost / @onPut / @onDelete, @middleware and IMiddleware, @rateLimit (fixed-window, 429 + rate-limit headers), the EXPRESS_REQ / EXPRESS_RES tokens, the RestRequest base for raw-request access, and RestHarness for tests. Argument validation is shared with wabot-validation. For Socket.IO namespaces see wabot-socket.
+description: Use when exposing HTTP endpoints from a Wabot app. Covers @restController, @onGet / @onPost / @onPut / @onDelete, @middleware and IMiddleware (per endpoint or on the whole class), @rateLimit (fixed-window, 429 + rate-limit headers), the EXPRESS_REQ / EXPRESS_RES tokens, the RestRequest base for raw-request access, and RestHarness for tests. Argument validation is shared with wabot-validation. For Socket.IO namespaces see wabot-socket.
 ---
 
 # REST controllers
@@ -12,9 +12,11 @@ Wabot's HTTP layer sits on top of Express. You write controllers; the framework 
 ```typescript
 import {
   injectable,
+  isDate,
   isNotEmpty,
   isNumber,
   isString,
+  Mapper,
   middleware,
   onGet,
   onPost,
@@ -26,6 +28,18 @@ class CreateOrderRequest {
   @isNumber() quantity!: number
 }
 
+class OrderIdRequest {
+  @isString() id!: string
+}
+
+/** What clients see of an order. */
+class OrderDto {
+  @isString() id!: string
+  @isString() status!: string
+  @isNumber() total!: number
+  @isDate() createdAt!: Date
+}
+
 @injectable()
 export class AuditMiddleware implements IMiddleware {
   async handle(req, res, container) {
@@ -35,17 +49,22 @@ export class AuditMiddleware implements IMiddleware {
 
 @restController('/orders')
 export class OrdersController {
-  constructor(private orders: OrderService) {}
+  constructor(
+    private orders: OrderService,
+    private mapper: Mapper,
+  ) {}
 
   @onGet('/:id')
-  async getOne(req: { id: string }) {
-    return this.orders.find(req.id)
+  async getOne(req: OrderIdRequest) {
+    const order = await this.orders.findOrThrow(req.id)
+    return this.mapper.map(order, OrderDto)
   }
 
   @onPost()
   @middleware(AuditMiddleware)
   async create(req: CreateOrderRequest) {
-    return this.orders.create(req)
+    const order = await this.orders.create(req)
+    return this.mapper.map(order, OrderDto)
   }
 }
 ```
@@ -59,7 +78,9 @@ Argument binding:
 - 1 parameter typed as `IncomingMessage` (Node's `http` type) → raw request injected.
 - 1 parameter that extends `RestRequest` → the full Express `Request` is passed (no merge). Use this for streaming or multipart.
 
-`@restController` applies `@injectable()`. Endpoint methods may be `async`; the return value is `res.status(200).json(value ?? null)`. To control status or headers, inject the response via `@inject(EXPRESS_RES)` or throw a `CustomError({ httpCode, message, info? })`.
+`@restController` applies `@injectable()`. Endpoint methods may be `async`; the return value is `res.status(200).json(value ?? null)`. To control status or headers, inject the response via `@inject(EXPRESS_RES)` or throw a `CustomError({ httpCode, message, info? })`. In production only a 4xx shows its message to the client; a 5xx or any other exception answers `Internal error` (plus its `humanMessage`), and the stack never goes out (see `CustomError` in `wabot-ops`).
+
+**Responses are DTOs.** The framework sends what the method returns as is — it maps nothing. An entity would go out as `{ "data": { … } }` with every internal field (owner ids, flags, `discardedAt`). Map it with `Mapper` (see `wabot-validation`) to a class that declares what clients may see: `mapper.map(order, OrderDto)` copies the entity's data **and its getters** (so a DTO can expose computed values), turns dates into epoch ms for the validators, keeps only the DTO's fields and throws a 500 if the shape does not match. Lists map item by item: `orders.map((o) => this.mapper.map(o, OrderDto))`.
 
 ### Middleware
 
@@ -86,9 +107,28 @@ class ApiController {
 
 Multiple `@middleware(X)` decorations run in declaration order. Middlewares are resolved out of the request's child container, so per-request injectables (e.g. `Auth`) work.
 
+`@middleware`, `@jwtGuard`, `@apiKeyGuard` and `@rateLimit` also go **on the class**: there they run for every endpoint of the controller, before the method-level ones.
+
+```typescript
+@restController('/admin')
+@jwtGuard({ audience: 'admin' }) // every endpoint below
+class AdminController {
+  @onGet('/users')
+  async users() {
+    /* ... */
+  }
+
+  @onPost('/purge')
+  @rateLimit({ limit: 1, windowSeconds: 60 }) // runs after the class guard
+  async purge() {
+    /* ... */
+  }
+}
+```
+
 ### Rate limiting
 
-For rate limiting, use the built-in `@rateLimit` rather than a hand-rolled middleware. It counts each request in a fixed window (in-memory or Postgres, chosen by `DATABASE_URL`), sets `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `Retry-After`, and throws HTTP 429 when the limit is exceeded:
+For rate limiting, use the built-in `@rateLimit` rather than a hand-rolled middleware. It counts each request per client address in a fixed window (in-memory or Postgres, chosen by `DATABASE_URL`), sets `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `Retry-After`, and throws HTTP 429 when the limit is exceeded. Behind a load balancer or tunnel, set `WABOT_TRUST_PROXY` (see `wabot-ops`), or every client shares the proxy's address and one limit:
 
 ```typescript
 import { onPost, rateLimit, restController } from '@wabot-dev/framework'
@@ -140,6 +180,7 @@ It runs on the shared Express + HTTP server (`ExpressProvider` / `HttpServerProv
 - REST endpoints can have 0 or 1 parameter. More than one throws at boot.
 - Don't disable JSON parsing globally — disable per-endpoint via `@onPost({ path, disableJsonParser: true })` when you need raw bytes.
 - For auth, prefer `@jwtGuard()` / `@apiKeyGuard()` (see `wabot-auth`) over hand-rolled middleware.
+- Return DTOs mapped with `Mapper`, never entities: an entity exposes its whole stored data.
 
 ## Testing
 

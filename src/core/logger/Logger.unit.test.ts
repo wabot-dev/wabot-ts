@@ -63,3 +63,35 @@ test.describe('Logger (JSON output)', () => {
     assert.equal(captureJson(() => new Logger('test:svc').info('quiet')).length, 0)
   })
 })
+
+test.describe('Logger: fatal is never filtered', () => {
+  afterEach(() => Logger.configure({ format: null, level: null }))
+
+  test('in JSON, with no floor and DEBUG off, a fatal is still emitted', () => {
+    Logger.configure({ format: 'json', level: null })
+    const log = new Logger('test:never-enabled')
+    assert.equal(captureJson(() => log.error('x')).length, 0)
+    const [rec] = captureJson(() => log.fatal('Cannot start', new Error('port in use')))
+    assert.equal(rec.level, 'fatal')
+    assert.match(JSON.stringify(rec.err), /port in use/)
+  })
+
+  test('pretty, with DEBUG off for it, a fatal goes to stderr anyway', () => {
+    Logger.configure({ format: 'pretty' })
+    const written: string[] = []
+    const original = process.stderr.write
+    ;(process.stderr as any).write = (chunk: any) => {
+      written.push(String(chunk))
+      return true
+    }
+    try {
+      const log = new Logger('test:never-enabled')
+      log.error('filtered')
+      log.fatal('Cannot start:', new Error('port in use'))
+    } finally {
+      ;(process.stderr as any).write = original
+    }
+    assert.equal(written.length, 1, written.join(''))
+    assert.match(written[0]!, /^test:never-enabled:fatal Cannot start: .*port in use/)
+  })
+})

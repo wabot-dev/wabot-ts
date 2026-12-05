@@ -42,7 +42,8 @@ const levelToSeverity: Partial<Record<LogLevel, ErrorSeverity>> = {
  * **Filtering** in pretty mode is the usual `debug` namespaces
  * (`DEBUG=wabot:*:info,...`). In JSON mode you can additionally set a global
  * floor with `WABOT_LOG_LEVEL=info` to emit everything at that level or above
- * without listing namespaces.
+ * without listing namespaces. `fatal` is never filtered: the process is about
+ * to stop, and it always says why.
  *
  * Every line carries the active {@link getLogContext} fields (requestId, chatId,
  * …) so logs across a request/turn correlate. `warn`/`error`/`fatal` also go to
@@ -149,7 +150,7 @@ export class Logger {
 
   private log(level: LogLevel, args: any[]) {
     if (Logger.resolveFormat() === 'json') {
-      if (this.jsonEnabled(level)) {
+      if (level === 'fatal' || this.jsonEnabled(level)) {
         process.stdout.write(JSON.stringify(this.buildRecord(level, args)) + '\n')
       }
     } else {
@@ -161,6 +162,12 @@ export class Logger {
         const suffix = this.contextSuffix()
         const line = suffix ? [...formattedArgs, suffix] : formattedArgs
         debugg(...(line as [any, ...any[]]))
+      } else if (level === 'fatal') {
+        // The process is about to stop: say why whatever DEBUG filters, or it
+        // exits with code 1 and no clue.
+        const suffix = this.contextSuffix()
+        const line = [`${this.name}:fatal`, ...this.formatArgs(args), ...(suffix ? [suffix] : [])]
+        process.stderr.write(line.join(' ') + '\n')
       }
     }
 

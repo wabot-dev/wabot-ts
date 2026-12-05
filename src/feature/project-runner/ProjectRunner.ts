@@ -23,6 +23,7 @@ import {
   VoiceControllerMetadataStore,
 } from '@/feature/voice-call'
 import { runRestControllers } from '@/feature/rest-controller'
+import { discoverWidgets, McpChangeBus, McpServerMetadataStore, runMcpServers } from '@/feature/mcp'
 import {
   runCommandHandlers,
   runCronHandlers,
@@ -61,7 +62,11 @@ import {
   RepositoryMetadataStore,
 } from '@/feature/repository'
 import { scanProjectFiles } from './scanner'
+import { EmailSender } from '../email/EmailSender'
 import { isMissingPackageError } from './isMissingPackageError'
+import { LocalUploadStore } from '../../addon/upload/LocalUploadStore'
+import { mountUploads } from '../upload/mountUploads'
+import { UploadStore } from '../upload/UploadStore'
 
 export interface IProjectRunnerConfig {
   directories?: string[]
@@ -144,6 +149,7 @@ interface DiscoveredComponents {
   chatControllers: IConstructor<any>[]
   voiceControllers: IConstructor<any>[]
   restControllers: IConstructor<any>[]
+  mcpServers: IConstructor<any>[]
   commandHandlers: IConstructor<ICommandHandler<any>>[]
   cronHandlers: IConstructor<ICronHandler>[]
   socketControllers: IConstructor<any>[]
@@ -400,6 +406,7 @@ export class ProjectRunner {
       restControllers: container
         .resolve(RestControllerMetadataStore)
         .getAllRestControllerConstructors(),
+      mcpServers: container.resolve(McpServerMetadataStore).getAllMcpServerConstructors(),
       commandHandlers: asyncStore.getAllCommandHandlers(),
       cronHandlers: asyncStore.getAllCronHandlers(),
       socketControllers: container
@@ -409,10 +416,41 @@ export class ProjectRunner {
     }
   }
 
-  private registerAdapters(components: DiscoveredComponents): Promise<void> {
-    return this.isPg
+  private async registerAdapters(components: DiscoveredComponents): Promise<void> {
+    await (this.isPg
       ? this.registerPostgresAdapters(components)
-      : this.registerMemoryAdapters(components)
+      : this.registerMemoryAdapters(components))
+    await this.registerEmailSender()
+    if (!container.isRegistered(UploadStore, true)) {
+      container.register(UploadStore, { useClass: LocalUploadStore })
+    }
+  }
+
+  /** `SMTP_URL` makes the app send email through that server, unless it registered its own sender. */
+  private async registerEmailSender(): Promise<void> {
+    const url = process.env.SMTP_URL
+    if (url === undefined) return
+    if (url.trim() === '') {
+      throw new Error('SMTP_URL is defined but empty. Set a value in your .env or remove it.')
+    }
+    if (container.isRegistered(EmailSender, true)) {
+      logger.info('SMTP_URL is set, but the app registered its own EmailSender: using that one')
+      return
+    }
+    try {
+      const { SmtpEmailSender } = await import('../../addon/email/smtp/SmtpEmailSender')
+      const sender = SmtpEmailSender.fromUrl(url.trim())
+      container.register(EmailSender, { useValue: sender })
+      logger.info(`Sending email through SMTP (${new URL(url.trim()).host})`)
+    } catch (error) {
+      if (isMissingPackageError(error, 'nodemailer')) {
+        throw new Error(
+          "SMTP_URL is set but the 'nodemailer' package is not installed. " +
+            'Install it (npm install nodemailer) or remove SMTP_URL.',
+        )
+      }
+      throw error
+    }
   }
 
   private async registerMemoryAdapters(components: DiscoveredComponents): Promise<void> {
@@ -455,7 +493,7 @@ export class ProjectRunner {
 
     // Repositories resolve through the adapter registry, so only their custom
     // queries need importing — each extension registers itself on import.
-    const [lockerMod, idempotencyMod, rateLimitMod, auditMod, repoAdapterMod, txMod] =
+    const [lockerMod, idempotencyMod, rateLimitMod, auditMod, repoAdapterMod, txMod, mcpBusMod] =
       await Promise.all([
         import('../../feature/pg/PgLocker'),
         import('../../feature/pg/PgIdempotency'),
@@ -463,6 +501,7 @@ export class ProjectRunner {
         import('../../feature/pg/PgAuditLog'),
         import('../../feature/pg/PgJsonRepositoryAdapter'),
         import('../../addon/async/pg/PgTransactionAdapter'),
+        import('../../feature/pg/PgMcpChangeBus'),
         import('../../addon/chat-bot/pg/index'),
         hasCommandHandlers || hasCronHandlers
           ? import('../../addon/async/pg/index')
@@ -473,6 +512,8 @@ export class ProjectRunner {
     container.register(Idempotency, { useToken: idempotencyMod.PgIdempotency as any })
     container.register(RateLimiter, { useToken: rateLimitMod.PgRateLimiter as any })
     container.register(AuditLog, { useToken: auditMod.PgAuditLog as any })
+    // MCP resource notifications reach the subscription streams of every instance.
+    container.register(McpChangeBus, { useToken: mcpBusMod.PgMcpChangeBus as any })
     const pgAdapter = new repoAdapterMod.PgJsonRepositoryAdapter(this.pool)
     const registry = container.resolve(RepositoryAdapterRegistry)
     registry.setDefault(pgAdapter)
@@ -519,9 +560,11 @@ export class ProjectRunner {
     if (
       components.uiControllers.length > 0 ||
       components.restControllers.length > 0 ||
+      components.mcpServers.length > 0 ||
       components.voiceControllers.length > 0
     ) {
-      container.resolve(ExpressProvider).getExpress()
+      // The route upload links point to (Uploads.create), for any tool or page.
+      mountUploads(container.resolve(ExpressProvider).getExpress())
     }
 
     let chatChannels: IChatChannel[] = []
@@ -533,6 +576,16 @@ export class ProjectRunner {
     if (components.restControllers.length > 0) {
       logger.info(`Starting ${components.restControllers.length} REST controller(s)`)
       runRestControllers(components.restControllers)
+    }
+
+    if (components.mcpServers.length > 0) {
+      logger.info(`Starting ${components.mcpServers.length} MCP server(s)`)
+      // In dev, widgets are bundled from their *.widget.tsx on each read; the
+      // production build embeds their HTML instead (see src/build).
+      if (!this.preloaded) {
+        await discoverWidgets(files)
+      }
+      runMcpServers(components.mcpServers, { widgetAlias: this.ui.bundlerAlias })
     }
 
     if (components.uiControllers.length > 0) {
@@ -635,6 +688,7 @@ export class ProjectRunner {
     } else if (
       components.uiControllers.length > 0 ||
       components.restControllers.length > 0 ||
+      components.mcpServers.length > 0 ||
       components.voiceControllers.length > 0
     ) {
       shutdown.register({

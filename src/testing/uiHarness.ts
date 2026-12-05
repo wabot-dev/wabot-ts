@@ -6,6 +6,7 @@ import { ExpressProvider } from '@/feature/express'
 import { HttpServerProvider } from '@/feature/http'
 import { registerUiControllers, UiRendererRegistry } from '@/feature/ui-controller'
 import { PreactRenderer } from '@/addon/ui/preact'
+import { registerTestDefaults } from './testDefaults'
 
 export interface IUiHarnessOptions {
   controllers: IConstructor<any>[]
@@ -44,6 +45,7 @@ export class UiHarness {
   private constructor(options: IUiHarnessOptions) {
     const child = container.createChildContainer()
     child.register(Container, { useValue: child })
+    registerTestDefaults(child)
 
     for (const [token, instance] of options.register ?? []) {
       child.registerInstance(token, instance)

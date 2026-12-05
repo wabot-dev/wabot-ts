@@ -8,6 +8,7 @@ import { HttpServerProvider } from '@/feature/http'
 import { registerRestControllers } from '@/feature/rest-controller'
 
 import { setupTestJwt, TestJwt, ITestJwtOptions } from './auth'
+import { registerTestDefaults } from './testDefaults'
 
 export interface IRestHarnessOptions {
   controllers: IConstructor<any>[]
@@ -51,6 +52,7 @@ export class RestHarness {
   private constructor(options: IRestHarnessOptions) {
     const child = container.createChildContainer()
     child.register(Container, { useValue: child })
+    registerTestDefaults(child)
 
     if (options.jwt) {
       this.jwt = setupTestJwt(options.jwt === true ? {} : options.jwt)

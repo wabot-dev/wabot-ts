@@ -45,14 +45,49 @@ export function generateIslandsRegistration(
   return lines.join('\n') + '\n'
 }
 
+export interface IWidgetManifestEntry {
+  /** Absolute path to the `*.widget.tsx` source file. */
+  absFile: string
+  /** Widget name (its file name). */
+  name: string
+  /** The widget's finished, self-contained HTML document. */
+  html: string
+}
+
+/**
+ * Generates a module that imports each widget and stamps its name and built
+ * HTML, so the preloaded (prod) server serves widgets without bundling them.
+ */
+export function generateWidgetsRegistration(
+  widgets: IWidgetManifestEntry[],
+  manifestDir: string,
+  frameworkPackageName: string,
+): string {
+  const lines: string[] = [
+    MANIFEST_BANNER,
+    `import { setWidgetBuild } from '${frameworkPackageName}'`,
+  ]
+  ;[...widgets]
+    .sort((a, b) => a.absFile.localeCompare(b.absFile))
+    .forEach((widget, i) => {
+      lines.push(`import __widget${i} from '${toManifestImport(widget.absFile, manifestDir)}'`)
+      lines.push(
+        `setWidgetBuild(__widget${i}, { name: ${JSON.stringify(widget.name)}, html: ${JSON.stringify(widget.html)} })`,
+      )
+    })
+  return lines.join('\n') + '\n'
+}
+
 export function generateEntry(
   manifestDir: string,
   consumerEntry: string | null,
   frameworkPackageName: string,
   hasIslands = false,
+  hasWidgets = false,
 ): string {
   const lines: string[] = [MANIFEST_BANNER, "import './manifest.js'"]
   if (hasIslands) lines.push("import './islands.js'")
+  if (hasWidgets) lines.push("import './widgets.js'")
   if (consumerEntry) {
     const spec = toManifestImport(consumerEntry, manifestDir)
     lines.push(`import * as __wabot_user_entry from '${spec}'`)

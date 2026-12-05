@@ -6,3 +6,9 @@ export interface IMiddlewareMetadata {
   functionName: string
   middlewareConstructor: IConstructor<IMiddleware>
 }
+
+/** A middleware declared on the class itself: it runs for every endpoint. */
+export interface IClassMiddlewareMetadata {
+  controllerConstructor: IConstructor<any>
+  middlewareConstructor: IConstructor<IMiddleware>
+}

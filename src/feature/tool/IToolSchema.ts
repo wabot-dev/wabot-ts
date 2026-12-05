@@ -1,8 +1,16 @@
+import { type IToolHints, type IToolIcon } from './IToolOptions'
+
 export interface IToolParameterSchema {
   type: 'string' | 'number' | 'integer' | 'boolean' | 'array' | 'object'
   description?: string
   enum?: (string | number | boolean | null)[]
   format?: string
+  /** A regular expression the string must match (`@matches`). */
+  pattern?: string
+  /** The field initializer's value: what the field takes when left out. */
+  default?: unknown
+  /** One of these shapes (`@isOneOf`): an object per kind, told apart by a discriminator. */
+  anyOf?: IToolParameterSchema[]
   minimum?: number
   maximum?: number
   minLength?: number
@@ -31,4 +39,11 @@ export interface IToolSchema {
   name: string
   description: string
   parameters: IToolParameter[]
+  /** Display title, from `@toolOptions`. */
+  title?: string
+  /** Behavior hints, from `@toolOptions`. */
+  hints?: IToolHints
+  /** JSON Schema of the returned value, from `@toolOptions({ returns })`. */
+  outputSchema?: IToolParameterSchema
+  icons?: IToolIcon[]
 }

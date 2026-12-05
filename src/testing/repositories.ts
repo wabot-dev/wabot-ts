@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
+import { InMemoryAuditLog } from '@/addon/audit/InMemoryAuditLog'
+import { AuditLog } from '@/core/audit'
 import { Entity, IEntityData } from '@/core/entity'
 import { IConstructor } from '@/core/generics'
 import { container } from '@/core/injection'
@@ -9,11 +11,15 @@ import { MemoryRepositoryAdapter, RepositoryAdapterRegistry } from '@/feature/re
  * Back every @repository with an in-RAM adapter (no PostgreSQL, no `.wabot/`
  * persistence). Call it once at the top of a test file, before resolving any
  * repository (each @repository caches its runtime on first use). Test files
- * run in separate processes, so each file gets its own empty store.
+ * run in separate processes, so each file gets its own empty store. Audited
+ * repositories get an in-memory `AuditLog` unless one is registered.
  */
 export function useMemoryRepositories(): MemoryRepositoryAdapter {
   const adapter = new MemoryRepositoryAdapter({ persist: false })
   container.resolve(RepositoryAdapterRegistry).setDefault(adapter)
+  if (!container.isRegistered(AuditLog)) {
+    container.registerInstance(AuditLog, new InMemoryAuditLog())
+  }
   return adapter
 }
 

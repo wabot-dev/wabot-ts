@@ -1,10 +1,23 @@
+import type { IContentSecurityPolicy } from '../document/contentSecurityPolicy'
+
 export interface IViewConfig {
   /** Sub-path appended to the controller path. Empty/omitted = controller index. */
   path?: string
   /** Document <title> for this page. */
   title?: string
-  /** Extra <meta> tags rendered into the document head: name -> content. */
+  /**
+   * Extra <meta> tags rendered into the document head: name -> content. For
+   * values that depend on the request, or `property=` tags (Open Graph), render
+   * `<Head>` inside the view.
+   */
   meta?: Record<string, string>
+  /** `<html lang>` of this page; defaults to the controller's, then `en`. */
+  lang?: string
+  /**
+   * A Content-Security-Policy for this page: sources added to the safe base
+   * (and to the controller's `csp`), e.g. `{ 'img-src': ['https:'] }`.
+   */
+  csp?: IContentSecurityPolicy
   /**
    * Serve this route as a statically generated page: render it once and cache
    * the full HTML, then serve the cached bytes for every request without running
