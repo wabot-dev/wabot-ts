@@ -268,13 +268,11 @@ test.describe('build empaquetado', () => {
 
     const list = await call(1, 'tools/list', {})
     const greet = list.result.tools.find((t: { name: string }) => t.name === 'greet')
-    assert.deepEqual(
-      greet._meta,
-      { ui: { resourceUri: 'ui://greeter/GreetingCard' } },
-      serverOutput,
-    )
+    // The URI carries the hash of the embedded HTML, so hosts refetch a changed view.
+    const uri = greet._meta.ui.resourceUri
+    assert.match(uri, /^ui:\/\/greeter\/GreetingCard\?v=[0-9a-f]{12}$/, serverOutput)
+    assert.deepEqual(greet._meta, { ui: { resourceUri: uri } })
 
-    const uri = 'ui://greeter/GreetingCard'
     const read = await call(2, 'resources/read', { uri }, uri)
     const contents = read.result.contents[0]
     assert.equal(contents.mimeType, 'text/html;profile=mcp-app', serverOutput)
