@@ -17,6 +17,9 @@ export * from '@/feature/ui-controller'
 // Layout <Outlet/> for `app: true` controllers (boosted navigation).
 export { Outlet } from '@/addon/ui/preact/outlet'
 
+// <Head> declares the page's title, lang and meta tags from inside a view.
+export { Head } from '@/addon/ui/preact/Head'
+
 // Plain-CSS assets registered by `import href from './x.css'`. Also published
 // as `@wabot-dev/framework/ui/css-runtime`, which is what the generated CSS
 // modules import; re-exported here so app code has a typed path to it.
@@ -63,6 +66,7 @@ export { defineWidget, isWidget } from '@/feature/mcp/app/widget'
 export type { IWidgetOptions, WidgetComponent } from '@/feature/mcp/app/widget'
 export {
   useHostContext,
+  useLiveRefresh,
   useToolCancelled,
   useToolInput,
   useToolInputPartial,

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test, { after, before, describe } from 'node:test'
 
 import { description } from '@/core/description'
+import { Logger } from '@/core/logger'
 import { isArray, isNumber, isString } from '@/core/validation'
-import { toolOptions, tools } from '@/feature/tool'
+import { toolOptions, tools, withNote } from '@/feature/tool'
 import { createMcpHarness, McpHarness, waitUntil } from '@/testing'
 import { mcpServer, McpContent, McpRequestContext, MCP_PROTOCOL_VERSION } from '.'
 
@@ -49,6 +50,21 @@ class ShopTools {
   @toolOptions({ returns: OrderView })
   orderRecord() {
     return { id: 'R-1', total: 10, items: [], customerEmail: 'ana@shop.test', notes: 'vip' }
+  }
+
+  @description('Show an order the person is looking at')
+  @toolOptions({ returns: OrderView })
+  showOrder(args: FindOrderArgs) {
+    return withNote(
+      { id: args.id, total: 99, items: [], internal: 'x' },
+      'The person already sees this order: do not repeat it.',
+    )
+  }
+
+  @description('A note on garbage')
+  @toolOptions({ returns: OrderView })
+  brokenNote() {
+    return withNote({ id: 7 }, 'never read')
   }
 
   @description('List orders')
@@ -108,6 +124,45 @@ after(async () => {
   await harness.close()
 })
 
+test('one debug line per request: what, which client, how long, how it ended', async () => {
+  const lines: string[] = []
+  const write = process.stdout.write
+  Logger.configure({ format: 'json', level: 'debug' })
+  ;(process.stdout as any).write = (chunk: unknown) => {
+    lines.push(String(chunk))
+    return true
+  }
+  try {
+    await harness.callTool('findOrder', { id: 'A-1' })
+    await harness.callTool('brokenOrder')
+  } finally {
+    ;(process.stdout as any).write = write
+    Logger.configure({ format: null, level: null })
+  }
+  const requests = lines
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line)]
+      } catch {
+        return []
+      }
+    })
+    .filter((record) => record.logger === 'wabot:mcp' && record.method === 'tools/call')
+  assert.deepEqual(
+    requests.map((r) => [r.message.replace(/\d+ms$/, 'Nms'), r.target, r.client, r.outcome]),
+    [
+      ['tools/call findOrder → ok Nms', 'findOrder', 'wabot-mcp-harness 1.0.0', 'ok'],
+      [
+        'tools/call brokenOrder → tool error Nms',
+        'brokenOrder',
+        'wabot-mcp-harness 1.0.0',
+        'tool error',
+      ],
+    ],
+  )
+  assert.equal(typeof requests[0].durationMs, 'number')
+})
+
 describe('tool options', () => {
   test('advertise title, annotations and an output schema', async () => {
     const tools = await harness.listTools()
@@ -137,6 +192,21 @@ describe('tool options', () => {
 
     const list = await harness.callTool('listOrders')
     assert.equal((list.structuredContent as unknown[]).length, 2)
+  })
+
+  test('a note from withNote follows the result, in its own block', async () => {
+    const result = await harness.callTool('showOrder', { id: 'A-2' })
+    assert.deepEqual(result.structuredContent, { id: 'A-2', total: 99, items: [] })
+    assert.equal(result.content.length, 2)
+    assert.deepEqual(JSON.parse((result.content[0] as any).text), result.structuredContent)
+    assert.deepEqual(result.content[1], {
+      type: 'text',
+      text: 'The person already sees this order: do not repeat it.',
+    })
+
+    const broken = await harness.callTool('brokenNote')
+    assert.equal(broken.isError, true)
+    assert.equal(broken.content.length, 1, 'a failed call has no note')
   })
 
   test('report output that breaks the declared model as a tool error', async () => {

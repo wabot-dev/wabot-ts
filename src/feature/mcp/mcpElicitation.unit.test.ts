@@ -217,7 +217,6 @@ describe('elicitation in tools', () => {
                 default: false,
               },
             },
-            required: ['confirm'],
           },
         },
       },
@@ -304,7 +303,6 @@ describe('elicitation in tools', () => {
         },
         notes: { type: 'string', description: 'Notes for the courier' },
       },
-      required: ['speed'],
     })
     assert.deepEqual(elicitationSchema(Toppings).properties, {
       toppings: { type: 'array', items: { type: 'string', enum: ['cheese', 'ham', 'olives'] } },

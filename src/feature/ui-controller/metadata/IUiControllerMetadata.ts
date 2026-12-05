@@ -1,5 +1,6 @@
 import { IConstructor } from '@/core/generics'
 import type { IMiddleware } from '@/feature/rest-controller'
+import type { IContentSecurityPolicy } from '../document/contentSecurityPolicy'
 import type { IControllerHead } from './IUiControllerConfig'
 
 export interface IUiControllerMetadata {
@@ -12,4 +13,8 @@ export interface IUiControllerMetadata {
   layout?: unknown
   /** `<head>` resource hints (preconnect/preload) for full document loads. */
   head?: IControllerHead
+  /** `<html lang>` of the controller's pages. */
+  lang?: string
+  /** Content-Security-Policy sources of the controller's pages. */
+  csp?: IContentSecurityPolicy
 }

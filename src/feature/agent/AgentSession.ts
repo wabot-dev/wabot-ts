@@ -10,8 +10,20 @@ import {
   ILanguageModelUsage,
 } from '@/feature/chat-bot'
 import { IMindsetModelKind, IMindsetModelRef } from '@/feature/mindset'
-import { buildPropertySchema, IToolParameter, IToolSchema, ToolInvoker } from '@/feature/tool'
-import { AgentBooleanAnswer, AgentPausedError, AgentReply, ANSWER_TOOL_NAME } from './AgentReply'
+import {
+  buildPropertySchema,
+  IToolParameter,
+  IToolSchema,
+  ToolInvoker,
+  withDefault,
+} from '@/feature/tool'
+import {
+  AgentBooleanAnswer,
+  AgentPausedError,
+  AgentReply,
+  ANSWER_TOOL_NAME,
+  IAgentToolCall,
+} from './AgentReply'
 
 const DEFAULT_MAX_STEPS = 16
 const DEFAULT_CHAT_ITEMS = 30
@@ -125,6 +137,7 @@ export class AgentSession {
 
     let usage: ILanguageModelUsage = { inputTokens: 0, outputTokens: 0 }
     const botTexts: string[] = []
+    const calls: IAgentToolCall[] = []
     const maxSteps = this.init.budget?.maxSteps ?? DEFAULT_MAX_STEPS
     const maxTokens = this.init.budget?.maxTokens
 
@@ -156,7 +169,18 @@ export class AgentSession {
               fc.result = parsed.error
             }
           } else {
-            fc.result = await this.deps.toolInvoker.call(fc.name, fc.arguments ?? '{}')
+            const outcome = await this.deps.toolInvoker.callWithOutcome(
+              fc.name,
+              fc.arguments ?? '{}',
+            )
+            fc.result = outcome.text
+            calls.push({
+              tool: fc.name,
+              args: parseArgs(fc.arguments),
+              ok: !outcome.isError,
+              result: outcome.text,
+              ...(outcome.error ? { error: outcome.error } : {}),
+            })
           }
         } else if (item.type === 'botMessage') {
           if (item.botMessage.text) botTexts.push(item.botMessage.text)
@@ -167,11 +191,11 @@ export class AgentSession {
       const text = botTexts.join('\n')
 
       if (answered) {
-        return { type: 'answer', value: answered.value, text, usage }
+        return { type: 'answer', value: answered.value, text, usage, calls }
       }
 
       if (maxTokens != null && usage.inputTokens + usage.outputTokens >= maxTokens) {
-        return { type: 'stopped', reason: 'budget', text, usage }
+        return { type: 'stopped', reason: 'budget', text, usage, calls }
       }
 
       const last = res.nextItems[res.nextItems.length - 1]
@@ -180,14 +204,15 @@ export class AgentSession {
         if (schema) {
           // Model produced prose instead of the structured answer: it is
           // asking / clarifying rather than answering.
-          return { type: 'question', text, usage }
+          return { type: 'question', text, usage, calls }
         }
-        return { type: 'answer', value: text as unknown as T, text, usage }
+        return { type: 'answer', value: text as unknown as T, text, usage, calls }
       }
       // Last item was a tool call: loop for the follow-up model turn.
     }
 
-    return { type: 'stopped', reason: 'maxSteps', text: botTexts.join('\n'), usage }
+    const text = botTexts.join('\n')
+    return { type: 'stopped', reason: 'maxSteps', text, usage, calls }
   }
 
   private async buildSystemPrompt(): Promise<string> {
@@ -232,7 +257,10 @@ export class AgentSession {
       parameters.push({
         name: propName,
         required: !propInfo.isOptional,
-        schema: buildPropertySchema(propInfo.validators ?? [], descByName.get(propName), deps),
+        schema: withDefault(
+          buildPropertySchema(propInfo.validators ?? [], descByName.get(propName), deps),
+          propInfo.default,
+        ),
       })
     }
 
@@ -280,6 +308,14 @@ function parseAnswer<T>(
     }
   }
   return { ok: true, value: validation.value }
+}
+
+function parseArgs(argsJson: string | undefined): unknown {
+  try {
+    return JSON.parse(argsJson ?? '{}')
+  } catch {
+    return argsJson
+  }
 }
 
 function isChatMemory(source: IChatItem[] | ChatMemory): source is ChatMemory {

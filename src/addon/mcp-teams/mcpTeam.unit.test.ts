@@ -10,7 +10,13 @@ import { Env } from '@/core/env'
 import { container } from '@/core/injection'
 import { mcpScopes, mcpServer } from '@/feature/mcp'
 import { tools } from '@/feature/tool'
-import { createMcpHarness, McpHarness, McpHarnessError, useMemoryRepositories } from '@/testing'
+import {
+  createMcpHarness,
+  McpHarness,
+  McpHarnessError,
+  type McpTestClient,
+  useMemoryRepositories,
+} from '@/testing'
 import {
   MCP_TEAM_LANGUAGES,
   MCP_TEAM_MESSAGES,
@@ -58,8 +64,15 @@ class OrdersTools {
 
   @description('Who am I')
   whoami() {
-    const { id, email, role, teamRole, permissions } = this.teammate
-    return { id, email, role: role ?? null, teamRole: teamRole ?? null, permissions }
+    const { id, email, role, teamRole, permissions, timeZone } = this.teammate
+    return {
+      id,
+      email,
+      role: role ?? null,
+      teamRole: teamRole ?? null,
+      permissions,
+      ...(timeZone ? { timeZone } : {}),
+    }
   }
 }
 
@@ -73,7 +86,12 @@ class BillingTools {
 }
 
 @mcpServer({ name: 'pedidos', path: '/pedidos', tools: [OrdersTools] })
-@mcpTeam({ login: [passkey()], roles: { lector: ['read'], editor: ['read', 'cancel'] } })
+@mcpTeam({
+  login: [passkey()],
+  roles: { lector: ['read'], editor: ['read', 'cancel', 'orders:all'] },
+  // A rule about data the tools check themselves with teammate.can(): no tool asks for it.
+  permissions: { 'orders:all': 'Sees every order, not only their own' },
+})
 class OrdersServer {}
 
 @mcpServer({ name: 'facturacion', path: '/facturacion', tools: [BillingTools] })
@@ -87,7 +105,7 @@ const ids: Record<string, string> = {}
 
 async function addMember(
   key: string,
-  data: { teamRole?: 'owner' | 'admin'; roles?: Record<string, string> },
+  data: { teamRole?: 'owner' | 'admin'; roles?: Record<string, string>; timeZone?: string },
 ): Promise<void> {
   const member = new TeamMember({
     email: `${key}@acme.test`,
@@ -95,6 +113,7 @@ async function addMember(
     status: 'active',
     attributes: {},
     ...(data.teamRole ? { teamRole: data.teamRole } : {}),
+    ...(data.timeZone ? { timeZone: data.timeZone } : {}),
   })
   await container.resolve(TeamMemberRepository).create(member)
   ids[key] = member.id
@@ -143,6 +162,7 @@ before(async () => {
   })
   signer = new McpTeamSigner(config)
   await addMember('ana', { roles: { pedidos: 'lector' } })
+  await addMember('tomas', { roles: { pedidos: 'lector' }, timeZone: 'America/Bogota' })
   await addMember('bob', { roles: { facturacion: 'contador' } })
   await addMember('olga', { teamRole: 'owner' })
   await addMember('adam', { teamRole: 'admin' })
@@ -229,6 +249,12 @@ describe('MCP Teams: every request reads the member and their role', () => {
     assert.equal((orders.content[0] as any).text, 'orders for ana@acme.test')
   })
 
+  test('tools get the time zone of the browser the member signed in with', async () => {
+    const result = await as('tomas').callTool('whoami', {}, { path: '/pedidos' })
+    const me = result.structuredContent ?? JSON.parse((result.content[0] as any).text)
+    assert.equal(me.timeZone, 'America/Bogota')
+  })
+
   test('a tool the role lacks is refused, saying why, without an OAuth challenge', async () => {
     await assert.rejects(
       as('ana').callTool('cancelOrder', {}, { path: '/pedidos' }),
@@ -302,6 +328,53 @@ describe('MCP Teams: every request reads the member and their role', () => {
     assert.deepEqual(appTools(facturacion.map((t) => t.name)), ['listInvoices'])
   })
 
+  test('the administration tools have titles in MCP_TEAMS_LANGUAGE; the name never changes', async () => {
+    const titles = async (agent: McpTestClient, path: string) =>
+      Object.fromEntries(
+        (await agent.listTools({ path })).map((tool) => [tool.name, tool.title ?? null]),
+      )
+    const english = await titles(as('olga'), '/pedidos')
+    assert.equal(english.inviteTeammate, 'Invite a teammate')
+    assert.equal(english.listRoles, 'List roles')
+    assert.equal(english.listOrders, null, "the app's tools keep their own titles")
+
+    const spanish = Object.assign(Object.create(McpTeamConfig.prototype), config, {
+      language: 'es',
+    })
+    const es = await createMcpHarness({
+      servers: [BillingServer],
+      register: [[McpTeamConfig, spanish]],
+    })
+    try {
+      const token = tokenFor('olga', '/facturacion')
+      const listed = await titles(
+        es.withHeaders({ Authorization: `Bearer ${token}` }),
+        '/facturacion',
+      )
+      assert.equal(listed.inviteTeammate, 'Invitar al equipo')
+      assert.equal(listed.removeTeammate, 'Sacar del equipo')
+    } finally {
+      await es.close()
+    }
+  })
+
+  test('the owner also has the permissions the app checks itself', async () => {
+    const result = await as('olga').callTool('whoami', {}, { path: '/pedidos' })
+    const me = result.structuredContent ?? JSON.parse((result.content[0] as any).text)
+    assert.ok(me.permissions.includes('orders:all'), JSON.stringify(me.permissions))
+  })
+
+  test('listRoles tells the admin what each described permission allows', async () => {
+    const result = await as('olga').callTool('listRoles', {}, { path: '/pedidos' })
+    const { servers } = result.structuredContent ?? JSON.parse((result.content[0] as any).text)
+    const byName = Object.fromEntries(servers.map((server: any) => [server.name, server]))
+    assert.deepEqual(byName.pedidos.permissions, {
+      'orders:all': 'Sees every order, not only their own',
+    })
+    assert.deepEqual(byName.pedidos.roles.editor, ['read', 'cancel', 'orders:all'])
+    assert.equal(byName.facturacion.permissions, undefined, 'nothing described there')
+  })
+
   test('an admin connects anywhere to manage, but uses tools only through a role', async () => {
     const names = (await as('adam').listTools({ path: '/pedidos' })).map((t) => t.name)
     assert.deepEqual(appTools(names), ['whoami'])
@@ -330,6 +403,22 @@ describe('MCP Teams: configuration', () => {
     assert.throws(
       () => mcpTeam({ login: [passkey(), passkey()], roles: { a: ['x'] } })(class Twice {}),
       /'passkey' appears twice/,
+    )
+    assert.throws(
+      () =>
+        mcpTeam({ login: [passkey()], roles: { a: ['x'] }, permissions: { x: ' ' } })(
+          class Undescribed {},
+        ),
+      /say what the permission 'x' allows/,
+    )
+    assert.throws(
+      () =>
+        mcpTeam({
+          login: [passkey()],
+          roles: { a: ['x'] },
+          permissions: { 'team:manage': 'Manages the team' },
+        })(class Reserved {}),
+      /'team:manage' is the team's own permission/,
     )
   })
 

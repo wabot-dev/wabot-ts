@@ -62,6 +62,7 @@ import {
   RepositoryMetadataStore,
 } from '@/feature/repository'
 import { scanProjectFiles } from './scanner'
+import { EmailSender } from '../email/EmailSender'
 import { isMissingPackageError } from './isMissingPackageError'
 
 export interface IProjectRunnerConfig {
@@ -412,10 +413,38 @@ export class ProjectRunner {
     }
   }
 
-  private registerAdapters(components: DiscoveredComponents): Promise<void> {
-    return this.isPg
+  private async registerAdapters(components: DiscoveredComponents): Promise<void> {
+    await (this.isPg
       ? this.registerPostgresAdapters(components)
-      : this.registerMemoryAdapters(components)
+      : this.registerMemoryAdapters(components))
+    await this.registerEmailSender()
+  }
+
+  /** `SMTP_URL` makes the app send email through that server, unless it registered its own sender. */
+  private async registerEmailSender(): Promise<void> {
+    const url = process.env.SMTP_URL
+    if (url === undefined) return
+    if (url.trim() === '') {
+      throw new Error('SMTP_URL is defined but empty. Set a value in your .env or remove it.')
+    }
+    if (container.isRegistered(EmailSender, true)) {
+      logger.info('SMTP_URL is set, but the app registered its own EmailSender: using that one')
+      return
+    }
+    try {
+      const { SmtpEmailSender } = await import('../../addon/email/smtp/SmtpEmailSender')
+      const sender = SmtpEmailSender.fromUrl(url.trim())
+      container.register(EmailSender, { useValue: sender })
+      logger.info(`Sending email through SMTP (${new URL(url.trim()).host})`)
+    } catch (error) {
+      if (isMissingPackageError(error, 'nodemailer')) {
+        throw new Error(
+          "SMTP_URL is set but the 'nodemailer' package is not installed. " +
+            'Install it (npm install nodemailer) or remove SMTP_URL.',
+        )
+      }
+      throw error
+    }
   }
 
   private async registerMemoryAdapters(components: DiscoveredComponents): Promise<void> {

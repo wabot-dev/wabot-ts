@@ -5,7 +5,7 @@ import { type IConstructor } from '@/core/generics'
 import { type DependencyContainer } from '@/core/injection'
 import { Logger } from '@/core/logger'
 import { type IMiddleware, RestControllerMetadataStore } from '@/feature/rest-controller'
-import { type IToolSchema, ToolInvoker, ToolMetadataStore } from '@/feature/tool'
+import { type IToolSchema, resultTextOf, ToolInvoker, ToolMetadataStore } from '@/feature/tool'
 import { McpContent } from './McpContent'
 import { McpError } from './McpError'
 import { McpCapabilityRequired, McpInputRequired } from './McpInput'
@@ -19,7 +19,7 @@ import { McpAccessToken } from './auth/McpAccessToken'
 import { type IMcpAuthorization } from './auth/IMcpAuthorization'
 import { McpAuthorizationStore } from './auth/McpAuthorizationStore'
 import { McpOAuth } from './auth/McpOAuth'
-import { clientSupportsMcpApps } from './app/appProtocol'
+import { clientSupportsMcpApps, type IMcpUiToolMeta, MCP_LIVE_META_KEY } from './app/appProtocol'
 import { type IMcpServerConfig, McpServerMetadataStore } from './metadata'
 import {
   type IMcpCallToolResult,
@@ -38,6 +38,7 @@ import {
   type IMcpListToolsResult,
   type IMcpReadResourceResult,
   type IMcpResult,
+  type IMcpContentBlock,
   type IMcpServerCapabilities,
   type IMcpTool,
   type IMcpToolAnnotations,
@@ -219,9 +220,15 @@ export class McpServerRuntime {
         )
       }
     }
+    for (const tip of this.widgets.tips) this.logger.warn(tip)
     this.tools = plainTools.map((tool) => {
       const ui = this.widgets.toolMeta.get(tool.name)
-      return ui ? { ...tool, _meta: { ...tool._meta, ui } } : tool
+      if (!ui) return tool
+      const live = this.widgets.live.get(tool.name)
+      return {
+        ...tool,
+        _meta: { ...tool._meta, ui, ...(live ? { [MCP_LIVE_META_KEY]: live } : {}) },
+      }
     })
     this.plainTools = plainTools.filter((tool) => {
       const visibility = this.widgets.toolMeta.get(tool.name)?.visibility
@@ -645,13 +652,13 @@ export class McpServerRuntime {
     }
   }
 
-  private listTools(
+  private async listTools(
     params: Record<string, unknown>,
     rendersApps: boolean,
     container: DependencyContainer,
-  ): IMcpListToolsResult {
+  ): Promise<IMcpListToolsResult> {
     this.assertNoCursor(params)
-    const all = rendersApps ? this.tools : this.plainTools
+    const all = rendersApps ? await this.toolsWithVersionedViews() : this.plainTools
     const canSee = this.authorization?.canSee?.bind(this.authorization)
     // Per caller when the authorization hides tools; the cache scope is then private.
     const tools = canSee
@@ -660,13 +667,24 @@ export class McpServerRuntime {
     return { resultType: 'complete', tools, ...this.cacheable() }
   }
 
+  /** The tools with each view's URI carrying the hash of its HTML (see `McpWidgets.versionedUris`). */
+  private async toolsWithVersionedViews(): Promise<IMcpTool[]> {
+    if (this.widgets.size === 0) return this.tools
+    const uris = await this.widgets.versionedUris()
+    return this.tools.map((tool) => {
+      const ui = tool._meta?.ui as IMcpUiToolMeta | undefined
+      const uri = ui && uris.get(ui.resourceUri)
+      return uri ? { ...tool, _meta: { ...tool._meta, ui: { ...ui, resourceUri: uri } } } : tool
+    })
+  }
+
   private async listResources(
     params: Record<string, unknown>,
     rendersApps: boolean,
     container: DependencyContainer,
   ): Promise<IMcpListResourcesResult> {
     const fixed = rendersApps
-      ? [...this.members.resources, ...this.widgets.resources]
+      ? [...this.members.resources, ...(await this.widgets.versionedResources())]
       : this.members.resources
     if (!this.members.hasLists) {
       this.assertNoCursor(params)
@@ -805,16 +823,27 @@ export class McpServerRuntime {
       this.authorization.assertAllowed(container, this.toolScopes.get(name) ?? [])
     }
     const invocation = await invoker.invoke(name, args ?? {})
-    const content =
+    // A live view calls the same tool again with the same arguments.
+    const live = invocation.isError ? undefined : this.widgets.live.get(name)
+    // A note (withNote) is its own block, after the result: the result's text
+    // stays the JSON of structuredContent.
+    const result: IMcpContentBlock[] =
       !invocation.isError && invocation.value instanceof McpContent
         ? invocation.value.blocks
-        : [{ type: 'text' as const, text: invocation.text }]
+        : [{ type: 'text', text: resultTextOf(invocation) }]
+    const content: IMcpContentBlock[] =
+      invocation.note === undefined ? result : [...result, { type: 'text', text: invocation.note }]
     return {
       resultType: 'complete',
       content,
       ...(invocation.structured !== undefined ? { structuredContent: invocation.structured } : {}),
       ...(invocation.isError ? { isError: true } : {}),
-      _meta: this.resultMeta(),
+      _meta: live
+        ? {
+            ...this.resultMeta(),
+            [MCP_LIVE_META_KEY]: { ...live, tool: name, arguments: args ?? {} },
+          }
+        : this.resultMeta(),
     }
   }
 }

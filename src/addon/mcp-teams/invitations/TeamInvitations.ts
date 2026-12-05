@@ -244,6 +244,7 @@ export class TeamInvitations {
     response: unknown,
     session: ITeamSession,
     device: string | undefined,
+    timeZone?: string,
   ): Promise<{ status: 'confirmed' | 'pending'; code?: string; session: ITeamSession }> {
     const invitation = await this.usable(token)
     const challenge = session.challenge
@@ -276,6 +277,7 @@ export class TeamInvitations {
           roles: {},
           credential,
           device,
+          timeZone,
         })
         current.use(member.id)
         await this.invitations.update(current)
@@ -299,6 +301,7 @@ export class TeamInvitations {
       codeHash: sha256(normalizeCode(code)),
       credential,
       device,
+      ...(timeZone ? { timeZone } : {}),
       sessionId: session.sid,
       status: 'pending',
     })
@@ -372,6 +375,7 @@ export class TeamInvitations {
         roles: invitation.roles,
         credential: request.credential,
         device: request.device,
+        timeZone: request.timeZone,
         assignedBy: admin.id,
       })
       invitation.use(member.id)

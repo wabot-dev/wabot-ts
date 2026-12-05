@@ -1,4 +1,5 @@
-import { CustomError, errorToPlainObject } from '@/core/error'
+import { CustomError } from '@/core/error'
+import { clientError, isProduction } from '@/core/error/clientError'
 import { IConstructor } from '@/core/generics'
 import { container, Container, DependencyContainer } from '@/core/injection'
 import { Logger, runWithLogContext } from '@/core/logger'
@@ -34,6 +35,7 @@ export function registerRestControllers(
   const validationMetadataStore = baseContainer.resolve(ValidationMetadataStore)
 
   const expressApp = expressProvider.getExpress()
+  const production = isProduction()
 
   controllers.forEach((controller) => {
     const endPoints = metadataStore.getControllerEndPointsInfo(controller)
@@ -109,14 +111,9 @@ export function registerRestControllers(
               }
             } catch (err) {
               logger.error(`${method.toUpperCase()} ${route} failed`, err)
-              if (err instanceof Error) {
-                const { name: _name, stack, httpCode, ...info } = errorToPlainObject(err)
-                res
-                  .status(httpCode ?? 500)
-                  .json(removeCircular({ error: { message: err.message, stack, ...info } }))
-              } else {
-                res.status(500).json({ error: { message: 'Unknown error' } })
-              }
+              if (res.headersSent) return
+              const { status, error } = clientError(err, production)
+              res.status(status).json(removeCircular({ error }))
             } finally {
               requestContainer.dispose()
             }

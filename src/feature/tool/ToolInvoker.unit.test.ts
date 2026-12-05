@@ -174,7 +174,7 @@ test('invoke() reports an exception thrown by the tool as an error result', asyn
   )
   const result = await invoker.invoke('explode', {})
   assert.equal(result.isError, true)
-  assert.match(result.text, /boom/)
+  assert.deepEqual(JSON.parse(result.text), { message: 'Internal error' })
 })
 
 test('has() and invoke() honor allow/deny', async () => {

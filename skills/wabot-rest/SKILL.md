@@ -78,7 +78,7 @@ Argument binding:
 - 1 parameter typed as `IncomingMessage` (Node's `http` type) → raw request injected.
 - 1 parameter that extends `RestRequest` → the full Express `Request` is passed (no merge). Use this for streaming or multipart.
 
-`@restController` applies `@injectable()`. Endpoint methods may be `async`; the return value is `res.status(200).json(value ?? null)`. To control status or headers, inject the response via `@inject(EXPRESS_RES)` or throw a `CustomError({ httpCode, message, info? })`.
+`@restController` applies `@injectable()`. Endpoint methods may be `async`; the return value is `res.status(200).json(value ?? null)`. To control status or headers, inject the response via `@inject(EXPRESS_RES)` or throw a `CustomError({ httpCode, message, info? })`. In production only a 4xx shows its message to the client; a 5xx or any other exception answers `Internal error` (plus its `humanMessage`), and the stack never goes out (see `CustomError` in `wabot-ops`).
 
 **Responses are DTOs.** The framework sends what the method returns as is — it maps nothing. An entity would go out as `{ "data": { … } }` with every internal field (owner ids, flags, `discardedAt`). Map it with `Mapper` (see `wabot-validation`) to a class that declares what clients may see: `mapper.map(order, OrderDto)` copies the entity's data **and its getters** (so a DTO can expose computed values), turns dates into epoch ms for the validators, keeps only the DTO's fields and throws a 500 if the shape does not match. Lists map item by item: `orders.map((o) => this.mapper.map(o, OrderDto))`.
 

@@ -4,7 +4,7 @@ import test, { after } from 'node:test'
 import { apiKeyGuard, ApiKeyRepository, jwtGuard } from '@/addon/auth'
 import { Auth } from '@/core/auth'
 import { isNotEmpty, isString } from '@/core/validation'
-import { onGet, onPost, restController } from '@/feature/rest-controller'
+import { onGet, onPost, rateLimit, restController } from '@/feature/rest-controller'
 
 import { TestApiKeyRepository } from './auth'
 import { createRestHarness, RestHarness } from './restHarness'
@@ -22,6 +22,12 @@ class ItemsController {
   @onGet('/public')
   async list() {
     return { items: ['a', 'b'] }
+  }
+
+  @onGet('/limited')
+  @rateLimit({ limit: 1, windowSeconds: 60 })
+  async limited() {
+    return { ok: true }
   }
 
   @onPost()
@@ -79,6 +85,11 @@ test('serves a public endpoint', async () => {
   const res = await harness.request('GET', '/api/items/public')
   assert.equal(res.status, 200)
   assert.deepEqual(res.body, { items: ['a', 'b'] })
+})
+
+test('@rateLimit works without registering a limiter: one in memory per harness', async () => {
+  assert.equal((await harness.request('GET', '/api/items/limited')).status, 200)
+  assert.equal((await harness.request('GET', '/api/items/limited')).status, 429)
 })
 
 test('validates the request model and returns 400 with details', async () => {

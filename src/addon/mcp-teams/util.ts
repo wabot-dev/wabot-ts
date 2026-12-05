@@ -20,6 +20,19 @@ export function pkceChallenge(verifier: string): string {
   return createHash('sha256').update(verifier, 'ascii').digest('base64url')
 }
 
+/**
+ * The IANA time zone a browser reported (`America/Bogota`), in its canonical
+ * spelling, or `undefined` for anything that is not one.
+ */
+export function timeZoneOf(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value || value.length > 64) return undefined
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone
+  } catch {
+    return undefined
+  }
+}
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 export function isLoopbackHost(hostname: string): boolean {

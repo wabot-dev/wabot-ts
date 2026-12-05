@@ -16,11 +16,13 @@ import {
   ClientMetadataFetcher,
   mcpTeam,
   McpTeamConfig,
+  McpTeamDirectory,
   McpTeammate,
   passkey,
   TeamInvitations,
   TeamRefreshTokenRepository,
 } from '.'
+import { TestAppPages } from './__tests__/TestAppPages'
 import { TestTeamPages } from './__tests__/TestTeamPages'
 import { SoftAuthenticator } from './__tests__/softAuthenticator'
 
@@ -79,6 +81,8 @@ const fetcher = new FakeMetadataFetcher()
 class Browser {
   private cookies = new Map<string, string>()
   readonly authenticator: SoftAuthenticator
+  /** What the client helper sends: `Intl.DateTimeFormat().resolvedOptions().timeZone`. */
+  timeZone = 'America/Bogota'
 
   constructor(authenticator?: SoftAuthenticator) {
     this.authenticator = authenticator ?? new SoftAuthenticator(() => ORIGIN)
@@ -132,7 +136,11 @@ class Browser {
     const options = await this.post('/_teams/passkey/join/options', { token, ...extra })
     assert.equal(options.status, 200, await options.clone().text())
     const response = this.authenticator.create(await options.json())
-    const verify = await this.post('/_teams/passkey/join/verify', { token, response })
+    const verify = await this.post('/_teams/passkey/join/verify', {
+      token,
+      response,
+      timeZone: this.timeZone,
+    })
     assert.equal(verify.status, 200, await verify.clone().text())
     return (await verify.json()) as { status: string; code?: string }
   }
@@ -147,7 +155,11 @@ class Browser {
     const options = await this.post('/_teams/passkey/login/options', { request })
     assert.equal(options.status, 200)
     const response = authenticator.get(await options.json())
-    const verify = await this.post('/_teams/passkey/login/verify', { request, response })
+    const verify = await this.post('/_teams/passkey/login/verify', {
+      request,
+      response,
+      timeZone: this.timeZone,
+    })
     assert.equal(verify.status, 200, await verify.clone().text())
     return ((await verify.json()) as { redirect: string | null }).redirect
   }
@@ -270,7 +282,7 @@ before(async () => {
   )
   scope.registerInstance(ClientMetadataFetcher, fetcher)
   scope.resolve(UiRendererRegistry).setDefault(new PreactRenderer())
-  registerUiControllers([TestTeamPages], { baseContainer: scope, expressProvider })
+  registerUiControllers([TestTeamPages, TestAppPages], { baseContainer: scope, expressProvider })
   registerMcpServers([OrdersServer, BillingServer], { baseContainer: scope, expressProvider })
 })
 
@@ -384,6 +396,12 @@ describe('MCP Teams flows', () => {
     )
     assert.equal(await ana.joinStatus(invitationToken), 'confirmed')
     assert.equal(await stranger.joinStatus(invitationToken), 'rejected')
+    const joined = await scope.resolve(McpTeamDirectory).byEmail('ana@acme.test')
+    assert.equal(
+      joined?.timeZone,
+      'America/Bogota',
+      'her browser’s time zone, kept until confirmed',
+    )
 
     const late = await admin.callTool('confirmTeammate', { code: strangerCode })
     assert.equal(late.isError, true, 'the invitation is used: the stranger cannot be confirmed')
@@ -480,6 +498,37 @@ describe('MCP Teams flows', () => {
     assert.ok(next?.startsWith(`${ORIGIN}/team/consent?request=${request}`), String(next))
   })
 
+  test('an app page signs a teammate in by itself: signInWithPasskey() with no request', async () => {
+    const browser = new Browser(ana.authenticator)
+    browser.timeZone = 'Europe/Madrid' // she is travelling
+    assert.equal(await browser.page('/app/me'), null, 'nobody is signed in on this browser yet')
+    assert.equal(await browser.signIn(), null, 'no request: nowhere to go, the page reloads itself')
+    assert.equal((await browser.page('/app/me')).email, 'ana@acme.test')
+    const directory = scope.resolve(McpTeamDirectory)
+    assert.equal(
+      (await directory.byEmail('ana@acme.test'))?.timeZone,
+      'Europe/Madrid',
+      'each sign-in brings the time zone of the browser she uses now',
+    )
+    browser.timeZone = 'Not/AZone'
+    await browser.signIn()
+    assert.equal((await directory.byEmail('ana@acme.test'))?.timeZone, 'Europe/Madrid')
+
+    // SensitivePageGuard on the app's page: the team pages' headers, actions only from the same site.
+    const page = await browser.fetch('/app/me')
+    assert.equal(page.headers.get('cache-control'), 'no-store')
+    assert.equal(
+      page.headers.get('content-security-policy'),
+      "frame-ancestors 'none'; base-uri 'none'",
+    )
+    assert.equal(page.headers.get('referrer-policy'), 'no-referrer')
+    const saved = await browser.post('/app/_action/save', {})
+    assert.equal(saved.status, 200)
+    assert.deepEqual(await saved.json(), { savedBy: 'ana@acme.test' })
+    const crossSite = await browser.post('/app/_action/save', {}, { crossSite: true })
+    assert.equal(crossSite.status, 403)
+  })
+
   test('“use another account” on the consent page signs out and keeps the request', async () => {
     const shared = new Browser(ana.authenticator)
     await shared.signIn()
@@ -547,7 +596,10 @@ describe('MCP Teams flows', () => {
     })
     assert.equal(approve.status, 403)
     const page = await ana.fetch('/team/error?error=no_access')
-    assert.equal(page.headers.get('content-security-policy'), "frame-ancestors 'none'")
+    assert.equal(
+      page.headers.get('content-security-policy'),
+      "frame-ancestors 'none'; base-uri 'none'",
+    )
     assert.equal(page.headers.get('cache-control'), 'no-store')
     assert.equal(page.headers.get('referrer-policy'), 'no-referrer')
   })
@@ -735,8 +787,33 @@ describe('MCP Teams flows', () => {
         ['ana@acme.test', null, { pedidos: 'editor' }],
       ],
     )
+    // The app's own code sees the same team through McpTeamDirectory.
+    const directory = scope.resolve(McpTeamDirectory)
+    const anaPerson = await directory.byEmail(' ANA@acme.test ')
+    assert.deepEqual(anaPerson && { ...anaPerson, id: undefined }, {
+      id: undefined,
+      email: 'ana@acme.test',
+      name: 'Ana',
+      roles: { pedidos: 'editor' },
+      timeZone: 'America/Bogota', // she signed in again from a browser in Bogotá
+    })
+    assert.deepEqual(await directory.byId(anaPerson!.id), anaPerson)
+    assert.deepEqual(
+      (await directory.list()).map((p) => [p.email, p.teamRole ?? null]),
+      [
+        ['olga@acme.test', 'owner'],
+        ['ana@acme.test', null],
+      ],
+    )
+
     const removed = await admin.callTool('removeTeammate', { email: 'ana@acme.test' })
     assert.ok(!removed.isError, JSON.stringify(removed))
+    assert.equal(await directory.byEmail('ana@acme.test'), undefined, 'only active members')
+    assert.equal(await directory.byId(anaPerson!.id), undefined)
+    assert.deepEqual(
+      (await directory.list()).map((p) => p.email),
+      ['olga@acme.test'],
+    )
     const res = await mcp(anaToken).request('tools/list')
     assert.equal(res.status, 401)
     assert.match(res.headers.get('www-authenticate')!, /Not a member of this team/)

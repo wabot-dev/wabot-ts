@@ -1,6 +1,6 @@
 ---
 name: wabot-agents
-description: Use when building dev-facing agents, asking an LLM for a typed/deterministic answer or yes/no, giving orders, or letting a mindset delegate to an agent — either autonomously via @mindset({ agents }) or from a tool — with controlled context and tool access. Covers @agent (incl. description), IAgent, AgentFactory, AgentSession (ask / confirm / order), typed structured output, AgentReply (answer / question / stopped), context attachments (attachChat / attachMessage — e.g. "should the bot respond?"), the shared @tools decorator, tool gating (allowTools / denyTools / exposeToMindsets / budget), and testing agents with createAgentHarness.
+description: Use when building dev-facing agents, asking an LLM for a typed/deterministic answer or yes/no, giving orders, or letting a mindset delegate to an agent — either autonomously via @mindset({ agents }) or from a tool — with controlled context and tool access. Covers @agent (incl. description), IAgent, AgentFactory, AgentSession (ask / confirm / order), typed structured output, AgentReply (answer / question / stopped) and the tools it called (reply.calls), running one tool from code as another identity (ToolInvoker), context attachments (attachChat / attachMessage — e.g. "should the bot respond?"), the shared @tools decorator, tool gating (allowTools / denyTools / exposeToMindsets / budget), and testing agents with createAgentHarness.
 ---
 
 # Agents & shared tools
@@ -111,6 +111,15 @@ The session is a **stateful, in-memory conversation**: each `ask` / `confirm` / 
 
 `ask` and `confirm` are happy-path sugar: they return the value directly and **throw `AgentPausedError`** if the reply was `question` or `stopped`. Use `order` when you want to branch on those cases.
 
+Every reply also carries `reply.calls`: the tools the agent called during that turn, in order — `{ tool, args, ok, result, error? }`. `result` is what the agent read back; `error` (failed calls only) is `{ message, code?, humanMessage?, issues? }`, the same error the agent read, never the internals. Use it to log what an agent did, or to check that it did not skip a step:
+
+```typescript
+const reply = await session.order(`Follow up with ${contact.name}`)
+for (const call of reply.calls) log.info(`${call.tool}: ${call.ok ? 'ok' : call.error?.message}`)
+```
+
+`ToolInvoker.invoke(name, args)` (outside an agent) reports the same: `{ isError, text, value?, structured?, error?, note? }`.
+
 ### Context attachments — "should the bot respond?"
 
 Attach conversations/data as **read-only material** the agent reasons about (never merged into its own turns):
@@ -189,6 +198,37 @@ export class EscalationTools {
 - **Tool gating** — `allowTools` / `denyTools` (by tool class or function name) + `forMindset()` (honors `exposeToMindsets: false`). A blocked call returns `TOOL_NOT_ALLOWED` to the model; the tool is unreachable.
 
 The builder also has `.denyTools([...])` and `.withContext(str)` (same as passing context to `.session()`).
+
+## Run a tool from code — `ToolInvoker`
+
+To run one tool outside a chat, an agent or a request — a workflow step, a scheduled job — build a `ToolInvoker` with the container the tool should resolve from. Register in that container whoever the tool acts as (`Auth`, `McpTeammate`, …), so the tool's own checks apply exactly as when a person calls it:
+
+```typescript
+import {
+  Container,
+  container,
+  DescriptionMetadataStore,
+  ToolInvoker,
+  ToolMetadataStore,
+} from '@wabot-dev/framework'
+
+const actor = container.createChildContainer()
+actor.register(Container, { useValue: actor })
+actor.registerInstance(Auth, botAuth) // whoever the tool acts as
+
+const invoker = new ToolInvoker(
+  [DealTools],
+  actor,
+  container.resolve(ToolMetadataStore),
+  container.resolve(DescriptionMetadataStore),
+  { allow: ['moveDeal'] }, // only what this step may run
+)
+const result = await invoker.invoke('moveDeal', { id, stage: 'won' })
+if (result.isError) throw new Error(result.error!.message)
+const deal = result.structured ?? result.value
+```
+
+`invoke` validates the arguments as the model's calls are validated and never throws for a failed call: `{ isError, text, value?, structured?, error?, note? }`. `structured` is the value checked against `returns`; `error` is `{ message, code?, humanMessage?, issues? }`. It does throw for a name not exposed in that invoker (check `invoker.has(name)`) and for a `ToolInterrupt`. MCP scopes are not checked on this path: read them with `getToolScopes` (`wabot-mcp`) and refuse before calling.
 
 ## Rules
 

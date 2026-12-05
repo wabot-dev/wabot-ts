@@ -53,11 +53,20 @@ export class McpTeamAuthorization implements IMcpAuthorization {
     const config = context.baseContainer.resolve(McpTeamConfig)
 
     const roles = new Map(Object.entries(options.roles).map(([name, perms]) => [name, [...perms]]))
+    const permissions = new Map(Object.entries(options.permissions ?? {}))
     const granted = new Set([...roles.values()].flat())
     for (const permission of granted) {
-      if (!context.scopes.includes(permission)) {
+      if (!context.scopes.includes(permission) && !permissions.has(permission)) {
         logger.warn(
-          `@mcpTeam on ${className}: no tool asks for the permission '${permission}' (typo?)`,
+          `@mcpTeam on ${className}: no tool asks for the permission '${permission}' (typo?). ` +
+            'If the app checks it itself with teammate.can(), declare it in permissions.',
+        )
+      }
+    }
+    for (const permission of permissions.keys()) {
+      if (!granted.has(permission)) {
+        logger.warn(
+          `@mcpTeam on ${className}: no role grants the permission '${permission}', so only the owner has it`,
         )
       }
     }
@@ -77,6 +86,7 @@ export class McpTeamAuthorization implements IMcpAuthorization {
       resource,
       sources: options.login.map((source) => source.name),
       roles,
+      permissions,
       scopes: context.scopes.filter((scope) => scope !== TEAM_MANAGE),
     }
     context.baseContainer.resolve(McpTeamRegistry).register(this.server)
@@ -170,6 +180,7 @@ export class McpTeamAuthorization implements IMcpAuthorization {
       teamRole: member.teamRole,
       permissions,
       attributes: member.attributes,
+      ...(member.timeZone ? { timeZone: member.timeZone } : {}),
     })
 
     container.register(McpTeammate, { useValue: teammate })

@@ -63,6 +63,41 @@ export interface IMcpUiToolMeta {
   visibility?: McpToolVisibility[]
 }
 
+/**
+ * Live views (a wabot extension, not part of MCP Apps): the view calls its
+ * tool again every few seconds and re-renders when the result changed. The
+ * timing goes in the tool's `_meta` and, with the tool name and arguments, in
+ * the `_meta` of each result of that tool.
+ */
+export const MCP_LIVE_META_KEY = 'dev.wabot/live'
+
+/** How often a live view asks again. */
+export interface IMcpLiveOptions {
+  /** Interval while things are changing, in ms (at least 1000). Default 2000. */
+  everyMs?: number
+  /** Interval once nothing changed for `slowAfterMs`, in ms (at least 1000). Default 10000. */
+  slowEveryMs?: number
+  /** Time without changes before slowing down, in ms. Default 5 minutes. */
+  slowAfterMs?: number
+  /** Failed calls in a row before the view stops asking. Default 5. */
+  maxFailures?: number
+}
+
+export type IMcpLiveTiming = Required<IMcpLiveOptions>
+
+/** What a live view needs to call its tool again. */
+export interface IMcpLiveConfig extends IMcpLiveTiming {
+  tool: string
+  arguments?: Record<string, unknown>
+}
+
+export const MCP_LIVE_DEFAULTS: IMcpLiveTiming = {
+  everyMs: 2_000,
+  slowEveryMs: 10_000,
+  slowAfterMs: 5 * 60_000,
+  maxFailures: 5,
+}
+
 export type McpDisplayMode = 'inline' | 'fullscreen' | 'pip'
 
 /** What the host tells a view about where and how it is shown. Every field is optional. */

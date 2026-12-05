@@ -1,6 +1,6 @@
 import { type IConstructor } from '@/core/generics'
 import { singleton } from '@/core/injection'
-import { type McpToolVisibility } from '../app/appProtocol'
+import { type IMcpLiveTiming, type McpToolVisibility } from '../app/appProtocol'
 import { type WidgetComponent } from '../app/widget'
 import {
   type IMcpPromptOptions,
@@ -35,6 +35,8 @@ export interface IMcpToolWidgetMetadata {
   functionName: string
   widget: WidgetComponent
   visibility?: McpToolVisibility[]
+  /** Set by `@mcpWidget(…, { live })`. */
+  live?: IMcpLiveTiming
 }
 
 function classHierarchy(ctor: Function): Function[] {

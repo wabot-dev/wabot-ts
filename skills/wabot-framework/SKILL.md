@@ -34,7 +34,7 @@ if (process.env.WABOT_BUNDLED !== '1') {
 | `@wabot-dev/framework`               | Everything that needs no third-party SDK: core, DI, validation, persistence, REST, MCP servers, sockets, async, auth, `@cmd` / `@socket` / `@whatsApp` / `@kapso` channels, voice |
 | `@wabot-dev/framework/testing`       | Harnesses, mocks, `LlmJudge` (see `wabot-testing`)                                                                                                                                |
 | `@wabot-dev/framework/ui`            | Views, islands, JSX runtime (see `wabot-ui`)                                                                                                                                      |
-| `@wabot-dev/framework/<integration>` | One per SDK-backed integration: `telegram`, `slack`, `hubspot`, `wasender`, `openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `xai`                                      |
+| `@wabot-dev/framework/<integration>` | One per SDK-backed integration: `telegram`, `slack`, `hubspot`, `wasender`, `smtp`, `openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `xai`                              |
 
 An integration's SDK is an optional dependency: the app installs it only if it uses that integration (`npm install grammy` for Telegram, `npm install @openrouter/sdk` for OpenRouter, …; the full table is in `wabot-chat`). Importing a subpath without its SDK fails at startup with `Cannot find package '<sdk>'`; setting a provider's API key without its SDK stops the runner with an error naming the package.
 
@@ -88,9 +88,10 @@ Load the skill that matches the task:
 | Let a team use the MCP servers from their own agents: invitations, passkeys, roles per server    | `wabot-mcp-teams`   |
 | Expose Socket.IO namespaces with custom realtime events                                          | `wabot-socket`      |
 | Server-render web pages, forms, and interactive islands                                          | `wabot-ui`          |
+| Send email (SMTP, a person's own mailbox, tests)                                                 | `wabot-email`       |
 | Background commands, cron schedules, DB transactions                                             | `wabot-async`       |
 | Protect endpoints/sockets with JWT or API key                                                    | `wabot-auth`        |
-| Logger, locking, errors, password hashing, randomness                                            | `wabot-ops`         |
+| Logger, locking, errors, password hashing, sealed secrets, randomness                            | `wabot-ops`         |
 | Write tests or evals (harnesses, mocks, LlmJudge)                                                | `wabot-testing`     |
 
 ## Hard rules

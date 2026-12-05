@@ -84,6 +84,26 @@ test('the agent can call real tools before answering', async () => {
   assert.deepEqual(toolCalls, ['add:2+3'])
 })
 
+test('a reply says which tools the agent called in that turn, and how each went', async () => {
+  const mock = new MockChatAdapter()
+    .callTool('add', { a: 2, b: 3 })
+    .callTool('add', { a: 'two' })
+    .callTool(ANSWER_TOOL_NAME, { urgent: true })
+    .reply('ok')
+  const session = makeSession(mock)
+  const reply = await session.order('add, then triage', TriageResult)
+  assert.equal(reply.type, 'answer')
+  assert.equal(reply.calls.length, 2, 'the final answer is not a call')
+  const [added, wrong] = reply.calls
+  assert.deepEqual(added, { tool: 'add', args: { a: 2, b: 3 }, ok: true, result: '5' })
+  assert.equal(wrong!.ok, false)
+  assert.equal(wrong!.error?.code, 'INVALID_ARGUMENTS')
+  assert.deepEqual(wrong!.error?.issues?.[0]?.path, 'a')
+
+  const next = await session.order('nothing to do')
+  assert.deepEqual(next.calls, [], 'each turn has its own calls')
+})
+
 test('order() surfaces a question when the model replies with prose despite a schema', async () => {
   const mock = new MockChatAdapter().reply('Which case are you referring to?')
   const session = makeSession(mock)

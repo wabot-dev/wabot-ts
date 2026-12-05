@@ -7,6 +7,15 @@ import {
 } from '@/core/validation'
 import { validateIsBoolean } from '@/core/validation/validators/is-boolean/validateIsBoolean'
 import { validateIsDate } from '@/core/validation/validators/is-date/validateIsDate'
+import { validateIsEmail } from '@/core/validation/validators/is-email/validateIsEmail'
+import { validateIsUrl } from '@/core/validation/validators/is-url/validateIsUrl'
+import { validateMatches } from '@/core/validation/validators/matches/validateMatches'
+import {
+  IValidateIsOneOfOptions,
+  validateIsOneOf,
+} from '@/core/validation/validators/is-one-of/validateIsOneOf'
+import { ValidationMetadataStore } from '@/core/validation/metadata/ValidationMetadataStore'
+import { container } from '@/core/injection'
 import { validateIsIn } from '@/core/validation/validators/is-in/validateIsIn'
 import { validateIsNotEmpty } from '@/core/validation/validators/is-not-empty/validateIsNotEmpty'
 import { validateIsNumber } from '@/core/validation/validators/is-number/validateIsNumber'
@@ -46,6 +55,20 @@ export function buildPropertySchema(
       schema.type = 'string'
       schema.format = 'date-time'
       typeAssigned = true
+    } else if (validator === validateIsEmail) {
+      schema.type = 'string'
+      schema.format = 'email'
+      typeAssigned = true
+    } else if (validator === validateIsUrl) {
+      schema.type = 'string'
+      schema.format = 'uri'
+      typeAssigned = true
+    } else if (validator === validateMatches) {
+      schema.type = 'string'
+      typeAssigned = true
+      const { pattern } = validatorOptions as { pattern: RegExp }
+      // JSON Schema patterns have no flags: one that changes the meaning stays server-side.
+      if (!/[ims]/.test(pattern.flags)) schema.pattern = pattern.source
     } else if (validator === validateArray) {
       schema.type = 'array'
       typeAssigned = true
@@ -76,6 +99,10 @@ export function buildPropertySchema(
         }
         schema.additionalProperties = false
       }
+    } else if (validator === validateIsOneOf) {
+      schema.type = 'object'
+      typeAssigned = true
+      schema.anyOf = oneOfSchemas(validatorOptions as IValidateIsOneOfOptions, deps)
     } else if (validator === validateIsRecord) {
       schema.type = 'object'
       typeAssigned = true
@@ -133,6 +160,38 @@ export function buildPropertySchema(
   return schema
 }
 
+/** The shapes whose schema is being built: one met again contains itself. */
+const building = new Set<Function>()
+
+/** One object per shape, each with the key fixed to its name: `anyOf` (OpenAI strict takes no `oneOf`). */
+function oneOfSchemas(
+  { key, variants }: IValidateIsOneOfOptions,
+  deps: IBuildSchemaDeps,
+): IToolParameterSchema[] {
+  const store = container.resolve(ValidationMetadataStore)
+  return Object.entries(variants).map(([kind, variant]) => {
+    if (building.has(variant)) {
+      throw new Error(
+        `${variant.name} contains itself through @isOneOf: a shape cannot contain its own class`,
+      )
+    }
+    building.add(variant)
+    let built: ReturnType<typeof buildModelSchema>
+    try {
+      built = buildModelSchema(store.getModelValidatorsInfo(variant), deps)
+    } finally {
+      building.delete(variant)
+    }
+    const { [key]: _declared, ...fields } = built.properties
+    return {
+      type: 'object',
+      properties: { [key]: { type: 'string', enum: [kind] }, ...fields },
+      required: [key, ...built.required.filter((name) => name !== key)],
+      additionalProperties: false,
+    }
+  })
+}
+
 export function buildModelSchema(
   modelInfo: IModelValidatorsInfo<any>,
   deps: IBuildSchemaDeps,
@@ -147,10 +206,27 @@ export function buildModelSchema(
     const propInfo = modelInfo.properties[propertyName]
     if (!propInfo) continue
     const desc = descByName.get(propertyName)?.description
-    const schema = buildPropertySchema(propInfo.validators ?? [], desc, deps)
-    properties[propertyName] = schema
+    properties[propertyName] = withDefault(
+      buildPropertySchema(propInfo.validators ?? [], desc, deps),
+      propInfo.default,
+    )
     if (!propInfo.isOptional) required.push(propertyName)
   }
 
   return { properties, required }
+}
+
+/**
+ * A property's schema with its field initializer as `default`, so the model
+ * (and a form) knows what leaving it out means. Blank values (`''`, `[]`,
+ * `null`) say nothing worth showing and are left out.
+ */
+export function withDefault(schema: IToolParameterSchema, value: unknown): IToolParameterSchema {
+  const blank =
+    value === undefined ||
+    value === null ||
+    value === '' ||
+    (Array.isArray(value) && value.length === 0)
+  if (!blank) schema.default = value instanceof Date ? value.toISOString() : value
+  return schema
 }

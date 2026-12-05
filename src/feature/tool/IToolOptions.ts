@@ -1,3 +1,4 @@
+import { type DependencyContainer } from '@/core/injection'
 import { type IConstructor } from '@/core/generics'
 
 /** An icon clients may show next to a tool (MCP `icons`). */
@@ -27,8 +28,15 @@ export interface IToolHints {
 }
 
 export interface IToolOptions extends IToolHints {
-  /** Human-readable name shown by clients. */
-  title?: string
+  /**
+   * What people see as the tool's name in the client (claude.ai shows it on
+   * every call), in their language. The tool's `name` (the method name) is
+   * the identifier the model calls and never changes; the description is for
+   * the model. A function is called when the tools are listed, with the
+   * container: a title that depends on configuration, such as the app's
+   * language.
+   */
+  title?: string | ((container: DependencyContainer) => string)
   /**
    * Model class describing what the tool returns — `[Model]` for an array.
    * Its validators become the tool's output schema, the returned value is

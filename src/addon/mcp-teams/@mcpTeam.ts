@@ -4,6 +4,7 @@ import { McpAuthorizationStore } from '@/feature/mcp'
 import { McpTeamAdminTools } from './admin/McpTeamAdminTools'
 import { type IMcpTeamOptions } from './IMcpTeamOptions'
 import { McpTeamAuthorization } from './McpTeamAuthorization'
+import { TEAM_MANAGE } from './McpTeammate'
 
 const RESERVED_ROLES = new Set(['owner', 'admin'])
 const ROLE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
@@ -31,6 +32,18 @@ function validate(target: IConstructor<any>, options: IMcpTeamOptions): void {
     }
     if (!Array.isArray(permissions) || permissions.some((p) => typeof p !== 'string' || !p)) {
       throw new Error(`${where}: the role '${name}' needs a list of permission names`)
+    }
+  }
+  for (const [permission, allows] of Object.entries(options.permissions ?? {})) {
+    if (permission === TEAM_MANAGE) {
+      throw new Error(
+        `${where}: '${TEAM_MANAGE}' is the team's own permission; choose another name`,
+      )
+    }
+    if (typeof allows !== 'string' || !allows.trim()) {
+      throw new Error(
+        `${where}: say what the permission '${permission}' allows (permissions: { '${permission}': 'Sees …' })`,
+      )
     }
   }
 }

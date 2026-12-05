@@ -1,5 +1,10 @@
 import { container } from '@/core/injection'
-import { type McpToolVisibility } from '../app/appProtocol'
+import {
+  type IMcpLiveOptions,
+  type IMcpLiveTiming,
+  MCP_LIVE_DEFAULTS,
+  type McpToolVisibility,
+} from '../app/appProtocol'
 import { isWidget, type WidgetComponent } from '../app/widget'
 import { McpServerMetadataStore } from './McpServerMetadataStore'
 
@@ -11,6 +16,28 @@ export interface IMcpWidgetToolOptions {
    * app-only tools.
    */
   visibility?: McpToolVisibility[]
+  /**
+   * Keep the open view current: it calls this tool again (same arguments)
+   * every few seconds and re-renders when the result changed — fast while
+   * things change, slower after a quiet while, paused while the page is
+   * hidden. The tool must be `@toolOptions({ readOnly: true })`. Use it on
+   * the one tool that shows a thing, so the copy the person keeps open
+   * follows the changes other tools make.
+   */
+  live?: boolean | IMcpLiveOptions
+}
+
+function liveTiming(where: string, live: boolean | IMcpLiveOptions | undefined) {
+  if (!live) return undefined
+  const timing: IMcpLiveTiming = { ...MCP_LIVE_DEFAULTS, ...(live === true ? {} : live) }
+  for (const key of ['everyMs', 'slowEveryMs'] as const) {
+    if (!(timing[key] >= 1_000)) {
+      throw new Error(
+        `${where}: live.${key} must be at least 1000 ms — every call goes through the host`,
+      )
+    }
+  }
+  return timing
 }
 
 /**
@@ -34,11 +61,18 @@ export function mcpWidget(widget: WidgetComponent, options: IMcpWidgetToolOption
         `@mcpWidget on ${target.constructor.name}.${propertyKey.toString()}: expected the default export of a *.widget.tsx file (defineWidget)`,
       )
     }
+    const where = `@mcpWidget on ${target.constructor.name}.${propertyKey.toString()}`
+    if (options.live && options.visibility && !options.visibility.includes('app')) {
+      throw new Error(
+        `${where}: a live view calls the tool itself, so visibility must include 'app'`,
+      )
+    }
     container.resolve(McpServerMetadataStore).saveToolWidget({
       toolConstructor: target.constructor,
       functionName: propertyKey.toString(),
       widget,
       visibility: options.visibility,
+      live: liveTiming(where, options.live),
     })
   }
 }

@@ -34,6 +34,11 @@ export class ToolMetadataStore {
     classOptions.set(functionName, { ...classOptions.get(functionName), ...options })
   }
 
+  /** What `@toolOptions` declared for one tool function, if anything. */
+  public getToolOptions(toolCtor: Function, functionName: string): IToolOptions | undefined {
+    return this.toolOptions.get(toolCtor)?.get(functionName)
+  }
+
   /** The model a tool declared with `@toolOptions({ returns })`, with its validators. */
   private returnsInfo(options: IToolOptions | undefined) {
     if (!options?.returns) return undefined
@@ -83,6 +88,7 @@ export class ToolMetadataStore {
 
         const argsValidators = functionArgsModelValidatorsInfo?.properties ?? {}
 
+        const where = `${toolCtor.name}.${x.propertyName}(${functionArgsModel?.name ?? ''})`
         const argsDescriptionsWithTypes = argsDescriptions.map((argDescription) => {
           const argValidator = argsValidators[argDescription.propertyName]
           const typeValidator = argValidator?.validators?.find((x) => x.typeDescriptor)
@@ -90,15 +96,22 @@ export class ToolMetadataStore {
 
           if (!typeDescriptor) {
             throw new Error(
-              `the property '${argDescription.constructor.name}.${argDescription.propertyName}' should have a type validator`,
+              `${where}: the property '${argDescription.propertyName}' needs a type validator ` +
+                '(@isString, @isNumber, @isBoolean, @isDate, @isIn, @isModel, @isArray…)',
             )
           }
 
           return { ...argDescription, typeDescriptor }
         })
 
-        if (argsDescriptions.length !== Object.keys(argsValidators).length) {
-          throw new Error(`the model '${toolCtor.name}' have properties without descriptions`)
+        const described = new Set(argsDescriptions.map((d) => d.propertyName))
+        const undescribed = Object.keys(argsValidators).filter((name) => !described.has(name))
+        if (undescribed.length > 0) {
+          throw new Error(
+            `${where}: ${undescribed.map((name) => `'${name}'`).join(', ')} ` +
+              `${undescribed.length > 1 ? 'have' : 'has'} validators but no @description: ` +
+              'the model reads it to know what to pass',
+          )
         }
 
         return {

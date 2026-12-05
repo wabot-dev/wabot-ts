@@ -38,6 +38,7 @@ import {
 } from '@/feature/mcp'
 
 import { ITestJwtOptions, setupTestJwt, TestJwt } from './auth'
+import { registerTestDefaults } from './testDefaults'
 
 export interface IMcpHarnessOptions {
   /** `@mcpServer` classes to mount. */
@@ -607,6 +608,7 @@ export class McpHarness extends McpTestClient {
   private constructor(options: IMcpHarnessOptions) {
     const child = container.createChildContainer()
     child.register(Container, { useValue: child })
+    registerTestDefaults(child)
     const first = options.servers[0]
     if (!first) {
       throw new Error('McpHarness: pass at least one @mcpServer class')

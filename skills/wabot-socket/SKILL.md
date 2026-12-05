@@ -52,7 +52,7 @@ export class ChatSocketController {
 - `@onSocketEvent('join')` registers a listener. Method signature: `(req, socket?)`. If the first arg type is `Socket`, no body validation is done. Otherwise the body is validated against that DTO class. A `connection` event handler runs once when the socket connects.
 - `@handshakeMiddlewares([Mw, ...])` runs the middlewares during the Socket.IO `use(...)` phase, before `connection`. Throw a `CustomError` to refuse the handshake.
 
-If the client uses `socket.emit('join', payload, ack)` the return value of the handler is passed to `ack`. Throwing produces `ack({ error: ... })`.
+If the client uses `socket.emit('join', payload, ack)` the return value of the handler is passed to `ack`. Throwing produces `ack({ error: ... })`. In production only a 4xx `CustomError` shows its message there and in a refused handshake; anything else shows `Internal error` (plus its `humanMessage`) and never the stack (see `CustomError` in `wabot-ops`).
 
 ## Boot
 

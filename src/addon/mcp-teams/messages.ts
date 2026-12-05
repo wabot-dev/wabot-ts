@@ -16,8 +16,23 @@ export interface IMcpTeamRoleOnServer {
  * answer to the pages' islands). Tool results and descriptions are for the
  * model and stay in English: it answers in the person's language anyway.
  */
+/** The administration tools the framework adds to every `@mcpTeam` server. */
+export type McpTeamAdminTool =
+  | 'inviteTeammate'
+  | 'confirmTeammate'
+  | 'listTeammates'
+  | 'listInvitations'
+  | 'revokeInvitation'
+  | 'setRole'
+  | 'revokeAccess'
+  | 'removeTeammate'
+  | 'setTeamRole'
+  | 'listRoles'
+
 export interface IMcpTeamMessages {
   errors: Record<McpTeamErrorCode, string>
+  /** What people see as each administration tool's name in their agent. */
+  titles: Record<McpTeamAdminTool, string>
   confirm: {
     /** Ends every confirmation: clients name the buttons, so it says what they do. */
     hint: string
@@ -54,6 +69,18 @@ function list(items: string[], locale: McpTeamLanguage): string {
 }
 
 const en: IMcpTeamMessages = {
+  titles: {
+    inviteTeammate: 'Invite a teammate',
+    confirmTeammate: 'Confirm a teammate',
+    listTeammates: 'List teammates',
+    listInvitations: 'List invitations',
+    revokeInvitation: 'Revoke an invitation',
+    setRole: 'Set a role',
+    revokeAccess: 'Revoke access',
+    removeTeammate: 'Remove a teammate',
+    setTeamRole: 'Set a team role',
+    listRoles: 'List roles',
+  },
   errors: {
     invalid_request: 'The request is not valid. Start again from your agent.',
     invalid_client: 'The app asking for access is not registered or could not be verified.',
@@ -102,6 +129,18 @@ const en: IMcpTeamMessages = {
 }
 
 const es: IMcpTeamMessages = {
+  titles: {
+    inviteTeammate: 'Invitar al equipo',
+    confirmTeammate: 'Confirmar un registro',
+    listTeammates: 'Ver el equipo',
+    listInvitations: 'Ver las invitaciones',
+    revokeInvitation: 'Revocar una invitación',
+    setRole: 'Asignar un rol',
+    revokeAccess: 'Quitar el acceso',
+    removeTeammate: 'Sacar del equipo',
+    setTeamRole: 'Cambiar el rol en el equipo',
+    listRoles: 'Ver los roles',
+  },
   errors: {
     invalid_request: 'La solicitud no es válida. Vuelve a empezar desde tu agente.',
     invalid_client: 'La aplicación que pide acceso no está registrada o no se pudo verificar.',

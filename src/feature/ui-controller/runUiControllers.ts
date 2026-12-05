@@ -1,4 +1,5 @@
-import { CustomError, errorToPlainObject } from '@/core/error'
+import { CustomError } from '@/core/error'
+import { clientError, isProduction } from '@/core/error/clientError'
 import { IConstructor } from '@/core/generics'
 import { container, Container, DependencyContainer } from '@/core/injection'
 import { Logger } from '@/core/logger'
@@ -11,6 +12,8 @@ import path from 'node:path'
 import { getCssAsset } from '@/ui/cssRegistry'
 import { UiControllerMetadataStore } from './metadata'
 import type { IControllerHead } from './metadata/IUiControllerConfig'
+import { contentSecurityPolicy } from './document/contentSecurityPolicy'
+import { collectPageHead, type IHeadMeta, type IPageHead, mergeMeta } from './document/pageHead'
 import type { IViewConfig } from './metadata/IViewConfig'
 import { IRenderedIsland, UiRendererRegistry } from './renderer'
 import { isRedirect, renderDocument, escapeHtml } from './document'
@@ -36,6 +39,8 @@ export interface IPageAssets {
 
 /** Header the client nav runtime sends to request a fragment instead of a full document. */
 const NAV_HEADER = 'X-Wabot-Nav'
+/** Must match `navRuntime.ts`. */
+const APP_BOOTSTRAP_ID = 'wabot-app'
 
 /** Canonical form of a route path: leading slash, no trailing slash (except root). */
 function normalizeRoutePath(routePath: string): string {
@@ -76,6 +81,7 @@ function buildFullDocument(
   appRoutes: string[],
   rendered: any,
   assets: IPageAssets,
+  head: ReturnType<typeof pageHeadOf>,
 ): string {
   const styles = [...(rendered.styles ?? []), ...(assets.styles ?? [])]
   const scripts = [...(assets.scripts ?? [])]
@@ -86,8 +92,9 @@ function buildFullDocument(
     headHtml = (headHtml ?? '') + `<style>${rendered.moduleCss}</style>`
   }
   if (view.controller.app === true && assets.navScript) {
-    // `<` escaped so a route string can never break out of the inline script.
-    const bootstrap = `<script>window.__wabotApp=${JSON.stringify({
+    // Data, not code: a JSON block runs nothing, so a page with a CSP needs no
+    // inline script. `<` escaped so a route can never close the element.
+    const bootstrap = `<script type="application/json" id="${APP_BOOTSTRAP_ID}">${JSON.stringify({
       routes: appRoutes,
     }).replace(/</g, '\\u003c')}</script>`
     headHtml = (headHtml ?? '') + bootstrap
@@ -95,8 +102,9 @@ function buildFullDocument(
   }
   return renderDocument({
     bodyHtml: rendered.html,
-    title: view.config?.title,
-    meta: view.config?.meta,
+    title: head.title,
+    metaTags: head.meta,
+    lang: head.lang,
     // Controller stylesheets (e.g. a cacheable design system) first, then the
     // per-page island/module CSS so it can layer on top.
     styles: [...(view.controller.head?.stylesheets ?? []), ...styles],
@@ -107,13 +115,42 @@ function buildFullDocument(
   })
 }
 
+/**
+ * The head of one page: what the view's `<Head>` declared over what its
+ * decorators did (`@view({ title, meta, lang })`, then `@uiController({ lang })`).
+ */
+function pageHeadOf(
+  view: any,
+  declared: IPageHead,
+): Required<Omit<IPageHead, 'title'>> & {
+  title?: string
+} {
+  const configured: IHeadMeta[] = Object.entries(
+    (view.config?.meta ?? {}) as Record<string, string>,
+  ).map(([name, content]) => ({ name, content }))
+  return {
+    title: declared.title ?? view.config?.title,
+    lang: declared.lang ?? view.config?.lang ?? view.controller.lang ?? 'en',
+    meta: mergeMeta(configured, declared.meta ?? []),
+  }
+}
+
 /** Serialize the boosted-navigation JSON fragment (view body only, no shell). */
-function buildFragmentPayload(view: any, rendered: any, assets: IPageAssets): string {
+function buildFragmentPayload(
+  view: any,
+  rendered: any,
+  assets: IPageAssets,
+  head: ReturnType<typeof pageHeadOf>,
+): string {
   const styles = [...(rendered.styles ?? []), ...(assets.styles ?? [])]
+  // The browser updates `name=` tags on navigation; `property=` ones are for
+  // whoever fetches the full document (link previews).
+  const named = head.meta.flatMap((tag) => ('name' in tag ? [[tag.name, tag.content]] : []))
   return JSON.stringify({
     html: rendered.html,
-    title: view.config?.title ?? null,
-    meta: view.config?.meta ?? null,
+    title: head.title ?? null,
+    meta: named.length ? Object.fromEntries(named) : null,
+    lang: head.lang,
     scripts: assets.scripts ?? [],
     styles,
     maxAge: view.config?.swr?.maxAge ?? 0,
@@ -185,7 +222,7 @@ export function registerUiControllers(
   const rendererRegistry = baseContainer.resolve(UiRendererRegistry)
   const staticCache = baseContainer.resolve(StaticPageCache)
   const expressApp = expressProvider.getExpress()
-  const dev = process.env.NODE_ENV !== 'production'
+  const dev = !isProduction()
 
   // Non-parameterized static routes are pre-rendered once after registration.
   const staticPrewarm: Array<() => Promise<void>> = []
@@ -218,6 +255,11 @@ export function registerUiControllers(
         ...view.middlewares.map((m) => m.middlewareConstructor),
       ]
       const staticCfg = normalizeStatic(view.config?.static)
+      const cspLayers = [view.controller.csp, view.config?.csp]
+      const csp = contentSecurityPolicy(cspLayers)
+      // The live-reload client (dev server only) is an inline script reaching
+      // another port: allowed only while it is on the page.
+      const cspWithLiveReload = contentSecurityPolicy(cspLayers, { dev: true })
       logger.info(`view  GET  ${route}${staticCfg ? '  (static)' : ''}`)
 
       // A parameterized view under boosted nav needs an swr.version(params) so
@@ -256,16 +298,19 @@ export function registerUiControllers(
         }
         // Full loads render inside the controller's layout (the persistent shell);
         // boosted-nav fragments render just the view (the outlet body).
-        const rendered = await rendererRegistry.get().renderToString(result, {
-          dev,
-          layout: softNav ? undefined : view.controller.layout,
-        })
+        const { result: rendered, head: declared } = await collectPageHead(() =>
+          rendererRegistry.get().renderToString(result, {
+            dev,
+            layout: softNav ? undefined : view.controller.layout,
+          }),
+        )
+        const head = pageHeadOf(view, declared)
         const assets = options.pageAssets?.(rendered.islands) ?? {}
         if (softNav) {
-          const body = buildFragmentPayload(view, rendered, assets)
+          const body = buildFragmentPayload(view, rendered, assets, head)
           return { contentType: 'application/json', body, etag: etagFor(body) }
         }
-        const body = buildFullDocument(view, appRoutes, rendered, assets)
+        const body = buildFullDocument(view, appRoutes, rendered, assets, head)
         return { contentType: 'text/html', body, etag: etagFor(body) }
       }
 
@@ -373,6 +418,11 @@ export function registerUiControllers(
 
       expressApp.get(route, json(), urlencoded({ extended: true }), async (req, res) => {
         const requestContainer = newRequestContainer(baseContainer, req, res)
+        if (csp) {
+          const liveReload = !!options.pageAssets?.([])?.bodyEndHtml
+          res.setHeader('Content-Security-Policy', liveReload ? cspWithLiveReload! : csp)
+          res.setHeader('X-Content-Type-Options', 'nosniff')
+        }
         try {
           // Static, public routes: served from the shared cache, skipping
           // middleware, the handler and SSR.
@@ -456,7 +506,7 @@ export function registerUiControllers(
           }
           res.status(200).json(removeCircular(result ?? null))
         } catch (err) {
-          sendJsonError(res, err, logger, `POST ${route}`)
+          sendJsonError(res, err, logger, `POST ${route}`, dev)
         } finally {
           requestContainer.dispose()
         }
@@ -545,28 +595,28 @@ function sendHtmlError(
 ): void {
   logger.error(`${label} failed`, err)
   if (res.headersSent) return
-  const status = err instanceof Error ? (errorToPlainObject(err).httpCode ?? 500) : 500
-  const message = err instanceof Error ? err.message : 'Unknown error'
-  const detail =
-    dev && err instanceof Error && err.stack ? `<pre>${escapeHtml(err.stack)}</pre>` : ''
+  const { status, error } = clientError(err, !dev)
+  // A person reads this page: the message written for people, when there is one.
+  const shown = typeof error.humanMessage === 'string' ? error.humanMessage : error.message
+  const detail = typeof error.stack === 'string' ? `<pre>${escapeHtml(error.stack)}</pre>` : ''
   const html = renderDocument({
     title: `Error ${status}`,
-    bodyHtml: `<main><h1>Error ${status}</h1><p>${escapeHtml(message)}</p>${detail}</main>`,
+    bodyHtml: `<main><h1>Error ${status}</h1><p>${escapeHtml(shown)}</p>${detail}</main>`,
   })
   res.status(status).type('html').send(html)
 }
 
-function sendJsonError(res: Response, err: unknown, logger: Logger, label: string): void {
+function sendJsonError(
+  res: Response,
+  err: unknown,
+  logger: Logger,
+  label: string,
+  dev: boolean,
+): void {
   logger.error(`${label} failed`, err)
   if (res.headersSent) return
-  if (err instanceof Error) {
-    const { name: _name, stack, httpCode, ...info } = errorToPlainObject(err)
-    res
-      .status(httpCode ?? 500)
-      .json(removeCircular({ error: { message: err.message, stack, ...info } }))
-  } else {
-    res.status(500).json({ error: { message: 'Unknown error' } })
-  }
+  const { status, error } = clientError(err, !dev)
+  res.status(status).json(removeCircular({ error }))
 }
 
 function removeCircular(obj: any, seen = new WeakSet()): any {

@@ -5,6 +5,12 @@ export interface IToolParameterSchema {
   description?: string
   enum?: (string | number | boolean | null)[]
   format?: string
+  /** A regular expression the string must match (`@matches`). */
+  pattern?: string
+  /** The field initializer's value: what the field takes when left out. */
+  default?: unknown
+  /** One of these shapes (`@isOneOf`): an object per kind, told apart by a discriminator. */
+  anyOf?: IToolParameterSchema[]
   minimum?: number
   maximum?: number
   minLength?: number

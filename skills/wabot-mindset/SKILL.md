@@ -130,7 +130,8 @@ Return types:
 - Strings/numbers/booleans → sent verbatim to the LLM.
 - Objects/arrays → JSON-stringified.
 - `Response` objects → status + parsed body included.
-- Thrown errors → captured and turned into an error string the LLM can read; the bot keeps running.
+- `withNote(value, note)` → the value as above, then the note: something the LLM must know about this result (`'The customer already received the receipt by email.'`).
+- Thrown errors → captured and turned into an error string the LLM can read; the bot keeps running. The LLM reads the message of a 4xx `CustomError` only, in development and production alike; anything else arrives as `Internal error` (plus its `humanMessage`) and the whole error goes to the log, so the bot can never repeat a database error to a customer (see `CustomError` in `wabot-ops`).
 
 `@toolOptions({ ... })` next to `@description` adds optional facts about one tool function:
 

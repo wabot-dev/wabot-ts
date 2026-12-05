@@ -1,4 +1,5 @@
 import { escapeAttr, escapeHtml } from './escape'
+import type { IHeadMeta } from './pageHead'
 
 export interface IDocumentOptions {
   /** Server-rendered HTML placed inside <body>. */
@@ -7,6 +8,8 @@ export interface IDocumentOptions {
   title?: string
   /** <meta name=.. content=..> tags. */
   meta?: Record<string, string>
+  /** More <meta> tags, `name=` or `property=` (Open Graph), after `meta`. */
+  metaTags?: IHeadMeta[]
   /** Stylesheet hrefs rendered as <link rel="stylesheet">. */
   styles?: string[]
   /** Extra <link> tags (preload/preconnect/…) as attribute maps. `true` => bare attribute. */
@@ -30,6 +33,7 @@ export function renderDocument(options: IDocumentOptions): string {
     bodyHtml,
     title,
     meta = {},
+    metaTags: extraMeta = [],
     styles = [],
     links = [],
     scripts = [],
@@ -41,6 +45,13 @@ export function renderDocument(options: IDocumentOptions): string {
   const titleTag = title ? `<title>${escapeHtml(title)}</title>` : ''
   const metaTags = Object.entries(meta)
     .map(([name, content]) => `<meta name="${escapeAttr(name)}" content="${escapeAttr(content)}">`)
+    .concat(
+      extraMeta.map((tag) =>
+        'property' in tag
+          ? `<meta property="${escapeAttr(tag.property)}" content="${escapeAttr(tag.content)}">`
+          : `<meta name="${escapeAttr(tag.name)}" content="${escapeAttr(tag.content)}">`,
+      ),
+    )
     .join('')
   // Preload/preconnect first so the browser starts fetching those before CSS.
   const linkTags = links.map((attrs) => `<link ${renderAttrs(attrs)}>`).join('')

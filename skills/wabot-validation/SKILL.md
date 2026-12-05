@@ -1,6 +1,6 @@
 ---
 name: wabot-validation
-description: Use when defining request DTOs, mindset module argument classes, or any class that must be validated and transformed by Wabot — including REST/socket inputs and tool function parameters. Covers the validator decorators (@isString, @isNumber, @isBoolean, @isDate, @isIn, @isNotEmpty, @isPresent, @isRecord, @isOptional, @isModel, @isArray, @min, @max), @description, validateAndTransform, and Mapper.
+description: Use when defining request DTOs, mindset module argument classes, or any class that must be validated and transformed by Wabot — including REST/socket inputs and tool function parameters. Covers the validator decorators (@isString, @isNumber, @isBoolean, @isDate, @isIn, @isEmail, @isUrl, @matches, @isNotEmpty, @isPresent, @isRecord, @isOptional, @isModel, @isArray, @isOneOf for discriminated unions, @min, @max), lists of models, field defaults (optional fields), args classes that extend others, @description, validateAndTransform, and Mapper.
 ---
 
 # Validation, description, mapping
@@ -21,18 +21,24 @@ All decorators are exported from `@wabot-dev/framework`. Apply them to public cl
 | `@isString()`                          | Value must be `string`                                                                                               |
 | `@isNumber()`                          | Value must be `number`                                                                                               |
 | `@isBoolean()`                         | Value must be `boolean`                                                                                              |
-| `@isDate()`                            | A `Date`, an ISO 8601 string or epoch ms; the field gets a `Date`                                                    |
-| `@isIn([...values])`                   | Value must be one of the listed literals                                                                             |
+| `@isDate()`                            | An instant: a `Date`, an ISO 8601 string or epoch ms; the field gets a `Date` (see below)                            |
+| `@isIn([...values])`                   | Value must be one of the listed literals; when they share one type, that is the field's type too                     |
+| `@isEmail()`                           | An email address; a string type by itself (`format: email`)                                                          |
+| `@isUrl({ protocols? })`               | An absolute URL, `https`/`http` unless `protocols` says otherwise; a string type by itself (`format: uri`)           |
+| `@matches(regex, message?)`            | A string matching `regex`; `message` is what the sender reads when it does not (`pattern` in JSON Schema)            |
 | `@isNotEmpty()`                        | String must be non-empty after trim                                                                                  |
 | `@isPresent()`                         | Field must be present (not `undefined`)                                                                              |
 | `@isRecord(keyType, valueType)`        | Plain object with typed keys/values; `keyType: 'number' \| 'string'`, `valueType: 'number' \| 'string' \| 'boolean'` |
 | `@isOptional()`                        | Skip remaining validators when the value is null/undefined                                                           |
 | `@isModel(OtherClass)`                 | Nested model validated against `OtherClass`                                                                          |
-| `@isArray({ minLength?, maxLength? })` | Field must be an array                                                                                               |
+| `@isArray({ minLength?, maxLength? })` | Field must be an array; the validators below it apply to each item                                                   |
+| `@isOneOf(key, { kind: Class, … })`    | One of several shapes, told apart by `key` (see below)                                                               |
 | `@min(n)`                              | Numeric / length minimum                                                                                             |
 | `@max(n)`                              | Numeric / length maximum                                                                                             |
 
 Validators chain top-to-bottom. Put `@isOptional()` **above** the type validator if the field is optional.
+
+`@isDate()` takes **instants**. Any offset names the same instant (`2026-12-05T20:00Z` = `2026-12-05T15:00-05:00`), so the offset never matters. A value without an offset is still accepted. A time like `2026-12-05T15:00` is read in the server's time zone, and a day alone like `2026-12-31` as midnight UTC. Either way the field is logged once with a `wabot:validation` warning, because the instant depends on where the app runs. When you see it, have the sender (an agent, a client) include the offset. If the field was never an instant (an expected close date, a birthday), make it a calendar day, a `YYYY-MM-DD` string: the same day for everyone.
 
 ```typescript
 import {
@@ -64,7 +70,50 @@ export class ListGamesRequest {
 }
 ```
 
-The `default` value on the field becomes the value when the input is missing and the field is optional.
+A field with an initializer (`limit: number = 5`) is optional: when the input leaves it out (or sends `null`), it takes that value. Schemas list it as not required, with its `default`. A value that is given is still validated. `@isOptional()` is for a field that may be absent with no value at all.
+
+### Lists and nested models
+
+The validators below `@isArray()` apply to each item, so a list of models is `@isArray()` with `@isModel(Class)` under it:
+
+```typescript
+export class PipelineDto {
+  @isString() @description('Stage') stage!: string
+
+  @isArray()
+  @isModel(DealDto)
+  @description('The deals in this stage')
+  deals!: DealDto[]
+}
+```
+
+### One of several shapes — `@isOneOf`
+
+For a value that can take several shapes, each with its own fields, use one class per shape. A key tells them apart (a discriminated union):
+
+```typescript
+class HeadingBlock {
+  @isString() @description('The title') text!: string
+}
+
+class ImageBlock {
+  @isUrl() @description('Image URL') src!: string
+  @isOptional() @isString() @description('Alternative text') alt?: string
+}
+
+export class EmailArgs {
+  @isArray()
+  @isOneOf('type', { heading: HeadingBlock, image: ImageBlock })
+  @description('The blocks, in order')
+  blocks!: (HeadingBlock | ImageBlock)[]
+}
+```
+
+`{ type: 'image', src: '…' }` comes back as an `ImageBlock` with `type` set, so check it with `block instanceof ImageBlock` or by `block.type`. An unknown `type` is refused at `blocks[1].type`, a missing field at `blocks[0].text`, and fields of another shape are not kept. In JSON Schema it is `anyOf`, one object per shape with `type` fixed to its name. The shape classes need not declare the key. A shape cannot contain itself (a column with blocks inside): a model cannot refer to its own class.
+
+### Args that extend other args
+
+`UpdateContactArgs extends CreateContactArgs` inherits the parent's validators and descriptions. A property declared again in the subclass replaces the parent's, validators and description together, so declare it whole: `@isOptional() @isString() @description('New name') declare name: string`.
 
 ## `@description`
 
@@ -73,7 +122,7 @@ The `default` value on the field becomes the value when the input is missing and
 1. On a request-class field: it becomes the LLM-facing parameter description for mindset tool functions.
 2. On a `@tools()` (formerly `@mindsetModule()`) method: it becomes the tool's description (without it the function is not exposed as a tool).
 
-Mindset module functions **must** have a single request-object parameter (or no parameter), and every property of that request class must have both a type validator (e.g. `@isString()`) and a `@description(...)`. The framework throws at boot otherwise.
+Mindset module functions **must** have a single request-object parameter (or no parameter), and every property of that request class must have both a type validator (e.g. `@isString()`, or `@isIn`, `@isEmail`, `@isUrl`, `@matches` alone) and a `@description(...)`. The framework throws at boot otherwise, naming the tool, method, args class and property (`ContactTools.updateContact(UpdateContactArgs): 'phone' has validators but no @description`).
 
 ## `validateAndTransform`
 
@@ -138,7 +187,8 @@ The values come from the entity's stored data, but TypeScript checks the call ag
 
 - Every public DTO/Request field needs at least one type validator. Without it, the framework can't introspect the type at runtime (TypeScript types are erased).
 - Always pair `@description` with a type validator on mindset module request fields.
-- Prefer field defaults over `@isOptional()` when you have a sensible default; reserve `@isOptional()` for fields that may genuinely be absent.
+- Prefer field defaults over `@isOptional()` when you have a sensible default: the field is optional and takes it. Reserve `@isOptional()` for fields that may genuinely be absent.
+- A type used only in a decorated property's type annotation (an interface, a type alias) is imported with `import type`. With `isolatedModules` and decorator metadata, a plain import of a type fails with TS1272.
 - Don't subclass `RestRequest` unless you want the raw Express `Request` injected into the endpoint — see `wabot-rest`.
 
 ## Testing

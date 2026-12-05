@@ -192,7 +192,7 @@ test.describe('boosted navigation', () => {
   test('el bootstrap embebe las rutas declaradas del controller (no un scope amplio)', async () => {
     const res = await fetch(`${baseUrl}/multi`)
     const html = await res.text()
-    const match = html.match(/window\.__wabotApp=(\{.*?\})<\/script>/)
+    const match = html.match(/<script type="application\/json" id="wabot-app">(\{.*?\})<\/script>/)
     assert.ok(match, 'debe inyectar el bootstrap de navegación')
     const app = JSON.parse(match![1].replace(/\\u003c/g, '<'))
     assert.deepEqual([...app.routes].sort(), ['/multi', '/multi/a', '/multi/b'])
@@ -228,7 +228,9 @@ test.describe('boosted navigation', () => {
     // El bootstrap publica el patrón, no una ruta concreta.
     const doc = await (await fetch(`${baseUrl}/docs/page/7`)).text()
     const app = JSON.parse(
-      doc.match(/window\.__wabotApp=(\{.*?\})<\/script>/)![1].replace(/\\u003c/g, '<'),
+      doc
+        .match(/<script type="application\/json" id="wabot-app">(\{.*?\})<\/script>/)![1]
+        .replace(/\\u003c/g, '<'),
     )
     assert.deepEqual(app.routes, ['/docs/page/:id'])
 

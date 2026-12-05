@@ -1,6 +1,6 @@
 ---
 name: wabot-mcp-teams
-description: Use when an app's MCP servers should be used by a team — teammates connect their own agents (Claude Code, claude.ai, Claude Desktop, Cursor, VS Code) to the app's MCP servers with a role per server, signing in with a passkey, with no external authorization server. Covers @mcpTeam (login sources, roles → permissions), passkey(), MCP_TEAMS_URL and MCP_TEAMS_SIGNING_KEY, the owner link printed on first start, McpTeammate in tools, the team administration tools the agent gets (inviteTeammate, confirmTeammate, setRole, revokeAccess, removeTeammate, setTeamRole, listTeammates, listInvitations, revokeInvitation, listRoles), the invitation + passkey + confirmation-code flow, the four pages the app owns (@mcpTeamPage join/login/consent/error, McpTeam, islands with @wabot-dev/framework/mcp-teams/client), storage, and testing. For OAuth against your own authorization server (Auth0, Keycloak…) use `oauth` in wabot-mcp instead.
+description: Use when an app's MCP servers should be used by a team — teammates connect their own agents (Claude Code, claude.ai, Claude Desktop, Cursor, VS Code) to the app's MCP servers with a role per server, signing in with a passkey, with no external authorization server. Covers @mcpTeam (login sources, roles → permissions, permissions the app checks itself with teammate.can()), passkey(), MCP_TEAMS_URL and MCP_TEAMS_SIGNING_KEY, the owner link printed on first start, McpTeammate in tools (with the person's browser time zone, to give times in it), McpTeamDirectory to find members by email or id in app code, signing in from the app's own pages (signInWithPasskey without a request), the team administration tools the agent gets (inviteTeammate, confirmTeammate, setRole, revokeAccess, removeTeammate, setTeamRole, listTeammates, listInvitations, revokeInvitation, listRoles), the invitation + passkey + confirmation-code flow, the four pages the app owns (@mcpTeamPage join/login/consent/error, McpTeam, islands with @wabot-dev/framework/mcp-teams/client), storage, and testing. For OAuth against your own authorization server (Auth0, Keycloak…) use `oauth` in wabot-mcp instead.
 ---
 
 # MCP Teams
@@ -42,6 +42,7 @@ export class OrdersMcpServer {}
 - `name` is required: it is the server's identifier in roles, invitations and admin tools (`setRole ana pedidos editor`). Don't rename it once people have roles.
 - `login`: the ways to sign in on this server. Today: `passkey()`.
 - `roles`: role name → permissions. At least one role; `owner` and `admin` are reserved. Role names are identifiers (`/^[A-Za-z][A-Za-z0-9_-]*$/`).
+- `permissions` (optional): permission → what it allows, for the permissions the app checks itself (see below). `team:manage` is reserved.
 - Don't combine with `oauth` (the server would have two authorization servers) nor with `@jwtGuard` / `@apiKeyGuard`.
 
 Permissions are the scopes of the tools:
@@ -61,7 +62,33 @@ export class OrdersTools {
 }
 ```
 
-A tool without `@mcpScopes` is available to everyone with any role on the server. At startup the app logs a warning (`wabot:mcp-teams`) for a permission no tool asks for (a typo) and for a scope no role grants (a tool only the owner can use).
+A tool without `@mcpScopes` is available to everyone with any role on the server.
+
+Some permissions are not a tool's scope: a rule about data ("sees every record, not only their own") or a check inside a generic tool. The app checks those itself with `teammate.can()`. Declare them in `permissions`, saying what each one allows:
+
+```typescript
+@mcpTeam({
+  login: [passkey()],
+  roles: {
+    vendedor: ['crm:read', 'crm:write'],
+    gerente: ['crm:read', 'crm:write', 'crm:all'],
+  },
+  permissions: { 'crm:all': 'Sees every record, not only their own' },
+})
+```
+
+```typescript
+@description('List my deals')
+@mcpScopes('crm:read')
+async listDeals() {
+  const all = this.teammate.can('crm:all')
+  return all ? this.deals.findAll() : this.deals.findByOwnerId(this.teammate.id)
+}
+```
+
+Roles grant them like any permission, and the owner has them all. `listRoles` shows the admin what each one allows, so you may describe tool scopes there too.
+
+At startup the app logs a warning (`wabot:mcp-teams`) for a permission no tool asks for and `permissions` does not declare (a typo), for a declared permission no role grants, and for a scope no role grants (a tool only the owner can use).
 
 ### Environment
 
@@ -75,7 +102,7 @@ WABOT_TRUST_PROXY=1                         # behind a load balancer or tunnel (
 - `MCP_TEAMS_URL` is the issuer of every token and the domain passkeys are bound to. **Choose the final domain before inviting anyone**: passkeys created on one domain don't work on another, so moving the app means everybody joins again. Outside production it defaults to `http://localhost:<PORT>`.
 - `MCP_TEAMS_SIGNING_KEY` is a P-256 private key in PEM (newlines or `\n`) that signs the access tokens. Generate it with `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`. Outside production one is generated in `.wabot/mcp-teams/signing-key.pem`.
 - Both are required in production (`NODE_ENV=production`): the app refuses to start without them.
-- `MCP_TEAMS_LANGUAGE` is the language of what the framework writes for people: the confirmation forms of the administration tools (shown by the agent's client) and the error messages (`describeError`, and what the passkey endpoints answer to the islands). `en` or `es`; set it to the language of your pages. Tool results and descriptions stay in English: they are for the model, which answers in the person's language.
+- `MCP_TEAMS_LANGUAGE` is the language of what the framework writes for people: the titles of the administration tools and their confirmation forms (both shown by the agent's client), and the error messages (`describeError`, and what the passkey endpoints answer to the islands). `en` or `es`; set it to the language of your pages. Tool names, results and descriptions stay in English: they are for the model, which answers in the person's language. Give your own tools titles in the same language as your pages (see `@toolOptions` in `wabot-mcp`).
 - Behind a tunnel (ngrok) for claude.ai, set `MCP_TEAMS_URL` to the tunnel's https origin.
 - Behind a load balancer, reverse proxy or tunnel, set `WABOT_TRUST_PROXY` (how many proxies are in front, e.g. `1`). The sign-in and registration limits count per client address; without it every client shares the proxy's address and therefore one limit. See `wabot-ops`.
 
@@ -116,7 +143,7 @@ Mark one `@view` per kind with `@mcpTeamPage(kind)`. The app refuses to start if
 - `describeError(code)` → `{ code, message }`, the message in `MCP_TEAMS_LANGUAGE`.
 - `signOut()`.
 
-The browser side — from `@wabot-dev/framework/mcp-teams/client`, for islands: `passkeysSupported()`, `joinWithPasskey({ token, email?, name? })` → `{ status: 'pending', code } | { status: 'confirmed' }`, `waitForConfirmation({ token })`, `joinStatus(token)`, `signInWithPasskey({ request })` (navigates on by itself). They throw `McpTeamClientError`: `message` in `MCP_TEAMS_LANGUAGE`, `status`, and `code` (`passkey_unknown`, `too_many_attempts`…, see `McpTeamErrorCode`) for a page in another language to show its own text. Without a `code`, the answer came from something in between (a proxy's 502 or 503).
+The browser side — from `@wabot-dev/framework/mcp-teams/client`, for islands: `passkeysSupported()`, `joinWithPasskey({ token, email?, name? })` → `{ status: 'pending', code } | { status: 'confirmed' }`, `waitForConfirmation({ token })`, `joinStatus(token)`, `signInWithPasskey({ request })` (navigates on by itself; without `request` it only signs the browser in, see below). They throw `McpTeamClientError`: `message` in `MCP_TEAMS_LANGUAGE`, `status`, and `code` (`passkey_unknown`, `too_many_attempts`…, see `McpTeamErrorCode`) for a page in another language to show its own text. Without a `code`, the answer came from something in between (a proxy's 502 or 503).
 
 Copy these files into `src/membership/` and adapt the text and look (see `wabot-ui` for views and islands). Keep what each page shows: the consent page must show the client's name **and where it returns** (`client.redirectHost`) — that is how a person notices a look-alike agent.
 
@@ -461,11 +488,68 @@ export function Page({ title, children }: { title: string; children: ComponentCh
 
 The page path (`/team` here) is the app's choice; the framework finds the pages by `@mcpTeamPage`. The team pages need no route params and must not be behind the app's own auth guards.
 
+## Your own pages — who is signed in
+
+The browser session is a cookie for the whole app (`Path=/`, 7 days), so any page of the app can ask who is signed in: inject `McpTeam` and call `teammate()`. It works outside the four team pages too.
+
+When nobody is signed in, for example because the session expired, the page signs the person in by itself. It shows an island that calls `signInWithPasskey()` **without** `request`: the browser is signed in, the result is `{ redirect: null }`, and the island reloads the page:
+
+```tsx
+// src/settings/SignIn.island.tsx
+import { island, useSignal } from '@wabot-dev/framework/ui'
+import { McpTeamClientError, signInWithPasskey } from '@wabot-dev/framework/mcp-teams/client'
+
+function SignIn() {
+  const error = useSignal('')
+  async function signIn() {
+    try {
+      await signInWithPasskey()
+      window.location.reload()
+    } catch (err) {
+      error.value = err instanceof McpTeamClientError ? err.message : 'Could not sign in'
+    }
+  }
+  return (
+    <div>
+      <button type="button" onClick={signIn}>
+        Sign in with your passkey
+      </button>
+      {error.value && <p role="alert">{error.value}</p>}
+    </div>
+  )
+}
+
+export default island(SignIn)
+```
+
+```tsx
+@uiController({ path: '/settings', middlewares: [SensitivePageGuard] })
+export class SettingsController {
+  constructor(private team: McpTeam) {}
+
+  @view()
+  async index() {
+    const me = await this.team.teammate()
+    if (!me)
+      return (
+        <Page title="Sign in">
+          <SignIn />
+        </Page>
+      )
+    return <Page title="Settings">…</Page>
+  }
+}
+```
+
+The person must be a member with a passkey on this device. A page where people type a secret or see their data uses `SensitivePageGuard` (see `wabot-ui`), which gives it the same protections as the team pages. Don't put `@mcpTeamPage` on your own pages: it only marks the four team pages.
+
 ## Joining the team
 
 1. An admin asks their agent: "invite ana@acme.com as lector on pedidos". `inviteTeammate` answers with a link (valid 7 days by default, `days` 1–30). The admin sends it to Ana however they like.
 2. Ana opens it and creates a passkey. Her page shows a code like `K7P-4QX` and waits.
 3. Ana tells the admin the code (chat, call). The admin asks: "confirm Ana, her code is K7P-4QX". `confirmTeammate` shows a confirmation form ("Confirm that the passkey registered from Safari on macOS 2 minutes ago is Ana <ana@acme.com>? They will join as lector on pedidos."); on accept, Ana's page continues by itself and she is in.
+
+The browser's time zone travels with the registration, and the member gets it once confirmed. Each later passkey sign-in updates it, from the login page or an app page. It is the browser's IANA zone, checked on the server; anything else is ignored. That is `teammate.timeZone`.
 
 The code is what ties the passkey to the person the admin invited: if the link leaks, a stranger registering with it gets a different code, the admin never confirms it, and confirming Ana's rejects the others. Inviting the same email again revokes the previous link.
 
@@ -492,7 +576,7 @@ Every `@mcpTeam` server also exposes these tools to the owner and admins (permis
 | `revokeAccess`     | Take away a member's role on a server (and its tokens)                                            |
 | `removeTeammate`   | Remove a member from the team: every role, passkey, session and token                             |
 | `setTeamRole`      | Owner only: make a member `admin`, hand over `owner`, or back to `none`                           |
-| `listRoles`        | The roles of each server and their permissions                                                    |
+| `listRoles`        | The roles of each server, their permissions, and what the declared permissions allow              |
 
 Changes ask for confirmation with a form (elicitation), written in `MCP_TEAMS_LANGUAGE`. The form has no fields: the client's accept button is the yes, and the message ends saying what the buttons do, because the client names them ("Enviar" on claude.ai in Spanish). A client without forms gets "Not done: this action needs a confirmation form…" and nothing changes. An admin has `team:manage` and their own server role; they can't change the owner or other admins.
 
@@ -500,10 +584,75 @@ Changes ask for confirmation with a form (elicitation), written in `MCP_TEAMS_LA
 
 Inject `McpTeammate` in a `@tools` class to know who is calling, read fresh on every request:
 
-- `id`, `email`, `name`, `server` (the server answering), `role` (on that server; none for an owner or admin without one), `teamRole` (`owner` | `admin` | undefined), `permissions`, `attributes`, `can(permission)`.
+- `id`, `email`, `name`, `server` (the server answering), `role` (on that server; none for an owner or admin without one), `teamRole` (`owner` | `admin` | undefined), `permissions`, `attributes`, `can(permission)`, `timeZone` (see below).
 - `Auth` is also assigned (`{ id, email, role?, teamRole? }`) and audit entries name the member.
 
 The framework decides who may call which tool. Rules about the data ("Ana only sees her region's orders") are the app's: read them from your own tables by `teammate.id` or `teammate.email`.
+
+**Times in the person's time zone.** A tool call has no browser, and dates leave the app in UTC, so the agent ends up saying "it arrived at 16:30 UTC". `teammate.timeZone` is the IANA zone (`America/Bogota`) of the browser the person joined with or last signed in with a passkey. It is `undefined` for members who have not done either since the app started recording it. Give the times a person will read as ISO 8601 with the offset of that zone (`2026-12-04T16:30:00-05:00`). The hour is the one they see, the string still names the exact instant and goes back into any tool as is, and it needs no locale: the model writes it in the person's language. Return the field as a string (`@isString()`), saying so in its description:
+
+```typescript
+/** `2026-12-04T16:30:00-05:00`: the instant, written where the person is (UTC without a zone). */
+function inTheirZone(date: Date, timeZone = 'UTC'): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      timeZoneName: 'longOffset', // GMT-05:00, or GMT at UTC
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+      .formatToParts(date)
+      .map((part) => [part.type, part.value]),
+  )
+  const offset = parts.timeZoneName!.replace('GMT', '') || '+00:00'
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${offset}`
+}
+
+export class TaskDto {
+  @isString()
+  @description('When it is due, in the time zone of the person asking (ISO 8601 with its offset)')
+  dueAt!: string
+}
+// in the tool: dueAt: inTheirZone(task.dueAt, this.teammate.timeZone)
+```
+
+It is the same instant, so it goes back into any `@isDate` argument as is: `@isDate` takes instants, and the offset they come with does not change them. A calendar day (a deal's expected close date, a birthday) is not an instant: take it as a `YYYY-MM-DD` string, and it means the same day for everyone. Widgets and pages run in the person's browser, so they format dates there and need none of this.
+
+## The team in app code — `McpTeamDirectory`
+
+To assign something to a person by email ("give the task to Ana"), show emails instead of member ids, or offer a list to pick from, inject `McpTeamDirectory` in a `@tools` class or a service:
+
+```typescript
+import { McpTeamDirectory } from '@wabot-dev/framework/mcp-teams'
+
+@tools()
+export class TaskTools {
+  constructor(
+    private teammate: McpTeammate,
+    private directory: McpTeamDirectory,
+  ) {}
+
+  @description('Assign a task to a teammate by email')
+  async assignTask(args: AssignTaskArgs) {
+    const person = await this.directory.byEmail(args.assigneeEmail)
+    if (!person)
+      throw new CustomError({
+        httpCode: 404,
+        message: `No teammate with email ${args.assigneeEmail}`,
+      })
+    // store person.id: the member id, the same as McpTeammate.id
+  }
+}
+```
+
+- `list()`, `byEmail(email)` (any case) and `byId(id)` give active members only, as `{ id, email, name?, teamRole?, roles, timeZone? }`, with `roles` a map of server name → role. A removed member is `undefined`.
+- Store the member `id` in your tables, never the email: the email is how people name someone, the id is what stays.
+- It only reads. Changing the team is the administration tools' job.
 
 ## What happens on each request
 
@@ -530,6 +679,7 @@ const ana = new McpTeammate({
   role: 'lector',
   permissions: ['orders:read'],
   attributes: {},
+  timeZone: 'America/Bogota',
 })
 const tools = new OrdersTools(ana)
 ```

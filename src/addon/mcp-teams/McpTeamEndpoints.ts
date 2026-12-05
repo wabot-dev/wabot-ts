@@ -6,6 +6,7 @@ import { type DependencyContainer } from '@/core/injection'
 import { Locker } from '@/core/lock'
 import { Logger } from '@/core/logger'
 import { RateLimiter } from '@/core/rate-limit'
+import { isSameOriginRequest, setSensitivePageHeaders } from '@/feature/ui-controller'
 import { McpTeamError, type McpTeamErrorCode, TeamOAuthError } from './errors'
 import { TeamInvitations } from './invitations/TeamInvitations'
 import { McpTeamConfig } from './McpTeamConfig'
@@ -15,11 +16,10 @@ import { TeamMembership } from './members/TeamMembership'
 import { TeamPasskeyRepository } from './members/TeamPasskey'
 import { TeamClients } from './oauth/TeamClients'
 import { TeamOAuthServer } from './oauth/TeamOAuthServer'
-import { isSameOrigin, setTeamPageHeaders } from './pages/McpTeamPageGuard'
 import { TeamPages } from './pages/TeamPages'
 import { TeamPasskeys } from './passkeys/TeamPasskeys'
 import { CHALLENGE_SECONDS, TeamSessions } from './session/TeamSessions'
-import { describeUserAgent } from './util'
+import { describeUserAgent, timeZoneOf } from './util'
 
 /** Every endpoint of the team's authorization server lives under this fixed prefix. */
 export const TEAMS_PREFIX = '/_teams'
@@ -147,9 +147,9 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
   /** The browser endpoints the helper calls: same origin only, never cached. */
   function pageEndpoint(handler: (req: Request, res: Response) => Promise<void>) {
     return async (req: Request, res: Response) => {
-      setTeamPageHeaders(res)
+      setSensitivePageHeaders(res)
       try {
-        if (!isSameOrigin(req, signer.issuer)) {
+        if (!isSameOriginRequest(req, signer.issuer)) {
           throw new McpTeamError('cross_site', 403)
         }
         await handler(req, res)
@@ -182,7 +182,7 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
   })
 
   app.get(`${TEAMS_PREFIX}/authorize`, async (req, res) => {
-    setTeamPageHeaders(res)
+    setSensitivePageHeaders(res)
     try {
       await limit(req, 'authorize')
       const session = sessions.readOrCreate(req)
@@ -271,6 +271,7 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
       const member = await membership.findActiveById(passkey.memberId)
       if (!member) throw new McpTeamError('not_a_member', 403)
       await membership.passkeyUsed(passkey, counter)
+      await membership.signedInFrom(member, timeZoneOf(req.body?.timeZone))
       const signedIn = sessions.signIn(session, member.id, 'passkey')
       const request = typeof req.body?.request === 'string' ? req.body.request : undefined
       const redirect = request
@@ -311,6 +312,7 @@ export function mountTeamEndpoints(app: Express, container: DependencyContainer)
           req.body?.response,
           session,
           describeUserAgent(req.get('user-agent')),
+          timeZoneOf(req.body?.timeZone),
         )
         sessions.write(res, result.session)
         res.json({ status: result.status, ...(result.code ? { code: result.code } : {}) })

@@ -1,15 +1,17 @@
 import { Container } from '@/core/injection'
 import { IConstructor } from '@/core/generics'
-import { CustomError, errorToPlainObject } from '@/core/error'
+import { CustomError } from '@/core/error'
+import { clientError } from '@/core/error/clientError'
 import { Logger } from '@/core/logger'
 import { addCount, withSpan } from '@/core/observability'
 import { DescriptionMetadataStore } from '@/core/description'
 import { flattenValidationError, validateModel } from '@/core/validation'
 import { IToolSchema } from './IToolSchema'
 import { IToolClassInfo, IToolFunctionInfo, ToolMetadataStore } from './ToolMetadataStore'
-import { buildModelSchema, buildPropertySchema } from './buildParameterSchema'
+import { buildModelSchema, buildPropertySchema, withDefault } from './buildParameterSchema'
 import { IToolParameterSchema } from './IToolSchema'
 import { ToolInterrupt } from './ToolInterrupt'
+import { ToolNote } from './withNote'
 
 /**
  * Outcome of {@link ToolInvoker.invoke}: what the tool returned, or why the
@@ -27,6 +29,32 @@ export interface IToolInvocation {
    * with `@toolOptions({ returns })`. Only for tools that declare one.
    */
   structured?: unknown
+  /** Why the call failed, as an object (failed calls only): `text` is its JSON. */
+  error?: IToolCallError
+  /** The note the tool returned with {@link withNote}; `text` ends with it. */
+  note?: string
+}
+
+/** The text of the result alone, without the note that follows it. */
+export function resultTextOf(invocation: IToolInvocation): string {
+  const { text, note } = invocation
+  return note === undefined
+    ? text
+    : text.slice(0, text.length - note.length - NOTE_SEPARATOR.length)
+}
+
+const NOTE_SEPARATOR = '\n\n'
+
+/** A failed tool call, as the model reads it: never the internals of an error. */
+export interface IToolCallError {
+  /** `Internal error` for anything but a 4xx `CustomError`, whose message it is. */
+  message: string
+  /** `INVALID_ARGUMENTS`, `TOOL_NOT_ALLOWED`, or the `code` of the `CustomError` thrown. */
+  code?: string
+  /** The `humanMessage` of the `CustomError` thrown: always shown. */
+  humanMessage?: string
+  /** One issue per field, when the arguments or the returned value did not validate. */
+  issues?: { path: string; message: string }[]
 }
 
 /** A tool selector: either the tool class itself or one of its function names. */
@@ -95,10 +123,13 @@ export class ToolInvoker {
         return {
           name: arg.propertyName,
           required: !propInfo?.isOptional,
-          schema: buildPropertySchema(
-            propInfo?.validators ?? [],
-            this.paramDescription(arg.description, arg.typeDescriptor),
-            deps,
+          schema: withDefault(
+            buildPropertySchema(
+              propInfo?.validators ?? [],
+              this.paramDescription(arg.description, arg.typeDescriptor),
+              deps,
+            ),
+            propInfo?.default,
           ),
         }
       }),
@@ -116,8 +147,9 @@ export class ToolInvoker {
         ([, value]) => value !== undefined,
       ),
     )
+    const shown = typeof title === 'function' ? title(this.container) : title
     return {
-      ...(title ? { title } : {}),
+      ...(shown ? { title: shown } : {}),
       ...(Object.keys(hints).length > 0 ? { hints } : {}),
       ...(icons ? { icons } : {}),
       ...(fn.returns ? { outputSchema: this.outputSchema(fn.returns) } : {}),
@@ -165,6 +197,15 @@ export class ToolInvoker {
   }
 
   async call(name: string, params: string): Promise<string> {
+    return (await this.callWithOutcome(name, params)).text
+  }
+
+  /**
+   * {@link call}, reporting the outcome: whether it failed and why, besides
+   * the text the model reads. A tool not available here and arguments that
+   * are not JSON are failed calls too, never thrown.
+   */
+  async callWithOutcome(name: string, params: string): Promise<IToolInvocation> {
     return withSpan('tool.call', { 'wabot.tool': name }, async () => {
       addCount('wabot.tool.calls', 1, { tool: name })
       return this.invokeTool(name, params)
@@ -211,7 +252,7 @@ export class ToolInvoker {
       .find((x) => x.fn.name === name)
   }
 
-  private async invokeTool(name: string, params: string): Promise<string> {
+  private async invokeTool(name: string, params: string): Promise<IToolInvocation> {
     const entry = this.findEntry(name)
 
     if (!entry) {
@@ -224,27 +265,30 @@ export class ToolInvoker {
 
     if (!this.isAllowed(entry.info, entry.fn)) {
       this.logger.warn(`Function '${name}' is not allowed in this context`)
-      return JSON.stringify({
-        error: 'TOOL_NOT_ALLOWED',
-        message: `Function '${name}' is not available in this context. Do not call it again.`,
-      })
+      const message = `Function '${name}' is not available in this context. Do not call it again.`
+      return {
+        isError: true,
+        text: JSON.stringify({ error: 'TOOL_NOT_ALLOWED', message }),
+        error: { code: 'TOOL_NOT_ALLOWED', message },
+      }
     }
 
     let paramsObj: any
     try {
       paramsObj = JSON.parse(params)
     } catch (parseError) {
+      const message =
+        'The function call arguments are not valid JSON. Re-issue the call with a valid JSON object.'
       const aiResponse = JSON.stringify({
         error: 'INVALID_JSON_ARGUMENTS',
-        message:
-          'The function call arguments are not valid JSON. Re-issue the call with a valid JSON object.',
+        message,
         details: parseError instanceof Error ? parseError.message : String(parseError),
       })
       this.logger.error(`Function '${name}' received non-JSON arguments`, { params, parseError })
-      return aiResponse
+      return { isError: true, text: aiResponse, error: { code: 'INVALID_JSON_ARGUMENTS', message } }
     }
 
-    return (await this.execute(entry.fn, paramsObj, params)).text
+    return this.execute(entry.fn, paramsObj, params)
   }
 
   /** Validate the arguments and run the tool. `rawParams` is only for logs. */
@@ -260,17 +304,19 @@ export class ToolInvoker {
     if (modelValidationInfo) {
       const validation = validateModel(paramsObj, modelValidationInfo)
       if (validation.error) {
-        const aiResponse = JSON.stringify({
-          error: 'INVALID_ARGUMENTS',
-          message:
-            'The provided arguments did not pass validation. Inspect the errors below and re-issue the call with corrected arguments.',
-          details: flattenValidationError(validation.error),
-        })
+        const message =
+          'The provided arguments did not pass validation. Inspect the errors below and re-issue the call with corrected arguments.'
+        const issues = flattenValidationError(validation.error)
+        const aiResponse = JSON.stringify({ error: 'INVALID_ARGUMENTS', message, details: issues })
         this.logger.warn(`Function '${name}' received invalid arguments`, {
           params: rawParams,
           errors: validation.error,
         })
-        return { isError: true, text: aiResponse }
+        return {
+          isError: true,
+          text: aiResponse,
+          error: { code: 'INVALID_ARGUMENTS', message, issues },
+        }
       }
       paramsObj = validation.value
     }
@@ -278,18 +324,13 @@ export class ToolInvoker {
     try {
       const module = this.container.resolve<any>(fnMetadata.moduleConstructor as any)
 
-      const response = await module[name](paramsObj)
-      if (fnMetadata.returns) {
-        return await this.structuredResult(fnMetadata, response)
-      }
-      if (!response) {
-        return { isError: false, text: 'success', value: response }
-      }
-      return {
-        isError: false,
-        text: await this.functionResponseToString(response),
-        value: response,
-      }
+      const returned = await module[name](paramsObj)
+      if (!(returned instanceof ToolNote)) return await this.result(fnMetadata, returned)
+      // `withNote(this.toDto(x), …)` with an async toDto: the value is awaited too.
+      const result = await this.result(fnMetadata, await returned.value)
+      if (result.isError) return result
+      const note = String(returned.note)
+      return { ...result, text: `${result.text}${NOTE_SEPARATOR}${note}`, note }
     } catch (error) {
       // Not a failure: the tool hands control back to whoever runs it.
       if (error instanceof ToolInterrupt) throw error
@@ -299,7 +340,21 @@ export class ToolInvoker {
       } else {
         this.logger.error(`Function '${name}' threw a non-Error value`, { error, aiResponse })
       }
-      return { isError: true, text: aiResponse }
+      return { isError: true, text: aiResponse, error: callError(error, aiResponse) }
+    }
+  }
+
+  private async result(fnMetadata: IToolFunctionInfo, response: unknown): Promise<IToolInvocation> {
+    if (fnMetadata.returns) {
+      return await this.structuredResult(fnMetadata, response)
+    }
+    if (!response) {
+      return { isError: false, text: 'success', value: response }
+    }
+    return {
+      isError: false,
+      text: await this.functionResponseToString(response),
+      value: response,
     }
   }
 
@@ -332,13 +387,11 @@ export class ToolInvoker {
         `Function '${fnMetadata.name}' returned a value that does not match its declared ${returns.model.name}`,
         { errors },
       )
+      const message = `The tool returned data that does not match its declared output (${returns.model.name}).`
       return {
         isError: true,
-        text: JSON.stringify({
-          error: 'INVALID_TOOL_OUTPUT',
-          message: `The tool returned data that does not match its declared output (${returns.model.name}).`,
-          details: errors,
-        }),
+        text: JSON.stringify({ error: 'INVALID_TOOL_OUTPUT', message, details: errors }),
+        error: { code: 'INVALID_TOOL_OUTPUT', message, issues: errors },
       }
     }
     // Send what was validated — only the declared fields — so the result
@@ -425,15 +478,21 @@ export class ToolInvoker {
       })
     }
 
-    if (error instanceof Error) {
-      const { stack: _stack, ...plain } = errorToPlainObject(error)
-      return JSON.stringify(plain)
-    }
+    // The model reads the same in development and production: what it gets is
+    // part of how the app behaves. The whole error is in the log (see clientError).
+    return JSON.stringify(clientError(error, true).error)
+  }
+}
 
-    if (error?.message) {
-      return error.message
-    }
-
-    return 'Unknown error occurred'
+/** The error of a thrown value, as the model reads it (see {@link clientError}). */
+function callError(error: unknown, text: string): IToolCallError {
+  if (error instanceof Response || (error as any)?.response?.status) {
+    return { message: text } // an HTTP answer passed through: its text is what the model reads
+  }
+  const { message, code, humanMessage } = clientError(error, true).error
+  return {
+    message,
+    ...(typeof code === 'string' ? { code } : {}),
+    ...(typeof humanMessage === 'string' && humanMessage ? { humanMessage } : {}),
   }
 }

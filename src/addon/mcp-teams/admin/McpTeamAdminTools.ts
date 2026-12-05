@@ -1,5 +1,5 @@
 import { description } from '@/core/description'
-import { injectable } from '@/core/injection'
+import { type DependencyContainer, injectable } from '@/core/injection'
 import {
   isIn,
   isNotEmpty,
@@ -14,6 +14,7 @@ import { McpRequestContext, mcpScopes } from '@/feature/mcp'
 import { toolOptions, tools } from '@/feature/tool'
 import { TeamInvitations } from '../invitations/TeamInvitations'
 import { McpTeamConfig } from '../McpTeamConfig'
+import { type McpTeamAdminTool } from '../messages'
 import { McpTeamRegistry } from '../McpTeamRegistry'
 import { McpTeammate, TEAM_MANAGE } from '../McpTeammate'
 import { type TeamMember } from '../members/TeamMember'
@@ -24,6 +25,11 @@ import { TeamAdminError, TeamMembership } from '../members/TeamMembership'
  * yes. Never a "tick to confirm" box: people submit without ticking it.
  */
 export class McpTeamConfirmation {}
+
+/** The tool's title in `MCP_TEAMS_LANGUAGE`: people see it on every call. */
+function title(tool: McpTeamAdminTool) {
+  return (container: DependencyContainer) => container.resolve(McpTeamConfig).messages.titles[tool]
+}
 
 const NO_FORMS =
   'Not done: this action needs a confirmation form, and this client does not support MCP ' +
@@ -167,6 +173,7 @@ export class McpTeamAdminTools {
       'link to send them. Who registers with a passkey gets a code to give you: confirm it ' +
       'with confirmTeammate.',
   )
+  @toolOptions({ title: title('inviteTeammate') })
   @mcpScopes(TEAM_MANAGE)
   async inviteTeammate(args: InviteTeammateArgs) {
     const actor = await this.actor()
@@ -207,6 +214,7 @@ export class McpTeamAdminTools {
   @description(
     'Confirm that a passkey registration is the invited person, with the code they gave you',
   )
+  @toolOptions({ title: title('confirmTeammate') })
   @mcpScopes(TEAM_MANAGE)
   async confirmTeammate(args: ConfirmTeammateArgs) {
     const actor = await this.actor()
@@ -235,7 +243,7 @@ export class McpTeamAdminTools {
   }
 
   @description("List the team's members, their role on each server and how they sign in")
-  @toolOptions({ readOnly: true })
+  @toolOptions({ title: title('listTeammates'), readOnly: true })
   @mcpScopes(TEAM_MANAGE)
   async listTeammates() {
     await this.actor()
@@ -243,7 +251,7 @@ export class McpTeamAdminTools {
   }
 
   @description('List open invitations and the registrations waiting for confirmation')
-  @toolOptions({ readOnly: true })
+  @toolOptions({ title: title('listInvitations'), readOnly: true })
   @mcpScopes(TEAM_MANAGE)
   async listInvitations() {
     await this.actor()
@@ -263,7 +271,7 @@ export class McpTeamAdminTools {
   }
 
   @description("Revoke a person's open invitation, so its link stops working")
-  @toolOptions({ destructive: true })
+  @toolOptions({ title: title('revokeInvitation'), destructive: true })
   @mcpScopes(TEAM_MANAGE)
   async revokeInvitation(args: TeammateArgs) {
     await this.actor()
@@ -279,6 +287,7 @@ export class McpTeamAdminTools {
   }
 
   @description('Give a member a role on a server, or change it. Applies on their next request')
+  @toolOptions({ title: title('setRole') })
   @mcpScopes(TEAM_MANAGE)
   async setRole(args: SetRoleArgs) {
     const actor = await this.actor()
@@ -297,7 +306,7 @@ export class McpTeamAdminTools {
   }
 
   @description("Take away a member's role on a server, and with it their access to it")
-  @toolOptions({ destructive: true })
+  @toolOptions({ title: title('revokeAccess'), destructive: true })
   @mcpScopes(TEAM_MANAGE)
   async revokeAccess(args: RevokeAccessArgs) {
     const actor = await this.actor()
@@ -315,7 +324,7 @@ export class McpTeamAdminTools {
   }
 
   @description('Remove a member from the team: every server, session and token')
-  @toolOptions({ destructive: true })
+  @toolOptions({ title: title('removeTeammate'), destructive: true })
   @mcpScopes(TEAM_MANAGE)
   async removeTeammate(args: TeammateArgs) {
     const actor = await this.actor()
@@ -330,6 +339,7 @@ export class McpTeamAdminTools {
   }
 
   @description("Owner only: make a member an admin, take it back ('none'), or hand over ownership")
+  @toolOptions({ title: title('setTeamRole') })
   @mcpScopes(TEAM_MANAGE)
   async setTeamRole(args: SetTeamRoleArgs) {
     const actor = await this.actor()
@@ -349,8 +359,10 @@ export class McpTeamAdminTools {
       : `${target.email} is now ${args.teamRole} of the team`
   }
 
-  @description('List the servers of the team, their roles with permissions, and how people sign in')
-  @toolOptions({ readOnly: true })
+  @description(
+    'List the servers of the team, their roles with permissions, what the described permissions allow, and how people sign in',
+  )
+  @toolOptions({ title: title('listRoles'), readOnly: true })
   @mcpScopes(TEAM_MANAGE)
   async listRoles() {
     return {
@@ -360,6 +372,9 @@ export class McpTeamAdminTools {
         url: server.resource,
         signIn: server.sources,
         roles: Object.fromEntries(server.roles),
+        ...(server.permissions.size > 0
+          ? { permissions: Object.fromEntries(server.permissions) }
+          : {}),
       })),
     }
   }

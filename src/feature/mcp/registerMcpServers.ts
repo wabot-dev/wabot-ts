@@ -144,6 +144,7 @@ async function handlePost(
   baseContainer: DependencyContainer,
 ): Promise<void> {
   let id: McpRequestId | undefined = McpServerRuntime.readId(req.body)
+  const trace: IMcpTrace = { started: Date.now(), outcome: 'ok' }
   const response = new StreamableHttpResponse(res)
   const requestContainer = baseContainer.createChildContainer()
   requestContainer.register(Container, { useValue: requestContainer })
@@ -158,6 +159,8 @@ async function handlePost(
 
     const message = runtime.parseMessage(req.body)
     id = message.kind === 'request' ? message.id : undefined
+    trace.method = message.method
+    trace.target = targetOf(message)
 
     await runMiddlewares(req, res, runtime, requestContainer)
 
@@ -167,6 +170,9 @@ async function handlePost(
     }
 
     const meta = runtime.readMeta(message)
+    trace.client = meta.clientInfo
+      ? `${meta.clientInfo.name} ${meta.clientInfo.version ?? ''}`.trim()
+      : undefined
     assertHeaderMatches(
       'MCP-Protocol-Version',
       header(req, MCP_HEADERS.protocolVersion),
@@ -213,8 +219,15 @@ async function handlePost(
         () => runtime.dispatch(message, requestContainer, meta),
       ),
     )
+    if ((result as { isError?: unknown }).isError === true) trace.outcome = 'tool error'
     response.send(200, { jsonrpc: '2.0', id: message.id, result })
   } catch (err) {
+    trace.outcome =
+      err instanceof McpAuthError || err instanceof RequestRefused
+        ? `refused ${err.httpStatus}`
+        : err instanceof McpError
+          ? `error ${err.code}`
+          : 'failed'
     if (err instanceof McpAuthError) {
       res.setHeader('WWW-Authenticate', err.wwwAuthenticate)
       response.send(
@@ -240,8 +253,54 @@ async function handlePost(
       response.send(500, errorBody(id, MCP_ERROR.internalError, 'Internal error'))
     }
   } finally {
+    logRequest(trace, runtime, requestContainer)
     requestContainer.dispose()
   }
+}
+
+interface IMcpTrace {
+  started: number
+  method?: string
+  /** The tool, resource URI or prompt the request is about. */
+  target?: string
+  client?: string
+  outcome: string
+}
+
+function targetOf(message: IMcpMessage): string | undefined {
+  const { method, params } = message
+  const key =
+    method === 'tools/call' || method === 'prompts/get'
+      ? 'name'
+      : method === 'resources/read'
+        ? 'uri'
+        : undefined
+  const value = key ? params[key] : undefined
+  return typeof value === 'string' ? value.slice(0, 200) : undefined
+}
+
+/**
+ * One line per request on `wabot:mcp:debug`: what the client asked, which
+ * client, who (the authorization's subject, never an email), how long and how
+ * it ended. A tool that failed is `tool error`: the call was answered.
+ */
+function logRequest(trace: IMcpTrace, runtime: McpServerRuntime, container: DependencyContainer) {
+  let caller: string | undefined
+  try {
+    caller = runtime.authorization?.subject?.(container)
+  } catch {
+    // not authenticated
+  }
+  const durationMs = Date.now() - trace.started
+  const what = [trace.method ?? '(unreadable)', trace.target].filter(Boolean).join(' ')
+  logger.debug(`${what} → ${trace.outcome} ${durationMs}ms`, {
+    method: trace.method,
+    ...(trace.target ? { target: trace.target } : {}),
+    ...(trace.client ? { client: trace.client } : {}),
+    ...(caller ? { caller } : {}),
+    durationMs,
+    outcome: trace.outcome,
+  })
 }
 
 /**

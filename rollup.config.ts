@@ -111,6 +111,7 @@ const integrationEntries: Record<string, string> = {
   openai: 'src/addon/chat-bot/openia/index.ts',
   openrouter: 'src/addon/chat-bot/openrouter/index.ts',
   slack: 'src/addon/chat-controller/slack/index.ts',
+  smtp: 'src/addon/email/smtp/index.ts',
   telegram: 'src/addon/chat-controller/telegram/index.ts',
   wasender: 'src/addon/chat-controller/whatsapp/wasender/index.ts',
   xai: 'src/addon/chat-bot/xai/index.ts',

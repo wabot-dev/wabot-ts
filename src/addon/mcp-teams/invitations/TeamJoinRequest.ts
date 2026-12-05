@@ -12,6 +12,8 @@ export interface ITeamJoinRequestData extends IEntityData {
   credential: ITeamPasskeyCredential
   /** "Chrome on macOS", shown to the admin who confirms. */
   device?: string
+  /** The browser's IANA time zone: the member gets it once confirmed. */
+  timeZone?: string
   /** The browser session that registered: it is signed in once an admin confirms. */
   sessionId: string
   status: TeamJoinRequestStatus
@@ -39,6 +41,10 @@ export class TeamJoinRequest extends Entity<ITeamJoinRequestData> {
 
   get device(): string | undefined {
     return this.data.device
+  }
+
+  get timeZone(): string | undefined {
+    return this.data.timeZone
   }
 
   get sessionId(): string {

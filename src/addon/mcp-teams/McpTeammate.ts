@@ -15,6 +15,8 @@ export interface IMcpTeammateData {
   /** What the member may do on this server, from the current role. */
   permissions: readonly string[]
   attributes: TeamAttributes
+  /** IANA time zone of their browser (`America/Bogota`), once they joined or signed in with it. */
+  timeZone?: string
 }
 
 /**
@@ -56,6 +58,15 @@ export class McpTeammate {
 
   get attributes(): TeamAttributes {
     return this.data.attributes
+  }
+
+  /**
+   * IANA time zone (`America/Bogota`) of the browser they joined or last
+   * signed in with a passkey; `undefined` until they do. Give times in it, so
+   * the agent does not tell them a time in UTC.
+   */
+  get timeZone(): string | undefined {
+    return this.data.timeZone
   }
 
   can(permission: string): boolean {

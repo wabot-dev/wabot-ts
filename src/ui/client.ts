@@ -8,6 +8,18 @@ export { actionUrl, callAction } from '@/feature/ui-controller/actions'
 export type { ICallActionOptions } from '@/feature/ui-controller/actions'
 export { Outlet } from '@/addon/ui/preact/outlet'
 
+/**
+ * `<Head>` acts while the server renders the page; in the browser (a
+ * component shared with an island) it renders nothing and changes nothing.
+ */
+export function Head(_props: {
+  title?: string
+  lang?: string
+  meta?: ({ name: string; content: string } | { property: string; content: string })[]
+}): null {
+  return null
+}
+
 export {
   Fragment,
   createContext,
@@ -44,6 +56,7 @@ export { defineWidget, isWidget } from '@/feature/mcp/app/widget'
 export type { IWidgetOptions, WidgetComponent } from '@/feature/mcp/app/widget'
 export {
   useHostContext,
+  useLiveRefresh,
   useToolCancelled,
   useToolInput,
   useToolInputPartial,

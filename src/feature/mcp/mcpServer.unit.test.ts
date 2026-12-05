@@ -123,7 +123,9 @@ describe('tools/list', () => {
     )
     const add = tools.find((t) => t.name === 'add')!
     assert.equal(add.description, 'Add two numbers')
-    assert.deepEqual(add.inputSchema.required, ['a', 'b'])
+    // `a: number = 0`: a field with an initializer may be left out, and says its default.
+    assert.equal(add.inputSchema.required, undefined)
+    assert.equal((add.inputSchema.properties as any).a.default, 0)
     assert.equal(add.inputSchema.additionalProperties, false)
     assert.equal((add.inputSchema.properties as any).a.type, 'number')
     assert.equal((add.inputSchema.properties as any).label.type, 'string')
@@ -157,10 +159,10 @@ describe('tools/call', () => {
     assert.equal(JSON.parse(textOf(result)).error, 'INVALID_ARGUMENTS')
   })
 
-  test('reports an exception as a tool error', async () => {
+  test('reports an exception as a tool error, without its internal message', async () => {
     const result = await harness.callTool('explode')
     assert.equal(result.isError, true)
-    assert.match(textOf(result), /boom/)
+    assert.deepEqual(JSON.parse(textOf(result)), { message: 'Internal error' })
   })
 
   test('injects the request context into tools', async () => {

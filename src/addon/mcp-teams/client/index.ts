@@ -60,9 +60,20 @@ export function passkeysSupported(): boolean {
   return browserSupportsWebAuthn()
 }
 
+/** The browser's IANA time zone: the member's, for the times their agent gives them. */
+function browserTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Sign in with a passkey. On the login page, pass its `request`: the browser
  * then goes on by itself, to the consent page or straight back to the agent.
+ * From any other page of the app, call it without `request`: it only signs
+ * the browser in (`{ redirect: null }`), and the page reloads itself.
  */
 export async function signInWithPasskey(
   options: { request?: string; navigate?: boolean } = {},
@@ -72,6 +83,7 @@ export async function signInWithPasskey(
   const result = await post<{ redirect: string | null }>('/passkey/login/verify', {
     request: options.request,
     response,
+    timeZone: browserTimeZone(),
   })
   if (result.redirect && options.navigate !== false) window.location.assign(result.redirect)
   return result
@@ -90,7 +102,11 @@ export async function joinWithPasskey(options: {
 }): Promise<{ status: 'pending' | 'confirmed'; code?: string }> {
   const optionsJSON = await post<any>('/passkey/join/options', options)
   const response = await startRegistration({ optionsJSON })
-  return post('/passkey/join/verify', { token: options.token, response })
+  return post('/passkey/join/verify', {
+    token: options.token,
+    response,
+    timeZone: browserTimeZone(),
+  })
 }
 
 /** The state of this browser's registration with an invitation. */

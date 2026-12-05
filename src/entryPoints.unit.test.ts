@@ -53,6 +53,7 @@ const INTEGRATION_SDKS: Record<string, string[]> = {
   './openai': ['openai'],
   './openrouter': ['@openrouter/sdk'],
   './slack': ['@slack/bolt'],
+  './smtp': ['nodemailer'],
   './telegram': ['grammy'],
   './wasender': ['wasenderapi'],
   './xai': ['openai'],

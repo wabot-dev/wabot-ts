@@ -7,10 +7,19 @@ import { UiControllerMetadataStore, uiController, view } from '@/feature/ui-cont
 import { isPrivateAddress } from './oauth/ClientMetadataFetcher'
 import { isClientMetadataUrl } from './oauth/TeamClients'
 import { McpTeamPageStore } from './pages/McpTeamPageStore'
-import { isAllowedRedirectUri, matchesRedirectUri } from './util'
+import { isAllowedRedirectUri, matchesRedirectUri, timeZoneOf } from './util'
 import { normalizeCode } from './invitations/TeamInvitations'
 
 describe('MCP Teams pieces', () => {
+  test('a time zone from the browser is kept only if it is a real IANA zone', () => {
+    assert.equal(timeZoneOf('America/Bogota'), 'America/Bogota')
+    assert.equal(timeZoneOf('america/bogota'), 'America/Bogota', 'in its canonical spelling')
+    assert.equal(timeZoneOf('UTC'), 'UTC')
+    for (const value of ['Not/AZone', '', 42, null, undefined, 'x'.repeat(65), '<script>']) {
+      assert.equal(timeZoneOf(value), undefined, String(value))
+    }
+  })
+
   test('server-side fetches never reach private, loopback or link-local addresses', () => {
     for (const address of [
       '127.0.0.1',

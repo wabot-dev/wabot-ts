@@ -1,6 +1,6 @@
 ---
 name: wabot-mcp
-description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), using the app's own LLM in a tool instead of sampling (sampling and roots are deprecated and not supported), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), resource subscriptions and change notifications (subscriptions/listen, McpNotifier.resourceUpdated / resourcesListChanged, Postgres LISTEN/NOTIFY across instances, MCP_KEEPALIVE_SECONDS), prompts (@mcpPrompt), argument autocompletion (completion/complete: automatic from @isIn/@isBoolean, @mcpCompletion for values from your data), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
+description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), a note for the model next to a result (withNote), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), using the app's own LLM in a tool instead of sampling (sampling and roots are deprecated and not supported), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), resource subscriptions and change notifications (subscriptions/listen, McpNotifier.resourceUpdated / resourcesListChanged, Postgres LISTEN/NOTIFY across instances, MCP_KEEPALIVE_SECONDS), prompts (@mcpPrompt), argument autocompletion (completion/complete: automatic from @isIn/@isBoolean, @mcpCompletion for values from your data), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, live views that follow changes, one view per thing, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, per-request logs (wabot:mcp), and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
 ---
 
 # MCP servers
@@ -104,10 +104,16 @@ Optional, next to `@description`:
 
 | Option                                               | MCP result                                                                                               |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `title`                                              | Display name                                                                                             |
+| `title` (a string, or `(container) => string`)       | Display name people see                                                                                  |
 | `readOnly`, `destructive`, `idempotent`, `openWorld` | `annotations` (`readOnlyHint`, …): clients use them to decide whether to ask the user before a call      |
 | `returns: Model` / `returns: [Model]`                | `outputSchema` from the model's validators; each result carries `structuredContent` (+ the JSON as text) |
 | `icons: [{ src, mimeType?, sizes?, theme? }]`        | `icons`                                                                                                  |
+
+A tool has three texts, each for someone else:
+
+- **`name`**: the method name (`createLeadForm`). The identifier the model calls, and what clients store a person's "always allow" under. It never changes and is never translated.
+- **`title`**: what people see as the tool's name in their client. claude.ai shows it on every call. Write it in the language of the people who use the app (`'Crear formulario'`). A function is called when the tools are listed, with the container, for a title that depends on configuration: `title: (c) => c.resolve(AppTexts).createLeadForm`.
+- **`@description`**: what the model reads to decide when and how to call the tool.
 
 Hints are UX, never security: a client may ignore them, so guards and checks still belong in the tool. With `returns`, the returned value is validated before it leaves and **only the model's declared fields are sent** — what the advertised `outputSchema` allows. A value that breaks the model becomes a tool error (`INVALID_TOOL_OUTPUT`): the tool has a bug, and the client never receives data that contradicts the schema. That filter honours the schema; it is not a substitute for mapping — return a DTO anyway.
 
@@ -160,9 +166,23 @@ async salesChart(args: MonthArgs) {
 
 `McpContent.text`, `.image(bytes, mime)`, `.audio(bytes, mime)`, `.resourceLink({ uri, name, ... })`, `.resource({ uri, text | blob, mimeType? })`, `.of(...)` to combine. Bytes may be a `Uint8Array`/`Buffer` or a base64 string. A mindset calling the same tool gets the text blocks, with a placeholder for each image or audio block.
 
+- `withNote(value, note)` — the value plus something the model must know about it, in the tool's words: what the person already sees, what to do next. The value is the result as always (checked against `returns`, sent as `structuredContent`); the note is a text block after it. Say it here rather than in the description when it depends on the result:
+
+```typescript
+import { withNote } from '@wabot-dev/framework'
+
+@description('Show the template with its live preview')
+@toolOptions({ readOnly: true, returns: TemplateDto })
+@mcpWidget(TemplatePreview)
+async showTemplate(args: ShowTemplateArgs) {
+  const dto = this.mapper.map(await this.templates.findOrThrow(args.id), TemplateDto)
+  return withNote(dto, 'The person sees this preview: do not repeat the subject or the body.')
+}
+```
+
 Errors:
 
-- Invalid arguments (failed validators) and exceptions thrown by the tool come back as a **tool error** (`isError: true`) with the description, so the model can correct itself — never as a protocol error.
+- Invalid arguments (failed validators) and exceptions thrown by the tool come back as a **tool error** (`isError: true`) with the description, so the model can correct itself — never as a protocol error. The model reads the message of a 4xx `CustomError` only, in development and production alike: anything else arrives as `Internal error` (plus its `humanMessage`) and the whole error goes to the log. Throw `CustomError({ httpCode: 4xx, message })` for refusals the model must act on (see `CustomError` in `wabot-ops`).
 - An unknown or denied tool name is a protocol error (`-32602`).
 
 ### Progress and cancellation — `McpRequestContext`
@@ -234,7 +254,7 @@ So everything before an `elicit` runs once per round: reads are fine, but writes
 
 - The result is `{ action: 'accept', content }` (`content` is a validated instance of the class) or `{ action: 'decline' | 'cancel' }`. Handle all three. Content that fails the validators is asked again; the method never sees it.
 - **The client's Accept / Decline buttons are the yes and the no.** A plain confirmation is a form with no fields — `class DeleteConfirmation {}` and `if (answer.action !== 'accept')`. Never add a "tick to confirm" checkbox: people press Accept and leave it unticked (seen with Claude Code), so the action silently doesn't happen. Fields are for data you need: a reason, a date, a choice.
-- Forms are flat: strings (`@isString`, `@isDate` → date-time), numbers, booleans, `@isIn` enums and `@isArray()` + `@isIn` multi-selects. `@description` is the field help, `@isOptional` makes it optional. A nested `@isModel` throws.
+- Forms are flat: strings (`@isString`, `@isDate` → date-time, `@isEmail` → email, `@isUrl` → uri, `@matches`), numbers, booleans, `@isIn` enums and `@isArray()` + `@isIn` multi-selects. `@description` is the field help. A field initializer is the field's default and makes it optional, as `@isOptional` does. A `@matches` pattern is not sent to the client, which has no way to show it; the answer is checked against it when it comes back. A nested `@isModel` or `@isOneOf` throws.
 - **Never ask for passwords, API keys, tokens or payment data in a form.** Send the user to a page of yours instead: `await request.elicitUrl({ message, url })` returns `'accept' | 'decline' | 'cancel'`. Accepting means they agreed to open it, not that they finished: check your own state (e.g. the stored third-party token) and, if it is not there yet, return a message or ask again with another `key`. That page must verify that whoever opens it is the same user (session cookie / same `sub`) — never put personal data or a pre-authenticated link in the URL.
 - A client that did not declare elicitation gets a `-32021` protocol error (missing client capability), never a form. Use `request.canElicit()` (or `canElicit('url')`) to do something else for those clients — e.g. proceed without confirming a harmless action, or refuse a destructive one with a message.
 - Each question is found by its position in the request (`input-1`, `input-2`, …) and an answer only counts for the exact question it was given to (same form, same message). If which questions you ask depends on data that can change between rounds, pass a stable `key: 'confirm-cancel'`.
@@ -507,6 +527,8 @@ findOrder(args: FindOrderArgs) { ... }
 refreshOrder(args: FindOrderArgs) { ... }
 ```
 
+`@mcpWidget(Widget, { visibility?, live? })`: `visibility` says who may call the tool (`['model', 'app']` by default; `['app']` hides it from the model); `live` keeps the open view current — see "One view per thing" below.
+
 Nothing else to register: the server advertises the `resources` capability, lists `ui://<server name>/<widget name>` (mimeType `text/html;profile=mcp-app`) and adds `_meta.ui.resourceUri` to the linked tools.
 
 Hooks and API (all from `@wabot-dev/framework/ui`, re-render when the host sends data):
@@ -517,6 +539,7 @@ Hooks and API (all from `@wabot-dev/framework/ui`, re-render when the host sends
 | `useToolInput<T>()`     | The tool's arguments, once the host sent them                                                                                                                                      |
 | `useToolInputPartial()` | Arguments while the model is still writing them (previews only)                                                                                                                    |
 | `useToolCancelled()`    | The reason, if the host cancelled the call                                                                                                                                         |
+| `useLiveRefresh()`      | `{ active, changedAt }` for a `live` view: whether it keeps its result current, and when a refresh last brought a change (to flash "Updated")                                      |
 | `useHostContext()`      | `theme`, `displayMode`, `locale`, `timeZone`, `platform`, `containerDimensions`, `safeAreaInsets`, `styles`                                                                        |
 | `useWidget()`           | `callTool(name, args)`, `readResource(uri)`, `sendMessage(text)`, `updateModelContext({ content?, structuredContent? })`, `openLink(url)`, `requestDisplayMode(mode)`, `connected` |
 
@@ -532,6 +555,35 @@ Hooks and API (all from `@wabot-dev/framework/ui`, re-render when the host sends
 | `prefersBorder`                                                              | Ask for a border and background (`true`) or none (`false`)                                                           |
 | `domain`                                                                     | Dedicated sandbox origin, in the format a specific host documents                                                    |
 
+### One view per thing — `live`
+
+Every call of a tool linked to a widget adds another copy of the view to the chat, and **the model never sees the views**. So when a tool that creates or edits also opens the view, the model calls a "show" tool right after, "to show it" — two copies — and each edit adds one more. Seen in claude.ai, even with descriptions saying the preview was already on screen. The flow that works:
+
+- Link the widget to **one read-only tool that shows the thing**, with `live: true`. The copy the person keeps open (inline, or expanded beside the chat) calls that tool again, with the same arguments, and re-renders when the result changed: every 2 s while things change, every 10 s after 5 quiet minutes, paused while the page is hidden, stopped after 5 failed calls in a row (tune with `live: { everyMs, slowEveryMs, slowAfterMs, maxFailures }`). `useToolResult()` always returns the latest result.
+- Tools that create or edit **don't** link the widget. The one that creates asks for the show tool in its description ("Then call showForm once: the person gets a live preview"); the ones that edit say that the open view refreshes by itself and that the show tool must not be called again.
+- Say in descriptions and server `instructions` what the person already sees. Never "show the person the result" or "after each change, show the preview": the model takes it literally — it called the show tool again after every change, and opened the page in its own browser to check it.
+- Leave out of edit results what the person already has on screen, like a public URL they got a minute ago: the model repeats what it reads.
+- A choice that changes what an open view shows — which contact a preview is filled with, a filter — cannot go in the show tool's arguments: the view repeats them as they were. Keep it on the server per caller (keyed by the teammate's id), set it with a tool of its own ("Fill the preview with this contact's data; the preview on screen refreshes by itself"), and have the show tool read it.
+
+```typescript
+@description('Create a form. Then call showForm once: the person gets a live preview with its URL, and later changes refresh it')
+@toolOptions({ returns: FormView })
+createForm(args: CreateFormArgs) { ... }
+
+@description('Change the look of a form. The preview the person has open refreshes by itself: do not call showForm again')
+@toolOptions({ returns: SavedForm }) // no URL: they already have it
+styleForm(args: StyleFormArgs) { ... }
+
+@description('Show the person the live preview of a form, with its URL. Once after createForm, or for a form not on screen in this chat')
+@toolOptions({ readOnly: true, returns: FormView })
+@mcpWidget(FormPreview, { live: true })
+showForm(args: FormIdArgs) { ... }
+```
+
+The framework checks what it can: `live` needs `@toolOptions({ readOnly: true })`, since the view repeats the call, and a `visibility` that includes `app`; intervals are at least 1 s. At startup it warns, with these tips, when a widget opens from more than one tool the model can call. It never adds text to your descriptions: writing them is your part.
+
+`live` is a wabot extension over MCP Apps: the timing travels in the tool's `_meta['dev.wabot/live']` and, with the tool name and arguments, in each result's `_meta`. Each refresh is a real tool call through the host (keep the tool cheap). A host that does not let views call tools just shows the first result.
+
 Rules for widgets:
 
 - The view runs in a sandbox with **no network by default**: get data from the tool result or `callTool`, not from `fetch` (declare `csp.connectDomains` if you must). Everything you import — components, CSS modules, small images (inlined as data URLs) — is bundled into the document.
@@ -541,7 +593,9 @@ Rules for widgets:
 - `sendMessage` only from a user's click, and expect it can fail: claude.ai asks the user to allow each message and shows it as the app's words, not the user's, so write it as the widget speaking ("The user rolled 1 and 3 in the dice widget"). It rejects if the host refuses — show that in the view.
 - The model only saw the result of the call that opened the widget. When the user changes something in the view that the model should know — reloads, picks, edits — say it with `updateModelContext`, or the model answers from stale data (seen in claude.ai: the user re-rolled the dice, Claude kept quoting the first roll).
 
-Build and dev: the runner discovers `*.widget.tsx` files and bundles a widget from source on every read (served with `ttlMs: 0`, so hosts always get the latest). The production build (`wabot build`) bundles each widget once, minified, and embeds its HTML in the server bundle — no assets to deploy.
+Build and dev: the runner discovers `*.widget.tsx` files and bundles a widget from source on every read (served with `ttlMs: 0`). The production build (`wabot build`) bundles each widget once, minified, and embeds its HTML in the server bundle — no assets to deploy.
+
+Iterating against claude.ai: it keeps a connector's tool list after the server changes — it ignores `notifications/tools/list_changed`, the `ttlMs` cache hint and `serverInfo.version` (seen here, and reported in [anthropics/claude-ai-mcp#45](https://github.com/anthropics/claude-ai-mcp/issues/45) and [#1182](https://github.com/anthropics/claude-ai-mcp/issues/1182); the list expires on its own after an hour or more). After changing tools, refresh it by hand: Settings → Connectors → the connector's ⋮ menu → **Refresh tools list**, then start a new chat (an open chat keeps the tools it started with); disconnecting and connecting also works. Each widget's URI carries a hash of its HTML (`ui://shop/OrderCard?v=3f9a…`, any version reads the current one), so once the list is refreshed the host loads the new view instead of the copy it kept. Claude Code refreshes on `/mcp` → reconnect. To see which tools a host calls while you iterate, add a middleware on the server class that logs `req.body.method` and `req.body.params?.name`.
 
 ## Auth, rate limits and other middlewares
 
@@ -582,7 +636,7 @@ What it does:
 
 The token's `aud` must hold `MCP_OAUTH_RESOURCE`. Clients send it as the `resource` parameter, but some authorization servers ignore it — Keycloak does: add an Audience mapper with that URL to the client scope clients request (e.g. a default `mcp:use` scope). Clients find the scope in the `401` challenge and register themselves (dynamic client registration, or a Client ID Metadata Document where the server supports it), so the authorization server must allow that for their redirect URIs: `https://claude.ai/api/mcp/auth_callback` for claude.ai and a loopback `http://localhost:<any port>/callback` for Claude Code.
 
-Per-tool scopes: `@mcpScopes('orders:write')` next to `@description`. A call whose token lacks it gets `403 insufficient_scope` naming every scope the call needs, and the client re-authorizes with them. `scopeSatisfies(granted, required)` handles scope hierarchies.
+Per-tool scopes: `@mcpScopes('orders:write')` next to `@description`. A call whose token lacks it gets `403 insufficient_scope` naming every scope the call needs, and the client re-authorizes with them. `scopeSatisfies(granted, required)` handles scope hierarchies. Code that runs a tool outside a request (see "Run a tool from code" in `wabot-agents`) reads them with `container.resolve(McpServerMetadataStore).getToolScopes(OrdersTools)` — a `Map` from function name to its scopes — and checks them itself: a direct call skips the server's authorization.
 
 Other `oauth` fields: `scopesSupported` (default: required + every `@mcpScopes`), `algorithms`, `clockToleranceSeconds` (30), `resourceName`, `resourceDocumentation`, and `verifyToken(token) => claims` to replace JWT validation (opaque tokens checked by introspection — the audience check is then yours). Don't combine `oauth` with `@jwtGuard`/`@apiKeyGuard` on the same server: both would assign `Auth`. Never forward the client's token to other APIs (token passthrough is forbidden): call them with the server's own credentials.
 
@@ -606,6 +660,15 @@ Clients connect to the endpoint URL; nothing launches the app as a subprocess. T
 ## Protocol errors
 
 JSON-RPC errors with the HTTP status the spec requires: `400` for bad `_meta`, headers or version, `404` for unknown methods, `405` for `GET`/`DELETE`, `413` for a body over `bodyLimit`. A guard or rate limit that refuses a request answers its own status (`401`, `403`, `429`) with JSON-RPC code `-32000` and `data.httpStatus`. Unexpected exceptions answer `500` / `-32603` "Internal error" and are logged; their message never reaches the client.
+
+## What the client called — `wabot:mcp` logs
+
+Each request logs one line on `wabot:mcp:debug`: the method, the tool / resource URI / prompt, the client (`clientInfo`), the caller (the authorization's `subject`: a member id or the token's `sub`, never an email), the duration and how it ended (`ok`, `tool error`, `refused 403`, `error -32602`, `failed`). Turn it on with `DEBUG=wabot:mcp:*` (or `WABOT_LOG_LEVEL=debug` in JSON) when you need to know what an agent actually did:
+
+```
+wabot:mcp:debug tools/call createDeal → ok 84ms
+wabot:mcp:debug tools/call moveDeal → tool error 12ms
+```
 
 ## Testing — `createMcpHarness`
 
@@ -663,6 +726,17 @@ test('finds an order', async () => {
   ```
 
 - `mcp.withAppsSupport()` — a client that declares it renders widgets: it sees `_meta.ui`, app-only tools and the `ui://` resources (the default client does not). Pass `widgetFiles: [path]` to `createMcpHarness` so reading a `ui://` resource bundles the real widget.
+- `createWidgetPreview(mcp.withAppsSupport(), { tool, arguments?, result?, hostContext? })` — see a view without an MCP client. It calls the tool (or takes `result`), reads its view as a host would, and returns `{ html, result, widgetHtml }`: `html` is a page that plays the host (the MCP Apps handshake, the input, the result). Write it to a file and open it in a browser. Its toolbar switches theme and display mode, and what the view asks the host (`sendMessage`, `openLink`, a tool call) is listed under it. A call to the same tool (a live view) gets the same result again; other tools are not available there.
+
+```typescript
+const preview = await createWidgetPreview(mcp.withAppsSupport(), {
+  tool: 'showOrder',
+  arguments: { id: 'A-1' },
+  hostContext: { theme: 'dark', locale: 'es-CO' },
+})
+writeFileSync('tmp/order-preview.html', preview.html)
+```
+
 - `mcp.endpoint` is the full URL, to point a real MCP client at it.
 
 ## Rules

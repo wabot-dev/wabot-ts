@@ -8,7 +8,14 @@ import {
   type IMcpContentBlock,
   type IMcpReadResourceResult,
 } from '../protocol'
-import { type IMcpHostContext, MCP_APPS_PROTOCOL_VERSION, type McpDisplayMode } from './appProtocol'
+import {
+  type IMcpHostContext,
+  type IMcpLiveConfig,
+  MCP_APPS_PROTOCOL_VERSION,
+  MCP_LIVE_DEFAULTS,
+  MCP_LIVE_META_KEY,
+  type McpDisplayMode,
+} from './appProtocol'
 
 /** The tool result the host hands the view (`structuredContent` is never shown to the model). */
 export interface IWidgetToolResult<S = unknown> {
@@ -36,6 +43,10 @@ export interface IWidgetState {
   hostContext: Signal<IMcpHostContext>
   /** True after the handshake with the host completed. */
   connected: Signal<boolean>
+  /** True while a live view keeps its result current. */
+  liveActive: Signal<boolean>
+  /** When the live refresh last brought a different result (epoch ms). */
+  liveChangedAt: Signal<number | undefined>
 }
 
 interface IGlobalBridge {
@@ -61,6 +72,8 @@ function global(): IGlobalBridge {
         cancelled: signal(undefined),
         hostContext: signal({}),
         connected: signal(false),
+        liveActive: signal(false),
+        liveChangedAt: signal(undefined),
       },
     }
     holder[GLOBAL_KEY] = value
@@ -94,11 +107,129 @@ export interface IWidgetAppInfo {
   version: string
 }
 
+/** A tool call the host never answered counts as a failure after this long. */
+const LIVE_CALL_TIMEOUT_MS = 15_000
+
+function isPageVisible(): boolean {
+  const doc = (globalThis as { document?: { visibilityState?: string } }).document
+  return !doc || doc.visibilityState !== 'hidden'
+}
+
+function fingerprint(result: IWidgetToolResult): string {
+  return JSON.stringify(result.structuredContent ?? result.content ?? null)
+}
+
+/** How to call the view's tool again: from the result, or from the host context and tool input. */
+function liveConfig(result: IWidgetToolResult, state: IWidgetState): IMcpLiveConfig | undefined {
+  if (result.isError) return undefined
+  const fromResult = result._meta?.[MCP_LIVE_META_KEY] as IMcpLiveConfig | undefined
+  if (fromResult && typeof fromResult.tool === 'string') {
+    return { ...MCP_LIVE_DEFAULTS, ...fromResult }
+  }
+  const tool = state.hostContext.value.toolInfo?.tool
+  const timing = (tool?._meta as Record<string, unknown> | undefined)?.[MCP_LIVE_META_KEY]
+  if (tool?.name && timing && typeof timing === 'object') {
+    return {
+      ...MCP_LIVE_DEFAULTS,
+      ...(timing as object),
+      tool: tool.name,
+      arguments: state.toolInput.value ?? {},
+    }
+  }
+  return undefined
+}
+
+/**
+ * Keeps a live view's result current (`@mcpWidget(…, { live })`): calls the
+ * same tool again through the host and replaces the result when it changed.
+ * Fast while things change, slower after a quiet while, paused while the page
+ * is hidden, stopped after a few failures in a row.
+ */
+class LiveRefresh {
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private stopped = false
+  private failures = 0
+  private lastChange = Date.now()
+  private current: string
+  private readonly onVisibility = () => {
+    if (isPageVisible()) this.schedule(0)
+  }
+
+  constructor(
+    private readonly bridge: WidgetBridge,
+    private readonly config: IMcpLiveConfig,
+    result: IWidgetToolResult,
+  ) {
+    this.current = fingerprint(result)
+    const doc = (globalThis as { document?: EventTarget }).document
+    doc?.addEventListener?.('visibilitychange', this.onVisibility)
+    bridge.state.liveActive.value = true
+    this.schedule(config.everyMs)
+  }
+
+  stop(): void {
+    if (this.stopped) return
+    this.stopped = true
+    clearTimeout(this.timer)
+    const doc = (globalThis as { document?: EventTarget }).document
+    doc?.removeEventListener?.('visibilitychange', this.onVisibility)
+    this.bridge.state.liveActive.value = false
+  }
+
+  private schedule(ms: number): void {
+    if (this.stopped) return
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => void this.tick(), ms)
+  }
+
+  private callTool(): Promise<IWidgetToolResult | undefined> {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('timeout')), LIVE_CALL_TIMEOUT_MS)
+      this.bridge
+        .request('tools/call', { name: this.config.tool, arguments: this.config.arguments ?? {} })
+        .then(
+          (result) => {
+            clearTimeout(timeout)
+            resolve(result)
+          },
+          (err) => {
+            clearTimeout(timeout)
+            reject(err)
+          },
+        )
+    })
+  }
+
+  private async tick(): Promise<void> {
+    // Hidden: wait for the page to show again (onVisibility).
+    if (this.stopped || !isPageVisible()) return
+    try {
+      const result = await this.callTool()
+      if (this.stopped) return
+      if (!result || result.isError) throw new Error('refresh failed')
+      this.failures = 0
+      const print = fingerprint(result)
+      if (print !== this.current) {
+        this.current = print
+        this.lastChange = Date.now()
+        this.bridge.state.toolResult.value = result
+        this.bridge.state.liveChangedAt.value = this.lastChange
+      }
+    } catch {
+      if (this.stopped) return
+      if (++this.failures >= this.config.maxFailures) return this.stop()
+    }
+    const quiet = Date.now() - this.lastChange >= this.config.slowAfterMs
+    this.schedule(quiet ? this.config.slowEveryMs : this.config.everyMs)
+  }
+}
+
 /** The JSON-RPC connection from the view to its host. */
 export class WidgetBridge {
   private nextId = 1
   private readonly pending = new Map<number, IPending>()
   private readonly stop: () => void
+  private live: LiveRefresh | undefined
 
   constructor(
     private readonly transport: IWidgetTransport,
@@ -138,6 +269,7 @@ export class WidgetBridge {
   }
 
   close(): void {
+    this.stopLive()
     this.stop()
     for (const { reject } of this.pending.values()) {
       reject(new WidgetRequestError(-32000, 'Widget bridge closed'))
@@ -178,8 +310,14 @@ export class WidgetBridge {
     }
   }
 
+  private stopLive(): void {
+    this.live?.stop()
+    this.live = undefined
+  }
+
   /** Requests the host sends the view. */
   private answer(id: unknown, method: string): void {
+    if (method === 'ui/resource-teardown') this.stopLive()
     if (method === 'ui/resource-teardown' || method === 'ping') {
       this.transport.post({ jsonrpc: '2.0', id, result: {} })
       return
@@ -203,9 +341,15 @@ export class WidgetBridge {
           state.toolInputPartial.value = params.arguments ?? {}
         }
         break
-      case 'ui/notifications/tool-result':
-        state.toolResult.value = params as IWidgetToolResult
+      case 'ui/notifications/tool-result': {
+        const result = params as IWidgetToolResult
+        state.toolResult.value = result
+        state.liveChangedAt.value = undefined
+        this.stopLive()
+        const config = liveConfig(result, state)
+        if (config) this.live = new LiveRefresh(this, config, result)
         break
+      }
       case 'ui/notifications/tool-cancelled':
         state.cancelled.value = typeof params.reason === 'string' ? params.reason : 'cancelled'
         break
@@ -254,6 +398,16 @@ export function useToolResult<S = unknown>(): IWidgetToolResult<S> | undefined {
 /** The cancellation reason if the host cancelled the tool call. */
 export function useToolCancelled(): string | undefined {
   return widgetState().cancelled.value
+}
+
+/**
+ * Whether the view keeps its result current (`@mcpWidget(…, { live: true })`),
+ * and when a refresh last brought a change — e.g. to flash "Updated".
+ * `useToolResult()` already returns the latest result.
+ */
+export function useLiveRefresh(): { active: boolean; changedAt: number | undefined } {
+  const state = widgetState()
+  return { active: state.liveActive.value, changedAt: state.liveChangedAt.value }
 }
 
 /** Theme, display mode, locale, container size and the rest of the host context. */

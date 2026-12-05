@@ -17,6 +17,15 @@ function getClassHierarchy(cls: Function) {
   return classes
 }
 
+/** The field initializers of a model, from an instance; none if it needs constructor arguments. */
+function initialValues(model: Function): Record<string, unknown> {
+  try {
+    return { ...new (model as any)() }
+  } catch {
+    return {}
+  }
+}
+
 @singleton()
 export class ValidationMetadataStore {
   private validators = new Map<Function, Map<string, IValidatorMetadata[]>>()
@@ -78,10 +87,23 @@ export class ValidationMetadataStore {
     const modelValidators: IModelValidatorsInfo<V> = {
       modelConstructor: modelConstructor,
       modelHierarchy: constructors as any,
+      // Parents first, so a subclass that declares a property again (an
+      // optional field in UpdateArgs) replaces its validators.
       properties: Object.assign(
         {},
-        ...constructors.map((x) => this.getConstructorPropertiesValidatorsInfo(x as any)),
+        ...[...constructors]
+          .reverse()
+          .map((x) => this.getConstructorPropertiesValidatorsInfo(x as any)),
       ),
+    }
+
+    // A field with an initializer (`stage = 'lead'`) may be left out: it
+    // takes that value, as `@isOptional()` with a default does.
+    const defaults = initialValues(modelConstructor)
+    for (const [name, property] of Object.entries(modelValidators.properties)) {
+      if (!property || defaults[name] === undefined) continue
+      property.isOptional = true
+      property.default = defaults[name]
     }
 
     return modelValidators

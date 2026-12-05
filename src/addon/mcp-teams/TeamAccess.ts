@@ -46,7 +46,12 @@ export class TeamAccess {
     if (role === undefined && !member.teamRole) return undefined
     const permissions =
       member.teamRole === 'owner'
-        ? [...[...server.roles.values()].flat(), ...server.scopes, TEAM_MANAGE]
+        ? [
+            ...[...server.roles.values()].flat(),
+            ...server.permissions.keys(),
+            ...server.scopes,
+            TEAM_MANAGE,
+          ]
         : [
             ...(role !== undefined ? server.roles.get(role)! : []),
             ...(member.teamRole === 'admin' ? [TEAM_MANAGE] : []),

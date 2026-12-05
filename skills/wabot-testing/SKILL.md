@@ -180,7 +180,7 @@ test('auth paths', async () => {
 
 ## MCP server tests — `McpHarness`
 
-`createMcpHarness({ servers, jwt?, register?, clientInfo? })` mounts `@mcpServer` classes on a private ephemeral-port server and speaks MCP 2026-07-28 for you (required `_meta` and mirrored headers). `discover()`, `listTools()`, `callTool(name, args)`, `listResources()`, `listResourceTemplates()`, `readResource(uri)`, `listPrompts()` and `getPrompt(name, args)` return results and throw `McpHarnessError` on JSON-RPC errors; `request(method, params, options)` / `raw(body, options)` return `{ status, body, headers, notifications }` for protocol assertions (`notifications` are the progress events streamed over SSE when the request passed `meta: { progressToken }`). `harness.as(authInfo)` sends a signed Bearer token through the real `@jwtGuard`; `harness.withHeaders({ Authorization: 'Api-Key …' })` for API keys. `completePrompt(name, argument, value, otherArgs?)` / `completeResource(uriTemplate, …)` return argument suggestions. `client.listen(filter)` opens a `subscriptions/listen` stream (`acknowledged`, `next()`, `close()`) to test `McpNotifier` calls. `client.withElicitation((request, key) => answer)` plays the user for tools that call `request.elicit` (answers every `input_required` round and retries; `client.asked` records the questions). `harness.withAppsSupport()` is a client that renders MCP App widgets (sees `_meta.ui`, app-only tools and `ui://` resources); `widgetFiles: [path]` lets `readResource('ui://…')` bundle the real widget. `harness.endpoint` is the URL for a real MCP client. Details in `wabot-mcp`.
+`createMcpHarness({ servers, jwt?, register?, clientInfo? })` mounts `@mcpServer` classes on a private ephemeral-port server and speaks MCP 2026-07-28 for you (required `_meta` and mirrored headers). `discover()`, `listTools()`, `callTool(name, args)`, `listResources()`, `listResourceTemplates()`, `readResource(uri)`, `listPrompts()` and `getPrompt(name, args)` return results and throw `McpHarnessError` on JSON-RPC errors; `request(method, params, options)` / `raw(body, options)` return `{ status, body, headers, notifications }` for protocol assertions (`notifications` are the progress events streamed over SSE when the request passed `meta: { progressToken }`). `harness.as(authInfo)` sends a signed Bearer token through the real `@jwtGuard`; `harness.withHeaders({ Authorization: 'Api-Key …' })` for API keys. `completePrompt(name, argument, value, otherArgs?)` / `completeResource(uriTemplate, …)` return argument suggestions. `client.listen(filter)` opens a `subscriptions/listen` stream (`acknowledged`, `next()`, `close()`) to test `McpNotifier` calls. `client.withElicitation((request, key) => answer)` plays the user for tools that call `request.elicit` (answers every `input_required` round and retries; `client.asked` records the questions). `harness.withAppsSupport()` is a client that renders MCP App widgets (sees `_meta.ui`, app-only tools and `ui://` resources); `widgetFiles: [path]` lets `readResource('ui://…')` bundle the real widget, and `createWidgetPreview(client, { tool, arguments? })` gives a page to open in a browser with the view inside a host that plays MCP Apps. `harness.endpoint` is the URL for a real MCP client. Details in `wabot-mcp`.
 
 ```typescript
 const mcp = await createMcpHarness({ servers: [ShopMcpServer], jwt: true })
@@ -241,6 +241,12 @@ await harness.close()
 ```
 
 `get(path, opts?)` renders a view; `action(path, body?, opts?)` POSTs to an action route. Options: `body`, `headers`, `query`, `redirect: 'follow' | 'manual'`. Always `await harness.close()` — it owns a listening server.
+
+Every harness that mounts the app (`createUiHarness`, `createRestHarness`, `createMcpHarness`, `createSocketHarness`) brings its own in-memory `RateLimiter`, so `@rateLimit` and middlewares that use the limiter work as under the runner. Pass `register: [[RateLimiter, mine]]` to use another one.
+
+## Email — `TestEmailSender`
+
+Register `[[EmailSender, mail]]` with `mail = new TestEmailSender()`: it checks each message as a real sender does, keeps it in `mail.sent` with its text part (`last()`, `to(address)`), and `failNext(error)` makes the next send throw. See `wabot-email`.
 
 ## Repositories and validation
 

@@ -1,4 +1,5 @@
 import { AuditLog } from '@/core/audit'
+import { CustomError } from '@/core/error'
 import { container, injectable } from '@/core/injection'
 import { Logger } from '@/core/logger'
 import { McpChangeBus } from '@/feature/mcp'
@@ -13,10 +14,13 @@ import { TeamMemberRoleRepository } from './TeamMemberRoleRepository'
 
 const logger = new Logger('wabot:mcp-teams')
 
-/** A refusal of an administration request, with a message for the admin. */
-export class TeamAdminError extends Error {
+/**
+ * A refusal of an administration request, with a message for the admin. A 4xx:
+ * the agent that called the tool reads the message, also in production.
+ */
+export class TeamAdminError extends CustomError {
   constructor(message: string) {
-    super(message)
+    super({ httpCode: 400, message })
     this.name = 'TeamAdminError'
   }
 }
@@ -81,6 +85,7 @@ export class TeamMembership {
     roles: Record<string, string>
     credential: ITeamPasskeyCredential
     device?: string
+    timeZone?: string
     assignedBy?: string
   }): Promise<TeamMember> {
     const email = TeamMember.normalizeEmail(input.email)
@@ -89,6 +94,7 @@ export class TeamMembership {
     if (member) {
       member.rejoin({ name: input.name, emailCheckedBy: input.emailCheckedBy })
       member.setTeamRole(input.teamRole)
+      member.setTimeZone(input.timeZone)
       await this.members.update(member)
     } else {
       member = new TeamMember({
@@ -98,6 +104,7 @@ export class TeamMembership {
         status: 'active',
         attributes: {},
         ...(input.teamRole ? { teamRole: input.teamRole } : {}),
+        ...(input.timeZone ? { timeZone: input.timeZone } : {}),
       })
       await this.members.create(member)
     }
@@ -288,6 +295,11 @@ export class TeamMembership {
       })
     }
     return summaries
+  }
+
+  /** The time zone of the browser a member just signed in with, if it changed. */
+  async signedInFrom(member: TeamMember, timeZone: string | undefined): Promise<void> {
+    if (member.setTimeZone(timeZone)) await this.members.update(member)
   }
 
   /** Verify-side bookkeeping after a passkey sign-in. */

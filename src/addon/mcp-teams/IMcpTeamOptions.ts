@@ -17,4 +17,13 @@ export interface IMcpTeamOptions {
    * a member without one cannot connect to this server.
    */
   roles: Record<string, string[]>
+  /**
+   * Permissions the app checks itself with `teammate.can()`, rather than a
+   * tool's `@mcpScopes` (a rule about data such as "sees every record", or a
+   * generic tool that reads its permission from configuration), with what
+   * each one allows. Roles grant them like any other permission; the owner
+   * has them all. Tool scopes may be described here too. `listRoles` shows
+   * the descriptions to the admin.
+   */
+  permissions?: Record<string, string>
 }

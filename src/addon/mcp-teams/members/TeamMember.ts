@@ -26,6 +26,11 @@ export interface ITeamMemberData extends IEntityData {
   attributes: TeamAttributes
   /** Last time one of their agents got a token. */
   lastSeenAt?: number
+  /**
+   * IANA time zone (`America/Bogota`) their browser reported when they joined
+   * or last signed in with a passkey.
+   */
+  timeZone?: string
 }
 
 /** A person in the app's team, whatever agent or identity they connect with. */
@@ -60,6 +65,17 @@ export class TeamMember extends Entity<ITeamMemberData> {
 
   get lastSeenAt(): Date | undefined {
     return this.data.lastSeenAt ? new Date(this.data.lastSeenAt) : undefined
+  }
+
+  get timeZone(): string | undefined {
+    return this.data.timeZone
+  }
+
+  /** Whether it changed: the browser they signed in with is somewhere else now. */
+  setTimeZone(timeZone: string | undefined): boolean {
+    if (!timeZone || timeZone === this.data.timeZone) return false
+    this.data.timeZone = timeZone
+    return true
   }
 
   seen(now = Date.now()): void {

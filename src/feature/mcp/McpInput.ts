@@ -166,12 +166,6 @@ export function elicitationSchema(model: IConstructor<any>): IMcpElicitSchema {
   const { properties, required } = buildModelSchema(info, {
     descriptionStore: container.resolve(DescriptionMetadataStore),
   })
-  let defaults: Record<string, unknown> = {}
-  try {
-    defaults = new (model as any)()
-  } catch {
-    // a model whose constructor needs arguments has no defaults
-  }
   const form: Record<string, IMcpElicitProperty> = {}
   for (const [name, schema] of Object.entries(properties)) {
     const flat =
@@ -185,16 +179,9 @@ export function elicitationSchema(model: IConstructor<any>): IMcpElicitSchema {
         `${model.name}.${name}: elicitation forms only take strings, numbers, booleans and enums (got ${schema.type})`,
       )
     }
-    const value = defaults[name]
-    const blank =
-      value === undefined ||
-      value === null ||
-      value === '' ||
-      (Array.isArray(value) && !value.length)
-    form[name] = {
-      ...(schema as IMcpElicitProperty),
-      ...(blank ? {} : { default: value instanceof Date ? value.toISOString() : value }),
-    }
+    // Forms take no `pattern`: the answer is still checked against it when it comes back.
+    const { pattern: _pattern, ...field } = schema
+    form[name] = field as IMcpElicitProperty
   }
   const built: IMcpElicitSchema = {
     type: 'object',

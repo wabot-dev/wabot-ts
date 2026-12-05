@@ -12,6 +12,8 @@ export interface IMcpTeamServer {
   /** Login sources accepted on this server. */
   sources: string[]
   roles: ReadonlyMap<string, readonly string[]>
+  /** `@mcpTeam({ permissions })`: permission → what it allows. */
+  permissions: ReadonlyMap<string, string>
   /** Every `@mcpScopes` scope of its tools. */
   scopes: string[]
 }
