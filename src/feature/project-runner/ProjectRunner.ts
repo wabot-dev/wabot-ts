@@ -64,6 +64,9 @@ import {
 import { scanProjectFiles } from './scanner'
 import { EmailSender } from '../email/EmailSender'
 import { isMissingPackageError } from './isMissingPackageError'
+import { LocalUploadStore } from '../../addon/upload/LocalUploadStore'
+import { mountUploads } from '../upload/mountUploads'
+import { UploadStore } from '../upload/UploadStore'
 
 export interface IProjectRunnerConfig {
   directories?: string[]
@@ -418,6 +421,9 @@ export class ProjectRunner {
       ? this.registerPostgresAdapters(components)
       : this.registerMemoryAdapters(components))
     await this.registerEmailSender()
+    if (!container.isRegistered(UploadStore, true)) {
+      container.register(UploadStore, { useClass: LocalUploadStore })
+    }
   }
 
   /** `SMTP_URL` makes the app send email through that server, unless it registered its own sender. */
@@ -557,7 +563,8 @@ export class ProjectRunner {
       components.mcpServers.length > 0 ||
       components.voiceControllers.length > 0
     ) {
-      container.resolve(ExpressProvider).getExpress()
+      // The route upload links point to (Uploads.create), for any tool or page.
+      mountUploads(container.resolve(ExpressProvider).getExpress())
     }
 
     let chatChannels: IChatChannel[] = []

@@ -11,6 +11,7 @@ import { McpError } from './McpError'
 import { McpAuthError } from './auth/McpAuthError'
 import { McpRequestContext } from './McpRequestContext'
 import { type IMcpListenStream, type IMcpMessage, McpServerRuntime } from './McpServerRuntime'
+import { mountUploads } from '@/feature/upload/mountUploads'
 import { type IMcpJsonRpcResponse, MCP_ERROR, MCP_HEADERS, type McpRequestId } from './protocol'
 
 export interface IRegisterMcpServersOptions {
@@ -43,6 +44,8 @@ export function registerMcpServers(
   const baseContainer = options.baseContainer ?? container
   const expressProvider = options.expressProvider ?? baseContainer.resolve(ExpressProvider)
   const app = expressProvider.getExpress()
+  // Tools hand out upload links (Uploads.create): the route they point to.
+  mountUploads(app, baseContainer)
 
   const paths = new Map<string, string>()
   for (const ctor of servers) {

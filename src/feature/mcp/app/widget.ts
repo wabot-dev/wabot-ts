@@ -20,6 +20,11 @@ export interface IWidgetOptions {
   domain?: string
   /** Ask the host for a visible border and background (`true`) or none (`false`). */
   prefersBorder?: boolean
+  /**
+   * The view sends files to upload links (`uploadFile`): the app's public
+   * origin (`WABOT_PUBLIC_URL`) is added to `csp.connectDomains`.
+   */
+  uploads?: boolean
 }
 
 export interface IWidgetMeta {

@@ -669,6 +669,24 @@ export class McpHarness extends McpTestClient {
     return this.baseUrlValue
   }
 
+  /**
+   * Send a file to an upload link a tool handed out (`Uploads.create`), as
+   * `curl -T` would: to this harness, whatever origin the link names.
+   */
+  async upload(
+    url: string,
+    file: Buffer | string,
+    options: { name?: string } = {},
+  ): Promise<{ status: number; body: any }> {
+    const target = new URL(url)
+    const response = await fetch(new URL(target.pathname + target.search, this.baseUrlValue), {
+      method: 'PUT',
+      body: new Uint8Array(typeof file === 'string' ? Buffer.from(file) : file),
+      headers: options.name ? { 'X-File-Name': encodeURIComponent(options.name) } : {},
+    })
+    return { status: response.status, body: await response.json().catch(() => undefined) }
+  }
+
   /** Full URL of the (first) MCP endpoint, for real MCP clients. */
   get endpoint(): string {
     return new URL(this.path, this.baseUrlValue).toString()

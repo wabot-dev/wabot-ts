@@ -65,6 +65,9 @@ export {
   WidgetRequestError,
 } from '@/feature/mcp/app/bridge'
 export type { IWidgetApi, IWidgetToolResult } from '@/feature/mcp/app/bridge'
+// Send a picked or dropped file to an upload link (Uploads.create) from a widget or an island.
+export { uploadFile, UploadFileError } from '@/feature/upload/uploadFile'
+export type { IUploadFileOptions, IUploadFileResult } from '@/feature/upload/uploadFile'
 export type {
   IMcpHostContext,
   IMcpWidgetCsp,

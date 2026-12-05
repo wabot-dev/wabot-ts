@@ -1,6 +1,6 @@
 ---
 name: wabot-mcp
-description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), a note for the model next to a result (withNote), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), using the app's own LLM in a tool instead of sampling (sampling and roots are deprecated and not supported), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), resource subscriptions and change notifications (subscriptions/listen, McpNotifier.resourceUpdated / resourcesListChanged, Postgres LISTEN/NOTIFY across instances, MCP_KEEPALIVE_SECONDS), prompts (@mcpPrompt), argument autocompletion (completion/complete: automatic from @isIn/@isBoolean, @mcpCompletion for values from your data), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, live views that follow changes, one view per thing, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, per-request logs (wabot:mcp), and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
+description: Use when exposing a Wabot app to MCP clients (Claude, ChatGPT, Cursor, IDEs, other agents) as a Model Context Protocol server. Covers @mcpServer (Streamable HTTP, MCP revision 2026-07-28, stateless), reusing @tools classes as MCP tools, @toolOptions (title, behavior hints, structured output), McpContent (images, audio, resource links), a note for the model next to a result (withNote), progress and cancellation through McpRequestContext, asking the user mid-call with elicitation (request.elicit forms from validated classes, request.elicitUrl, canElicit, MCP_STATE_SECRET), files from the person through one-time upload links (Uploads, curl -T, the upload page, uploadFile from a widget drop zone, UploadStore / LocalUploadStore, WABOT_PUBLIC_URL), using the app's own LLM in a tool instead of sampling (sampling and roots are deprecated and not supported), resources and resource templates (@mcpResource, @mcpResourceTemplate), dynamic paginated resource lists from repositories (@mcpResourceList), resource subscriptions and change notifications (subscriptions/listen, McpNotifier.resourceUpdated / resourcesListChanged, Postgres LISTEN/NOTIFY across instances, MCP_KEEPALIVE_SECONDS), prompts (@mcpPrompt), argument autocompletion (completion/complete: automatic from @isIn/@isBoolean, @mcpCompletion for values from your data), widgets / MCP Apps (defineWidget in *.widget.tsx, @mcpWidget, live views that follow changes, one view per thing, useToolResult/useWidget hooks), guards and @rateLimit on the server class, OAuth 2.1 resource server (oauth, MCP_OAUTH_*, @mcpScopes, McpAccessToken), connecting clients (Claude Code, Cursor, claude.ai, ChatGPT) by URL — no stdio, allowedOrigins, cache hints, error mapping, per-request logs (wabot:mcp), and createMcpHarness for tests. Tools themselves are written as in wabot-mindset; auth guards come from wabot-auth.
 ---
 
 # MCP servers
@@ -93,6 +93,16 @@ The runner discovers `@mcpServer` classes like controllers and mounts each on th
 | `bodyLimit`                                             | Largest request body. Default `4mb`                                                           |
 
 `server/discover` advertises only what the server has: `tools` when it lists tool classes, `resources` when it has resource methods, `prompts` when it has prompt methods. Methods for a capability the server does not have answer `-32601`.
+
+### Keeping the agent brief
+
+The client's model writes every answer, from what the server gives it. Seen in claude.ai: long answers, explanations of how the app works, offers to "check which one". What helps:
+
+- Say how to answer, once, in `instructions`: "in one or two short sentences, say what changed or the one thing you need from the person; results and views already show the details: do not repeat them, do not explain how the app works unless asked, and do not end by offering more help".
+- Rules in `instructions` and descriptions come back to the person almost word for word ("no email goes to it until someone confirms whose it is"). Write them short.
+- A result that says "tell the person what would happen" gets a full narration: ask for the decision instead ("nothing changed yet: ask in one line whether to import").
+- Give the specifics in the result (which phone, which contacts): with only a count, the model offers to go and look.
+- A one-line `summary` next to the structured data gives the model something short to relay.
 
 ## Tools
 
@@ -265,6 +275,129 @@ So everything before an `elicit` runs once per round: reads are fine, but writes
 ```bash
 MCP_STATE_SECRET=<long random string>  # same value on every instance; without it each process uses its own key and a retry that lands on another instance (or after a restart) fails
 MCP_STATE_TTL_SECONDS=900              # optional: how long the user has to answer (default 15 min)
+```
+
+### Files from the person — `Uploads`
+
+A tool that needs a file (a spreadsheet to import, a document) never takes its content as a tool argument: the model would have to copy every byte into the call, and it truncates or invents. It hands out an **upload link** instead: one file, once, within 15 minutes. The same link works for every client:
+
+- an agent that runs commands sends it with `curl -T "<file>" "<url>"`. That includes Claude Code and claude.ai with code execution, which has the files attached to the chat in its sandbox (seen: it uploads them itself). The link ends with `/`, so curl appends the file's name and the file keeps it;
+- a person opens the link in the browser and gets a page to pick or drop the file (in their browser's language);
+- a widget sends it from a drop zone (`uploadFile`), in hosts that render views (claude.ai).
+
+**Two tools, not one.** A host renders the view on every call of a tool linked to it, even when the agent then uploads the file itself: the person sees a drop zone for a file they already gave. So one tool returns the link without a view, for the agent that has the file, and another opens the drop zone, for when the person still has to give it. The descriptions tell the model which is which.
+
+```typescript
+import { Uploads } from '@wabot-dev/framework'
+
+@tools()
+export class ImportTools {
+  constructor(
+    private uploads: Uploads,
+    private me: McpTeammate,
+    private mapper: Mapper,
+  ) {}
+
+  @description(
+    'Get a link to upload a contact list (.xlsx or .csv) when you have the file: attached in ' +
+      'the chat or on your disk. Upload it yourself with curl -T "<file>" "<url>", then call ' +
+      'previewContactImport',
+  )
+  @toolOptions({ returns: UploadLinkDto })
+  async getContactUploadLink() {
+    return this.mapper.map(await this.link(), UploadLinkDto) // id, url, expiresAt, accept, maxBytes
+  }
+
+  @description(
+    'Show the person a drop zone to upload their contact list, when they have not given you ' +
+      'the file. If you have it, use getContactUploadLink instead',
+  )
+  @toolOptions({ returns: UploadLinkDto })
+  @mcpWidget(UploadDrop)
+  async askForContactList() {
+    return this.mapper.map(await this.link(), UploadLinkDto)
+  }
+
+  @description('Whether the file arrived (the view asks)')
+  @toolOptions({ returns: UploadStatusDto }) // structuredContent, for the view
+  @mcpWidget(UploadDrop, { visibility: ['app'] })
+  async contactUploadStatus(args: UploadIdArgs) {
+    const file = await this.uploads.find(args.uploadId, { owner: this.me.id })
+    return { arrived: !!file, name: file?.name }
+  }
+
+  @description('Read the uploaded list and show what would be imported, without importing')
+  async previewContactImport(args: UploadIdArgs) {
+    const { file, bytes } = await this.uploads.read(args.uploadId, {
+      owner: this.me.id,
+      purpose: 'contacts-import',
+    }) // 404 for the model while nothing arrived
+    // parse, validate, summarize; act in another tool, after the person confirms
+  }
+
+  private link() {
+    return this.uploads.create({
+      owner: this.me.id, // only this person reads the file
+      purpose: 'contacts-import', // and only for this
+      accept: ['.xlsx', '.csv'],
+      maxBytes: 5 * 1024 * 1024, // default 10 MB
+    })
+  }
+}
+```
+
+- `create({ owner, purpose, accept?, maxBytes?, ttlSeconds? })` returns `{ id, url, expiresAt, accept, maxBytes }`. Nothing is stored until the file arrives: the link carries what it allows, signed with `WABOT_SECRETS_KEY` (required). A second file to the same link is refused (409), and so are other extensions (415), a renamed file of another kind (an `.xlsx` must be a real one), files over the size (413) and expired links (410).
+- `find(id, { owner, purpose? })` says whether it arrived (`undefined` while not, or for someone else); `read(id, …)` gives `{ file, bytes }` (`file.name`, `size`, `contentType`, `receivedAt`). The name comes from the `X-File-Name` header, else the path curl appends, else `?name=`; with none, from what the bytes are (`archivo.xlsx`, `archivo.csv`).
+- `delete(id)` when you are done with it; files nobody deleted go away after 24 hours.
+- Links point to `WABOT_PUBLIC_URL` (the address people reach: your domain, or the ngrok URL in development), else `MCP_TEAMS_URL`, else `http://localhost:<PORT>`. Behind a proxy or tunnel set it, or the link points to localhost.
+- Where files are kept is `UploadStore`: `run()` registers `LocalUploadStore` (the app's disk, `WABOT_UPLOADS_DIR`, default `.wabot/uploads`), fine for one instance; harnesses use `MemoryUploadStore`. To keep them elsewhere, register your own subclass before `run()`: `container.register(UploadStore, { useClass: MyStore })`. A store clients upload to directly (a bucket with presigned URLs) implements `directUrl()`, and links point there instead of the app.
+- The route is `/_wabot/uploads/<token>/` (`PUT`, `GET` for the page, `OPTIONS` for CORS). `run()` and `registerMcpServers` mount it; without them, `mountUploads(app)`.
+
+The drop zone is a widget with `uploads: true`, which adds the app's public origin to its `csp.connectDomains`; `uploadFile` (from `@wabot-dev/framework/ui`) sends the file with progress. When the person sends it, tell the model, which never sees the view. While it waits, the view can ask the app-only status tool now and then, so a file that arrives another way (the agent's curl, the browser page) shows as arrived instead of an empty drop zone:
+
+```tsx
+// UploadDrop.widget.tsx
+import {
+  defineWidget,
+  uploadFile,
+  useEffect,
+  useState,
+  useToolResult,
+  useWidget,
+} from '@wabot-dev/framework/ui'
+
+function UploadDrop() {
+  const ticket = useToolResult<UploadLinkDto>()?.structuredContent
+  const widget = useWidget()
+  const [arrived, setArrived] = useState<string>()
+  useEffect(() => {
+    if (!ticket || arrived) return
+    const timer = setInterval(async () => {
+      const { structuredContent: status } = await widget.callTool<{
+        arrived: boolean
+        name?: string
+      }>('contactUploadStatus', { uploadId: ticket.id })
+      if (status?.arrived) setArrived(status.name)
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [ticket?.id, arrived])
+  if (!ticket) return null
+  if (arrived) return <p>Llegó {arrived}</p>
+  const send = async (file: File) => {
+    const sent = await uploadFile(ticket.url, file) // { onProgress }; UploadFileError has .code
+    setArrived(sent.name)
+    await widget.sendMessage(`Ya subí ${sent.name} (upload ${ticket.id})`)
+  }
+  return (
+    <input
+      type="file"
+      accept={ticket.accept.join(',')}
+      onChange={(e) => send(e.currentTarget.files![0]!)}
+    />
+  )
+}
+
+export default defineWidget(UploadDrop, { uploads: true })
 ```
 
 ### Using an LLM inside a tool — no sampling
@@ -554,6 +687,7 @@ Hooks and API (all from `@wabot-dev/framework/ui`, re-render when the host sends
 | `permissions: { camera?, microphone?, geolocation?, clipboardWrite? }`       | Asked of the host, which may refuse: feature-detect                                                                  |
 | `prefersBorder`                                                              | Ask for a border and background (`true`) or none (`false`)                                                           |
 | `domain`                                                                     | Dedicated sandbox origin, in the format a specific host documents                                                    |
+| `uploads`                                                                    | The view sends files to upload links (`uploadFile`): the app's public origin joins `connectDomains`                  |
 
 ### One view per thing — `live`
 
@@ -738,6 +872,7 @@ writeFileSync('tmp/order-preview.html', preview.html)
 ```
 
 - `mcp.endpoint` is the full URL, to point a real MCP client at it.
+- `mcp.upload(url, bytes | text, { name? })` sends a file to an upload link a tool handed out, as `curl -T` would, to the harness whatever origin the link names: `{ status, body }`.
 
 ## Rules
 
@@ -749,4 +884,5 @@ writeFileSync('tmp/order-preview.html', preview.html)
 - Long tools report progress and honor `request.signal`.
 - Call `McpNotifier` after the change is saved, with the exact URI clients read.
 - `@mcpCompletion` methods filter by `Auth` like any other read, and a server that completes from your data has a `@rateLimit`.
+- A file never travels as a tool argument (base64 or pasted text): hand out an upload link (`Uploads.create`) and read it in the next tool. The link for an agent that has the file goes in a tool without a view; the drop zone, in another. Show what will happen before acting on it, and act in another tool once the person confirms.
 - A method that calls `request.elicit` runs again on every round: side effects go after the last question. Never ask for secrets in a form — use `elicitUrl`. Set `MCP_STATE_SECRET` when more than one instance serves the app.

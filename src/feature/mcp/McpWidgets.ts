@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto'
 import { type IConstructor } from '@/core/generics'
 import { type DependencyContainer } from '@/core/injection'
 import { ToolMetadataStore } from '@/feature/tool'
+import { publicUrl } from '@/feature/http/publicUrl'
 import {
   type IMcpLiveTiming,
+  type IMcpWidgetCsp,
   type IMcpUiResourceMeta,
   type IMcpUiToolMeta,
   MCP_APP_MIME_TYPE,
@@ -49,8 +51,14 @@ function withoutUndefined<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
 }
 
+function withConnectDomain(csp: IMcpWidgetCsp | undefined, origin: string): IMcpWidgetCsp {
+  const domains = csp?.connectDomains ?? []
+  return { ...csp, connectDomains: domains.includes(origin) ? domains : [...domains, origin] }
+}
+
 function resourceMeta(meta: IWidgetMeta): IMcpUiResourceMeta {
-  const { csp, permissions, domain, prefersBorder } = meta.options
+  const { permissions, domain, prefersBorder, uploads } = meta.options
+  const csp = uploads ? withConnectDomain(meta.options.csp, publicUrl()) : meta.options.csp
   const grants = permissions
     ? Object.fromEntries(
         Object.entries(permissions)

@@ -162,6 +162,10 @@ WABOT_TRUST_PROXY=loopback          # or the proxies' addresses / subnets, comma
 
 It is Express's `trust proxy`: a hop count, addresses or subnets (`loopback`, `uniquelocal`, `10.0.0.0/8`), or `true`. Prefer a count or addresses: with `true` every hop is trusted, so if anything can reach the app directly, a client can claim any address in `X-Forwarded-For`. Unset, the app uses the connection's address, which is right only without a proxy.
 
+### The public address — `WABOT_PUBLIC_URL`
+
+Links the app hands out (upload links, `Uploads` in `wabot-mcp`) need the address people reach, not the one the process listens on. Set `WABOT_PUBLIC_URL=https://app.example.com` (the ngrok URL in development). Without it the framework uses `MCP_TEAMS_URL`, else `http://localhost:<PORT>`. Read it in your own code with `publicUrl()`.
+
 ## `CustomError`
 
 ```typescript
