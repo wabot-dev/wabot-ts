@@ -1,11 +1,11 @@
 ---
 name: wabot-voice
-description: Use when building real-time phone-call bots for Wabot — receiving inbound calls and placing outbound calls over Twilio, bridged to an OpenAI Realtime model, with the same Mindset as the brain. Covers @voiceController, @voiceBot, @twilioVoice (webhook/media routes + X-Twilio-Signature verification), VoiceBot.answer, IVoiceCall, TwilioCalls.initiate (channel picked by `from`) + TwilioAccountRegistry (multiple numbers/accounts), InitiateCallTools, the @realtimeVoiceEngine provider model, and how run() auto-boots it. Also the speechToText/textToSpeech chat voice notes.
+description: Use when building real-time voice bots for Wabot — phone calls over Twilio (inbound and outbound) and calls from a web page, bridged to an OpenAI Realtime model, with the same Mindset as the brain. Covers @voiceController, @voiceBot, @webVoice + WebVoiceCalls (one-time call links) + startVoiceCall in the browser (@wabot-dev/framework/voice-client), CurrentCall (who is calling), @twilioVoice (webhook/media routes + X-Twilio-Signature verification), VoiceBot.answer, IVoiceCall, TwilioCalls.initiate (channel picked by `from`) + TwilioAccountRegistry (multiple numbers/accounts), InitiateCallTools, the @realtimeVoiceEngine provider model, and how run() auto-boots it. Also the speechToText/textToSpeech chat voice notes.
 ---
 
 # Voice controllers, channels, and the realtime engine
 
-A voice controller is the entry point for phone calls from a transport (Twilio). It owns one or more `VoiceBot`s (each bound to a mindset) and, when a call connects, answers with the right one. The live call audio is bridged to a realtime speech model, so the same `Mindset` that powers a chat bot also powers the call.
+A voice controller is the entry point for calls from a transport: a phone (Twilio) or a web page. It owns one or more `VoiceBot`s (each bound to a mindset) and, when a call connects, answers with the right one. The live call audio is bridged to a realtime speech model, so the same `Mindset` that powers a chat bot also powers the call.
 
 ## Controller shape
 
@@ -24,7 +24,8 @@ import { PhoneAssistantMindset } from './PhoneAssistantMindset'
 export class VoiceController {
   constructor(@voiceBot(PhoneAssistantMindset) private assistant: VoiceBot) {}
 
-  @twilioVoice({ publicBaseUrl: str`public.base.url` }) // ← resolves PUBLIC_BASE_URL
+  // publicBaseUrl resolves PUBLIC_BASE_URL; the signature is checked with TWILIO_AUTH_TOKEN
+  @twilioVoice({ publicBaseUrl: str`public.base.url`, verifySignature: true })
   async onCall(call: IVoiceCall) {
     // Route here by the dialed number, hour, etc. `call.greeting` carries the
     // outbound intent's opening line; inbound falls back to your own text.
@@ -63,10 +64,27 @@ interface IVoiceCallConnection {
   to: string //       callee (the number dialed), E.164
   direction: 'inbound' | 'outbound'
   channelName: string
+  metadata?: Record<string, string> // web calls: what the app put in the link
 }
 ```
 
 `connection.to` is the number the caller dialed — route multiple numbers to different bots with it. You never touch `media` directly; `VoiceBot.answer` owns it.
+
+### Who is calling, in the mindset and its tools — `CurrentCall`
+
+```typescript
+@mindset({ tools: [AppointmentTools] })
+export class PhoneAssistantMindset implements IMindset {
+  constructor(private call: CurrentCall) {}
+
+  async describe() {
+    const from = this.call.connection?.from // undefined when this mindset answers a chat
+    // …
+  }
+}
+```
+
+`call.connection` is the `IVoiceCallConnection` above; `call.require()` throws outside a call. On the phone, `from` is only as good as the caller ID: do not give private data because of it.
 
 ## Inbound — the `@twilioVoice` channel
 
@@ -75,22 +93,136 @@ interface IVoiceCallConnection {
   publicBaseUrl: str`public.base.url`,          // origin Twilio reaches you on (ngrok/domain)
   webhookPath: '/voice/sales/incoming',         // per-channel route (give each a distinct path)
   mediaPath: '/voice/sales/media',              // per-channel media route (distinct too)
-  verifySignature: bool`twilio.verify.signature:false`,
+  verifySignature: bool`twilio.verify.signature:true`, // set it to false only in local dev
   authToken: str`twilio.auth.token`,            // token for signature checks (else TWILIO_AUTH_TOKEN)
   numbers: ['+15551112222'],                    // numbers Twilio routes here (see Outbound)
 })
 ```
 
-| Option                      | Type                                    | Notes                                                                                                                                                                 |
-| --------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `publicBaseUrl`             | `string \| ConfigReference<string>`     | Builds the webhook + `wss://` media URL.                                                                                                                              |
-| `webhookPath` / `mediaPath` | `string \| ConfigReference<string>`     | Default `/voice/twilio/incoming` and `/voice/twilio/media`. Give each channel distinct paths if you register more than one.                                           |
-| `voice`                     | `string \| ConfigReference<string>`     | Provider voice name.                                                                                                                                                  |
-| `verifySignature`           | `boolean \| ConfigReference<boolean>`   | Validate `X-Twilio-Signature`; invalid/missing → 403, no stream.                                                                                                      |
-| `authToken`                 | `string \| ConfigReference<string>`     | Token used to verify; multi-account routes also try the token of the account owning `To` (see below).                                                                 |
-| `numbers`                   | `string[] \| ConfigReference<string[]>` | Caller-ID numbers Twilio routes to this webhook. Lets **outbound** calls pick this channel by `from` — only needed to disambiguate when you declare several channels. |
+| Option                      | Type                                    | Notes                                                                                                                                                                                                            |
+| --------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publicBaseUrl`             | `string \| ConfigReference<string>`     | Builds the webhook + `wss://` media URL.                                                                                                                                                                         |
+| `webhookPath` / `mediaPath` | `string \| ConfigReference<string>`     | Default `/voice/twilio/incoming` and `/voice/twilio/media`. Give each channel distinct paths if you register more than one.                                                                                      |
+| `voice`                     | `string \| ConfigReference<string>`     | Provider voice name.                                                                                                                                                                                             |
+| `verifySignature`           | `boolean \| ConfigReference<boolean>`   | Validate `X-Twilio-Signature` (invalid/missing → 403) and accept only audio streams of calls Twilio announced. Off by default: **turn it on in production**, or anyone can talk to the bot as any caller number. |
+| `authToken`                 | `string \| ConfigReference<string>`     | Token used to verify; multi-account routes also try the token of the account owning your number: `To` inbound, `From` outbound (see below).                                                                      |
+| `numbers`                   | `string[] \| ConfigReference<string[]>` | Caller-ID numbers Twilio routes to this webhook. Lets **outbound** calls pick this channel by `from` — only needed to disambiguate when you declare several channels.                                            |
 
 Config values may be literals or **core config references** (`str`/`bool`/`strArr` from `@wabot-dev/framework`, resolved from env like the chat decorators — `twilio.verify.signature` → `TWILIO_VERIFY_SIGNATURE`, `:` gives the default). Point each Twilio number's Voice webhook (HTTP POST) at the channel's `webhookPath`. One route serves any number of numbers/accounts — Twilio always sends `To`.
+
+## Calls from a web page — `@webVoice`
+
+The person talks to the bot from the browser. The audio goes through your app, so the prompt, the tools and the API key never reach the page. It takes three pieces.
+
+**1. The controller**, the same as for the phone. One controller can have both:
+
+```typescript
+@voiceController()
+export class VoiceController {
+  constructor(@voiceBot(PhoneAssistantMindset) private assistant: VoiceBot) {}
+
+  @webVoice() // { path?: '/voice/web', voice? }
+  async onWebCall(call: IVoiceCall) {
+    await this.assistant.answer(call, { greeting: 'Saluda y pregunta en qué puedes ayudar.' })
+  }
+}
+```
+
+**2. Who may call.** Nobody gets to the bot without a link, and your app gives them. Make them in an endpoint that checks the user:
+
+```typescript
+@restController('/api/voice-calls')
+export class VoiceCallsController {
+  constructor(
+    private calls: WebVoiceCalls,
+    private auth: Auth<IUserAuth>,
+    private rateLimiter: RateLimiter,
+  ) {}
+
+  @onPost()
+  @jwtGuard()
+  async create() {
+    const { userId } = this.auth.require()
+    const { allowed } = await this.rateLimiter.hit(`voice:${userId}`, {
+      limit: 10,
+      windowSeconds: 3600,
+    })
+    if (!allowed) throw new CustomError({ httpCode: 429, message: 'Too many calls' })
+    const { url } = await this.calls.create({ caller: userId, auth: { userId }, maxSeconds: 300 })
+    return { url }
+  }
+}
+```
+
+| `create` option | Notes                                                                                                                   |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `caller`        | Who calls: `connection.from`.                                                                                           |
+| `auth`          | What `Auth` gives the tools in this call, so tools written for a chat or an endpoint work the same. Without it, nobody. |
+| `metadata`      | Strings for the controller, the mindset or the tools: `connection.metadata`.                                            |
+| `maxSeconds`    | The app hangs up after it. Default 600. The model charges by the minute: keep it as short as the use allows.            |
+| `ttlSeconds`    | How long the link waits to be used. Default 60.                                                                         |
+| `path`          | Which `@webVoice` answers, if there are several.                                                                        |
+
+The link works **once**, is sealed with `WABOT_SECRETS_KEY` (required: `openssl rand -base64 32`; the page cannot read or change it) and points to `WABOT_PUBLIC_URL` (default `http://localhost:<PORT>`). For a public page without login, still limit the links by visitor: each one is minutes you pay.
+
+**3. The page.** `startVoiceCall` does the microphone, the playback, the interruptions and hanging up; the buttons are yours. It works in an island and in any other frontend (React, Vue, plain JavaScript):
+
+```tsx
+// CallButton.island.tsx
+import { island, useEffect, useRef, useState } from '@wabot-dev/framework/ui'
+import {
+  startVoiceCall,
+  VoiceCallError,
+  type VoiceCallState,
+} from '@wabot-dev/framework/voice-client'
+
+async function newLink() {
+  const response = await fetch('/api/voice-calls', { method: 'POST' })
+  if (!response.ok) throw new Error('No se pudo iniciar la llamada')
+  return (await response.json()).url
+}
+
+function CallButton() {
+  const [state, setState] = useState<VoiceCallState>('ended')
+  const [problem, setProblem] = useState('')
+  const going = useRef<AbortController | null>(null)
+  useEffect(() => () => going.current?.abort(), []) // the component goes away: hang up
+
+  async function call() {
+    setProblem('')
+    going.current = new AbortController()
+    try {
+      const call = await startVoiceCall(newLink, {
+        onState: setState,
+        signal: going.current.signal,
+      })
+      const reason = await call.ended
+      if (reason === 'lost' || reason === 'failed') setProblem('Se cortó la llamada')
+    } catch (error) {
+      const code = error instanceof VoiceCallError ? error.code : ''
+      if (code === 'MICROPHONE_DENIED') setProblem('Permite el micrófono para llamar')
+      else if (code !== 'CANCELLED') setProblem('No se pudo iniciar la llamada')
+    }
+  }
+
+  return state === 'ended' ? (
+    <button onClick={call}>Llamar {problem}</button>
+  ) : (
+    <button onClick={() => going.current?.abort()}>Colgar ({state})</button>
+  )
+}
+
+export default island(CallButton)
+```
+
+- Pass a **function** that asks for the link, not a link: it runs after the person allowed the microphone, so the link does not expire while they decide.
+- Call it **from a click**: browsers play no sound before one (`NEEDS_CLICK`). Browsers give the microphone only to **https** pages and `localhost` (`NOT_SUPPORTED`).
+- States: `connecting`, `listening` (the person's turn), `speaking` (the bot is heard), `ended`.
+- The call: `call.muted = true`, `call.hangUp()`, `await call.ended` → `hung-up`, `bot-ended`, `time-limit`, `failed`, `shutdown`, `microphone-lost`, `lost`, or the reason given to `RealtimeVoiceSession.close(reason)`.
+- `VoiceCallError.code`: `MICROPHONE_DENIED`, `MICROPHONE_NOT_FOUND`, `MICROPHONE_FAILED`, `NOT_SUPPORTED`, `NEEDS_CLICK`, `LINK_INVALID`, `LINK_EXPIRED`, `LINK_USED`, `UNREACHABLE`, `CANCELLED`. An error of your own function arrives as it is.
+- A page with a `csp` on the same origin needs nothing more. From another origin, it adds yours: `connect-src wss://app.example.com` and `script-src https://app.example.com`. If the site sends `Permissions-Policy`, it must allow `microphone`.
+- A phone that locks its screen may stop the microphone; without audio for 20 seconds, the app ends the call.
+- Behind a proxy, let it pass WebSockets at the channel's path.
 
 ## Outbound — `TwilioCalls`
 
@@ -149,7 +281,7 @@ Add `InitiateCallTools` to a mindset's `tools` to let the bot place a call mid-c
 
 ## The realtime engine (providers)
 
-Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`, model `gpt-realtime`, override with `OPENAI_REALTIME_MODEL`), bridging Twilio Media Streams (G.711 μ-law 8 kHz) end to end.
+Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`, model `gpt-realtime`, override with `OPENAI_REALTIME_MODEL`), bridging Twilio Media Streams (G.711 μ-law 8 kHz) and web calls (PCM 24 kHz) end to end.
 
 `run()` selects it automatically when `OPENAI_API_KEY` is set. To wire manually (outside the runner):
 
@@ -173,8 +305,10 @@ A **chat** mindset that declares `speechToText` / `textToSpeech` in `models()` w
 
 - Keep controllers thin: pick a bot (optionally by `call.connection.to`) and `await bot.answer(call, { greeting })`. Business logic lives in modules/services.
 - `@voiceBot(Mindset)` is a parameter decorator — constructors only. Prefer one controller routing between several `@voiceBot(...)` over many controllers.
-- Register more than one `@twilioVoice` only with **distinct** `webhookPath` and `mediaPath` (the media WS upgrade keys on `mediaPath`), and give each its own `numbers` so outbound calls can pick a channel by `from`.
-- Enable `verifySignature` in production; keep it off for local ngrok dev if you can't reproduce Twilio's signature.
+- Never make a web call link in a public endpoint without a limit, nor put secrets in the page: the link is the only thing it needs.
+- Register more than one `@twilioVoice` only with **distinct** `webhookPath` and `mediaPath` (two channels on one `mediaPath` fail at startup), and give each its own `numbers` so outbound calls can pick a channel by `from`.
+- Enable `verifySignature` in production: `connection.from` can only be trusted with it on. The signature covers the exact public URL, so `publicBaseUrl` must match the one Twilio calls. The app logs a warning at startup when it is off in production.
+- If the call cannot be answered (the engine fails, the method throws), the framework hangs up. On shutdown it takes no new calls (503, so Twilio uses the number's fallback URL) and gives those in progress `WABOT_HTTP_DRAIN_TIMEOUT_SECONDS` (10 in production) before hanging up.
 - Consent is yours to enforce — check it before `initiate`, never assume the framework gates calls.
 - Multi-instance: outbound per-call greeting routing uses an in-process `OutboundCallIntents`, so dial from one instance or use sticky routing. Inbound has no such constraint.
 

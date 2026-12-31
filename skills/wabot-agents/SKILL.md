@@ -195,7 +195,7 @@ export class EscalationTools {
 - **Input isolation** — the agent sees only the context/attachments you pass; the end-user chat history is never auto-forwarded.
 - **Memory hygiene** — the agent's own tool calls/reasoning stay in its ephemeral session; only your return value reaches `ChatMemory`.
 - **Token budget** — `withBudget({ maxTokens?, maxSteps? })`; exceeding it yields a `stopped` reply, it never throws into the mindset loop.
-- **Tool gating** — `allowTools` / `denyTools` (by tool class or function name) + `forMindset()` (honors `exposeToMindsets: false`). A blocked call returns `TOOL_NOT_ALLOWED` to the model; the tool is unreachable.
+- **Tool gating** — `allowTools` / `denyTools` (by tool class or function name; `allowTools([])` leaves none) + `forMindset()` (honors `exposeToMindsets: false`). A blocked call returns `TOOL_NOT_ALLOWED` to the model; the tool is unreachable.
 
 The builder also has `.denyTools([...])`, `.withContext(str)` (same as passing context to `.session()`) and `.registerInstance(Token, instance)`, which the agent and its tools can inject in that session: the stored record, when one class serves many agents that users create (`wabot-user-assistants`).
 

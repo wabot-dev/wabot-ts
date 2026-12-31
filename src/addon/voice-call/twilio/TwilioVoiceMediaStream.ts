@@ -50,7 +50,9 @@ export class TwilioVoiceMediaStream implements IVoiceMediaStream {
     this.dtmfListeners.push(listener)
   }
   onClose(listener: () => void) {
-    this.closeListeners.push(listener)
+    // The caller may hang up before whoever answers gets to listen.
+    if (this.closed) listener()
+    else this.closeListeners.push(listener)
   }
   /** Fires once the stream `start` event arrives (streamSid + call metadata known). */
   onStart(listener: (start: ITwilioStreamStart) => void) {

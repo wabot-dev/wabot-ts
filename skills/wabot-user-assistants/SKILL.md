@@ -169,10 +169,11 @@ export class AssistantRepository extends CrudRepository<Assistant> {
 
 The mindset needs the id of the record, from something the app set and not from the message:
 
-| The message comes by                                           | Where the id is                                                            |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| A channel that the user connected (`wabot-connected-channels`) | `CurrentChannel`: `metadata.assistantId`, given to `channels.connect(...)` |
-| The app's own chat, over a socket                              | `Auth`, or an association of the chat (`ChatOperator`)                     |
+| The message comes by                                           | Where the id is                                                                                                               |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| A channel that the user connected (`wabot-connected-channels`) | `CurrentChannel`: `metadata.assistantId`, given to `channels.connect(...)`                                                    |
+| The app's own chat, over a socket                              | `Auth`, or an association of the chat (`ChatOperator`)                                                                        |
+| A call (`wabot-voice`)                                         | `CurrentCall`: `require().metadata.assistantId`, given to `WebVoiceCalls.create(...)`, or the number called in `require().to` |
 
 Before storing `assistantId` in a channel, check that the assistant belongs to the same team as who connects it.
 

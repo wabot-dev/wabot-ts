@@ -164,16 +164,16 @@ export class BoardController {
 
 ---
 
-## 📞 Voz por teléfono
+## 📞 Voz por teléfono y en la web
 
-Bots de **llamadas en tiempo real** sobre Twilio, puenteados a un modelo _Realtime_ de OpenAI — con **el mismo Mindset** como cerebro. Entrantes y salientes, múltiples números/cuentas.
+Bots de **llamadas en tiempo real** por teléfono (Twilio) o desde una página web (`@webVoice`), puenteados a un modelo _Realtime_ de OpenAI — con **el mismo Mindset** como cerebro. Entrantes y salientes, múltiples números/cuentas.
 
 ```typescript
 @voiceController()
 export class VoiceController {
   constructor(@voiceBot(PhoneAssistantMindset) private assistant: VoiceBot) {}
 
-  @twilioVoice({ publicBaseUrl: str`public.base.url` })
+  @twilioVoice({ publicBaseUrl: str`public.base.url`, verifySignature: true })
   async onCall(call: IVoiceCall) {
     await this.assistant.answer(call, {
       greeting: call.greeting ?? 'Saluda breve y cálido, y pregunta en qué puedes ayudar.',

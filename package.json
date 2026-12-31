@@ -63,6 +63,10 @@
       "types": "./dist/src/telegram.d.ts",
       "import": "./dist/src/addon/chat-controller/telegram/index.js"
     },
+    "./voice-client": {
+      "types": "./dist/src/voice-client.d.ts",
+      "import": "./dist/src/addon/voice-call/web/client/index.js"
+    },
     "./wasender": {
       "types": "./dist/src/wasender.d.ts",
       "import": "./dist/src/addon/chat-controller/whatsapp/wasender/index.js"

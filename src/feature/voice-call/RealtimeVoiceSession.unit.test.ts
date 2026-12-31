@@ -40,7 +40,7 @@ class FakeMediaStream implements IVoiceMediaStream {
   clear() {
     this.clears++
   }
-  hangup() {
+  hangup(_reason?: string) {
     this.hangups++
   }
   waitForDrain() {
@@ -171,6 +171,21 @@ test.describe('RealtimeVoiceSession', () => {
     assert.deepEqual(toolNames, ['get_time', 'end_call']) // end_call auto-added
   })
 
+  test('closes the engine if the caller hung up while it was connecting', async () => {
+    const media = new FakeMediaStream()
+    media.onClose = (listener) => listener() // already over
+    const engine = new FakeEngine()
+    await RealtimeVoiceSession.start({
+      media,
+      engine,
+      connection,
+      instructions: 'x',
+      greeting: 'Hi',
+    })
+    assert.equal(engine.session.closes, 1)
+    assert.deepEqual(engine.session.responses, [])
+  })
+
   test('bridges caller audio to the engine and engine audio to the caller', async () => {
     const media = new FakeMediaStream()
     const engine = new FakeEngine()
@@ -291,8 +306,58 @@ test.describe('RealtimeVoiceSession', () => {
 
     assert.deepEqual(calls, [{ name: 'book', args: '{"day":"mon"}' }])
     assert.deepEqual(engine.session.toolResults, [{ callId: 'c1', output: 'RESULT' }])
-    // a response is requested after the tool result so the model can speak
+    // a response is requested after the tool result so the model can speak, but
+    // not before the one that called the tool ends: the provider rejects it
+    assert.equal(engine.session.responses.length, 0)
+    engine.session.emitResponseDone()
+    await flush()
     assert.equal(engine.session.responses.length, 1)
+  })
+
+  test('answers once when a response calls several tools', async () => {
+    const media = new FakeMediaStream()
+    const engine = new FakeEngine()
+    let finishSlow = () => {}
+    await RealtimeVoiceSession.start({
+      media,
+      engine,
+      connection,
+      instructions: 'x',
+      callFunction: async (name) => {
+        if (name === 'slow') await new Promise<void>((resolve) => (finishSlow = resolve))
+        return name
+      },
+    })
+
+    engine.session.emitFunctionCall({ callId: 'c1', name: 'fast', arguments: '{}' })
+    engine.session.emitFunctionCall({ callId: 'c2', name: 'slow', arguments: '{}' })
+    engine.session.emitResponseDone()
+    await flush()
+    assert.equal(engine.session.toolResults.length, 1)
+    assert.equal(engine.session.responses.length, 0)
+
+    finishSlow()
+    await flush()
+    assert.equal(engine.session.toolResults.length, 2)
+    assert.equal(engine.session.responses.length, 1)
+  })
+
+  test('tells the caller side why the app ended the call', async () => {
+    const reasons: (string | undefined)[] = []
+    for (const end of ['engine', 'app'] as const) {
+      const media = new FakeMediaStream()
+      media.hangup = (reason) => reasons.push(reason)
+      const engine = new FakeEngine()
+      const session = await RealtimeVoiceSession.start({
+        media,
+        engine,
+        connection,
+        instructions: 'x',
+      })
+      if (end === 'engine') engine.session.emitClose()
+      else session.close('transferred')
+    }
+    assert.deepEqual(reasons, ['failed', 'transferred'])
   })
 
   test('returns an error result to the model when the tool throws', async () => {

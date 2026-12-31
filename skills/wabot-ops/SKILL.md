@@ -164,7 +164,7 @@ It is Express's `trust proxy`: a hop count, addresses or subnets (`loopback`, `u
 
 ### The public address — `WABOT_PUBLIC_URL`
 
-Links the app hands out (upload links, `Uploads` in `wabot-mcp`) need the address people reach, not the one the process listens on. Set `WABOT_PUBLIC_URL=https://app.example.com` (the ngrok URL in development). Without it the framework uses `MCP_TEAMS_URL`, else `http://localhost:<PORT>`. Read it in your own code with `publicUrl()`.
+Links the app hands out (upload links, `Uploads` in `wabot-mcp`; web call links, `WebVoiceCalls` in `wabot-voice`) need the address people reach, not the one the process listens on. Set `WABOT_PUBLIC_URL=https://app.example.com` (the ngrok URL in development). Without it the framework uses `MCP_TEAMS_URL`, else `http://localhost:<PORT>`. Read it in your own code with `publicUrl()`.
 
 ## `CustomError`
 

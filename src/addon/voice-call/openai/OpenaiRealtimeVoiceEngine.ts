@@ -131,6 +131,9 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
    * `response.cancel` (barge-in) when there is nothing to cancel, which the API
    * rejects with `response_cancel_not_active`. */
   private responseActive = false
+  private cancelling = false
+  /** A response asked for while another was active: OpenAI takes one at a time. */
+  private queuedResponse?: { instructions?: string }
 
   constructor(
     private socket: IRealtimeSocket,
@@ -176,6 +179,10 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   }
 
   createResponse(instructions?: string) {
+    if (this.responseActive) {
+      this.queuedResponse = { instructions }
+      return
+    }
     this.socket.send(
       JSON.stringify({ type: 'response.create', response: instructions ? { instructions } : {} }),
     )
@@ -184,8 +191,10 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   cancelResponse() {
     // No response in flight — nothing to cancel. Skip the send so the API
     // doesn't reject it with `response_cancel_not_active`.
-    if (!this.responseActive) return
-    this.responseActive = false
+    if (!this.responseActive || this.cancelling) return
+    this.cancelling = true
+    // The caller is talking: the model answers when they finish.
+    this.queuedResponse = undefined
     this.socket.send(JSON.stringify({ type: 'response.cancel' }))
   }
 
@@ -222,6 +231,12 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
     this.errorListener = listener
   }
 
+  private sendQueuedResponse() {
+    const queued = this.queuedResponse
+    this.queuedResponse = undefined
+    if (queued) this.createResponse(queued.instructions)
+  }
+
   private handleMessage(raw: string) {
     let msg: Record<string, any>
     try {
@@ -237,6 +252,7 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
       // A response is now generating — barge-in may cancel it from here on.
       case 'response.created':
         this.responseActive = true
+        this.cancelling = false
         break
       // Audio chunk event name varies across API versions; handle both.
       case 'response.audio.delta':
@@ -254,9 +270,17 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
       // close the opening-greeting window so normal barge-in can resume.
       case 'response.done':
         this.responseActive = false
+        this.cancelling = false
         this.responseDoneListener?.()
+        this.sendQueuedResponse()
         break
       case 'error':
+        // Ours crossed with one the model started: ask again when that one ends.
+        if (msg.error?.code === 'conversation_already_has_active_response') {
+          this.responseActive = true
+          this.queuedResponse ??= {}
+          break
+        }
         this.errorListener?.(msg.error ?? msg)
         break
     }

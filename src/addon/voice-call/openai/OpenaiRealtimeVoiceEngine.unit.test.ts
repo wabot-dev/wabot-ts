@@ -191,6 +191,46 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     assert.equal(socket.sent.length, 0)
   })
 
+  test('asks for a response only when the one in progress ends', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    socket.emitMessage({ type: 'response.created' })
+    session.createResponse('next')
+    assert.equal(socket.sent.length, 0)
+    socket.emitMessage({ type: 'response.done' })
+    assert.deepEqual(socket.last(), { type: 'response.create', response: { instructions: 'next' } })
+    socket.emitMessage({ type: 'response.done' })
+    assert.equal(socket.sent.length, 1)
+  })
+
+  test('asks again for a response OpenAI rejected because another was in progress', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    const errors: unknown[] = []
+    session.onError((error) => errors.push(error))
+    session.createResponse()
+    socket.emitMessage({
+      type: 'error',
+      error: { code: 'conversation_already_has_active_response' },
+    })
+    assert.equal(socket.sent.length, 1)
+    socket.emitMessage({ type: 'response.done' })
+    assert.equal(socket.sent.length, 2)
+    assert.deepEqual(errors, [])
+  })
+
+  test('when the caller interrupts, forgets the response that was waiting', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    socket.emitMessage({ type: 'response.created' })
+    session.createResponse()
+    session.cancelResponse()
+    session.cancelResponse()
+    socket.emitMessage({ type: 'response.done' })
+    assert.equal(socket.sent.length, 1)
+    assert.equal(socket.last().type, 'response.cancel')
+  })
+
   test('sendUserText injects a user turn and requests a response', () => {
     const socket = new FakeSocket()
     const session = new OpenaiRealtimeVoiceEngineSession(socket, config())

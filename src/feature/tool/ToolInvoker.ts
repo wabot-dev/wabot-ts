@@ -62,7 +62,7 @@ export interface IToolCallError {
 export type IToolRef = IConstructor<any> | string
 
 export interface IToolInvokerOptions {
-  /** If set, only these tools (class or function name) are exposed/callable. */
+  /** If set, only these tools (class or function name) are exposed/callable: none if empty. */
   allow?: IToolRef[]
   /** These tools (class or function name) are never exposed/callable. */
   deny?: IToolRef[]
@@ -411,11 +411,7 @@ export class ToolInvoker {
       return false
     }
 
-    if (allow && allow.length > 0) {
-      return explicitlyAllowed
-    }
-
-    return true
+    return allow ? explicitlyAllowed : true
   }
 
   protected paramDescription(rawDescription: string, rawType: string) {

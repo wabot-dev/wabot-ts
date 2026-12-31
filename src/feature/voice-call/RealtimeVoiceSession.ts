@@ -62,6 +62,8 @@ export class RealtimeVoiceSession {
   /** One-shot callbacks released on the next `response.done` — lets the hangup
    * flow wait for the goodbye to finish generating before draining playback. */
   private responseDoneWaiters: (() => void)[] = []
+  /** Tools running, or done and waiting for the response that called them to end. */
+  private callsInProgress = 0
 
   private constructor(
     private media: IVoiceMediaStream,
@@ -84,6 +86,7 @@ export class RealtimeVoiceSession {
     // buffered at connect is held back rather than flushed into the model.
     if (options.greeting) session.beginGreeting()
     session.wire()
+    if (session.closed) return session // they hung up while the engine connected
 
     if (options.greeting) {
       engineSession.createResponse(options.greeting)
@@ -208,6 +211,10 @@ export class RealtimeVoiceSession {
       this.engineSession.createResponse()
       return
     }
+    // The model may still be generating the response that made this call, and
+    // providers reject a new one until it ends: the bot would stay silent.
+    const generated = this.waitForResponseDone()
+    this.callsInProgress++
     try {
       const result = await callFunction(call.name, call.arguments || '{}')
       this.engineSession.submitToolResult(call.callId, result)
@@ -221,7 +228,9 @@ export class RealtimeVoiceSession {
         `Error: ${error instanceof Error ? error.message : 'unknown error'}`,
       )
     }
-    this.engineSession.createResponse()
+    await generated
+    // Several calls of one response get one answer, with all their results.
+    if (--this.callsInProgress === 0 && !this.closed) this.engineSession.createResponse()
   }
 
   /** Ends the call and tears down both the engine and the media stream. */
@@ -246,7 +255,7 @@ export class RealtimeVoiceSession {
       })
     }
     try {
-      this.media.hangup()
+      this.media.hangup(reason === 'engine-closed' ? 'failed' : reason)
     } catch (error) {
       this.logger.warn('error hanging up media', {
         message: error instanceof Error ? error.message : String(error),
