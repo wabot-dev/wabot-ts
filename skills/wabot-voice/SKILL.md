@@ -139,6 +139,8 @@ accounts.register({
 })
 ```
 
+Registering an account again replaces its token and adds the numbers to those it had; `accounts.unregister('AC_sales')` forgets the account and its numbers.
+
 Each outbound call dials with the credentials of the account that owns its `from` (matched format-insensitively). The single env account (`TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_NUMBER`) is registered automatically, so `initiate({ to })` with no `from` uses the first registered number. `from` selects credentials here and, independently, the channel via `@twilioVoice({ numbers })` above — the two registries answer different questions (which account vs. which webhook), so a number generally appears in both.
 
 ### AI-initiated calls — `InitiateCallTools`

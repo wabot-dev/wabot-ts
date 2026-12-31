@@ -31,14 +31,31 @@ export class TwilioAccountRegistry {
     }
   }
 
-  /** Register an account and the caller-ID numbers it may dial from. */
+  /**
+   * Register an account and the caller-ID numbers it may dial from. Registering
+   * it again replaces its token and adds the numbers to those it had.
+   */
   register(account: ITwilioAccount): void {
     const numbers = account.numbers.map(normalizeE164).filter((n) => n.length > 0)
     if (!account.accountSid || !account.authToken || numbers.length === 0) {
       this.logger.warn('ignoring Twilio account with missing sid/token/numbers')
       return
     }
+    const known = this.accounts.find((item) => item.accountSid === account.accountSid)
+    if (known) {
+      known.authToken = account.authToken
+      known.numbers = [...new Set([...known.numbers, ...numbers])]
+      return
+    }
     this.accounts.push({ accountSid: account.accountSid, authToken: account.authToken, numbers })
+  }
+
+  /** Forget an account and its numbers. Returns whether it was registered. */
+  unregister(accountSid: string): boolean {
+    const index = this.accounts.findIndex((item) => item.accountSid === accountSid)
+    if (index === -1) return false
+    this.accounts.splice(index, 1)
+    return true
   }
 
   /** The account that owns `from` (E.164, any format), or undefined. */
