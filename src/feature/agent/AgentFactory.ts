@@ -43,7 +43,7 @@ export class AgentBuilder {
     return this
   }
 
-  /** Restrict this session to only the given tools (classes or function names). */
+  /** Restrict this session to only the given tools (classes or function names): to none with `[]`. */
   allowTools(refs: IToolRef[]): this {
     this.allow = [...(this.allow ?? []), ...refs]
     return this

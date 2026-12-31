@@ -88,6 +88,17 @@ test('for().allowTools() restricts the session to the whitelist', async () => {
   assert.deepEqual(names, ['adminOp'])
 })
 
+test('for().allowTools([]) leaves no tool', async () => {
+  const harness = createAgentHarness({ agent: TriageAgent })
+  harness.adapter.callTool('adminOp', {}).reply('done')
+
+  const reply = await harness.for().allowTools([]).session().order('x')
+
+  assert.deepEqual(harness.adapter.requests[0].tools, [])
+  assert.equal(reply.calls[0].ok, false)
+  assert.match(reply.calls[0].result, /TOOL_NOT_ALLOWED/)
+})
+
 test('withBudget() caps the loop and yields a stopped reply', async () => {
   const adapter = new MockChatAdapter().callTool('ping') // never answers
   const harness = createAgentHarness({
