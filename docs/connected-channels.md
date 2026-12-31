@@ -262,7 +262,7 @@ que el registro eligiera también las herramientas.
 | 2    | Wasender, HubSpot, WhatsApp Cloud API, Slack y chat web. Varios piden que el usuario copie la URL y el secreto del webhook: hay que poder mostrárselos                                 |
 | 3a   | Herramientas y agentes elegibles por mindset y agente; `ToolCatalog`; skill `wabot-user-assistants` (§9.1)                                                                             |
 | 3b   | Herramientas HTTP y servidores MCP que conecta el usuario. Falta su diseño                                                                                                             |
-| 4    | Llaves de LLM por conexión; horarios creados por usuarios                                                                                                                              |
+| 4    | Horarios creados por usuarios. Las llaves de LLM pasan a `managed-voice-agents.md`, que va antes que la 3b                                                                             |
 
 Fase 0:
 
