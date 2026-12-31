@@ -77,6 +77,30 @@ const turn = await harness.invoke('onCmdMessage', 'remember what I like?')
 
 `invoke()` returns the same `{ replies, toolCalls, items }` turn shape; `await harness.history()` is async here.
 
+## Channels that users connect — `ConnectedChannelsHarness`
+
+Tests a `@connectable` (see `wabot-connected-channels`): connecting, validation, status and the bot's turns are the real ones, and no request reaches a provider.
+
+```typescript
+import { createConnectedChannelsHarness } from '@wabot-dev/framework/testing'
+
+const harness = createConnectedChannelsHarness({ controller: SupportController })
+const channel = await harness.channels.connect({
+  to: 'support',
+  kind: 'telegram',
+  name: 'Sales',
+  config: { botToken: 'any' }, // each credential is another bot; the same one twice is a 409
+  metadata: { teamId: 't1' },
+})
+harness.adapter.reply('Hi!')
+const turn = await harness.receive(channel, 'hello', { from: 'ann' }) // { replies, toolCalls, items }
+harness.sent // everything sent, also with harness.channels.send(...)
+harness.repository // ConnectedChannelRepository
+harness.refuse('Revoked') // the provider refuses the next request
+```
+
+To test the app's own code that connects channels, give it the harness's service: `register: [[ConnectedChannels, harness.channels]]`.
+
 ## Agent tests — `AgentHarness`
 
 Test a dev-facing `@agent` deterministically. `createAgentHarness` is a thin wrapper over the production `AgentFactory`, so `harness.for()` is the real builder (`forMindset`/`allowTools`/`denyTools`/`withBudget`/`withContext`), and `harness.session(context?)` is the shortcut.

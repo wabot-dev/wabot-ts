@@ -75,24 +75,25 @@ The runner discovers `@chatController`, `@restController`, `@mcpServer`, `@socke
 
 Load the skill that matches the task:
 
-| Task                                                                                             | Skill               |
-| ------------------------------------------------------------------------------------------------ | ------------------- |
-| Wire services, lifecycles, env, config                                                           | `wabot-di-config`   |
-| Validate DTOs, transform input, describe tool args                                               | `wabot-validation`  |
-| Define entities, repositories, queries                                                           | `wabot-persistence` |
-| Define bot behavior, modules, models                                                             | `wabot-mindset`     |
-| Dev-facing agents, typed/yes-no answers, orders, tool sharing & gating, mindset→agent delegation | `wabot-agents`      |
-| Receive chat messages, configure channels (cmd, socket, telegram, whatsapp)                      | `wabot-chat`        |
-| Expose REST endpoints                                                                            | `wabot-rest`        |
-| Expose tools, resources, prompts and widgets (MCP Apps) to MCP clients (Claude, ChatGPT, Cursor) | `wabot-mcp`         |
-| Let a team use the MCP servers from their own agents: invitations, passkeys, roles per server    | `wabot-mcp-teams`   |
-| Expose Socket.IO namespaces with custom realtime events                                          | `wabot-socket`      |
-| Server-render web pages, forms, and interactive islands                                          | `wabot-ui`          |
-| Send email (SMTP, a person's own mailbox, tests)                                                 | `wabot-email`       |
-| Background commands, cron schedules, DB transactions                                             | `wabot-async`       |
-| Protect endpoints/sockets with JWT or API key                                                    | `wabot-auth`        |
-| Logger, locking, errors, password hashing, sealed secrets, randomness                            | `wabot-ops`         |
-| Write tests or evals (harnesses, mocks, LlmJudge)                                                | `wabot-testing`     |
+| Task                                                                                             | Skill                      |
+| ------------------------------------------------------------------------------------------------ | -------------------------- |
+| Wire services, lifecycles, env, config                                                           | `wabot-di-config`          |
+| Validate DTOs, transform input, describe tool args                                               | `wabot-validation`         |
+| Define entities, repositories, queries                                                           | `wabot-persistence`        |
+| Define bot behavior, modules, models                                                             | `wabot-mindset`            |
+| Dev-facing agents, typed/yes-no answers, orders, tool sharing & gating, mindset→agent delegation | `wabot-agents`             |
+| Receive chat messages, configure channels (cmd, socket, telegram, whatsapp)                      | `wabot-chat`               |
+| Let the app's users connect their own channels (their bot, their number) at run time             | `wabot-connected-channels` |
+| Expose REST endpoints                                                                            | `wabot-rest`               |
+| Expose tools, resources, prompts and widgets (MCP Apps) to MCP clients (Claude, ChatGPT, Cursor) | `wabot-mcp`                |
+| Let a team use the MCP servers from their own agents: invitations, passkeys, roles per server    | `wabot-mcp-teams`          |
+| Expose Socket.IO namespaces with custom realtime events                                          | `wabot-socket`             |
+| Server-render web pages, forms, and interactive islands                                          | `wabot-ui`                 |
+| Send email (SMTP, a person's own mailbox, tests)                                                 | `wabot-email`              |
+| Background commands, cron schedules, DB transactions                                             | `wabot-async`              |
+| Protect endpoints/sockets with JWT or API key                                                    | `wabot-auth`               |
+| Logger, locking, errors, password hashing, sealed secrets, randomness                            | `wabot-ops`                |
+| Write tests or evals (harnesses, mocks, LlmJudge)                                                | `wabot-testing`            |
 
 ## Hard rules
 

@@ -19,6 +19,7 @@ import {
   runChatControllers,
   stopChatControllers,
 } from '@/feature/chat-controller'
+import { startConnectedChannels } from '@/feature/connected-channel'
 import { SocketServerProvider } from '@/feature/socket'
 import { JobExecutor } from '@/feature/async/JobExecutor'
 import {
@@ -572,6 +573,9 @@ export class ProjectRunner {
       mountUploads(container.resolve(ExpressProvider).getExpress())
     }
 
+    // Before the @socket channels, for the same reason.
+    const stopConnectedChannels = startConnectedChannels()
+
     let chatChannels: IChatChannel[] = []
     if (components.chatControllers.length > 0) {
       logger.info(`Starting ${components.chatControllers.length} chat controller(s)`)
@@ -628,7 +632,7 @@ export class ProjectRunner {
     // All routes and namespaces are registered — now open the port.
     httpServerProvider.releaseListen()
 
-    this.setupGracefulShutdown(components, chatChannels, httpServerProvider)
+    this.setupGracefulShutdown(components, chatChannels, stopConnectedChannels, httpServerProvider)
   }
 
   /**
@@ -641,6 +645,7 @@ export class ProjectRunner {
   private setupGracefulShutdown(
     components: DiscoveredComponents,
     chatChannels: IChatChannel[],
+    stopConnectedChannels: (() => Promise<void>) | null,
     httpServerProvider: HttpServerProvider,
   ): void {
     const shutdown = container.resolve(ShutdownManager)
@@ -651,6 +656,13 @@ export class ProjectRunner {
         name: 'chat-channels',
         phase: 'intake',
         run: () => stopChatControllers(chatChannels),
+      })
+    }
+    if (stopConnectedChannels) {
+      shutdown.register({
+        name: 'connected-channels',
+        phase: 'intake',
+        run: stopConnectedChannels,
       })
     }
     if (components.commandHandlers.length > 0) {
@@ -669,7 +681,7 @@ export class ProjectRunner {
     }
 
     // drain — let in-flight work finish
-    if (chatChannels.length > 0) {
+    if (chatChannels.length > 0 || stopConnectedChannels) {
       shutdown.register({ name: 'chat-turns', phase: 'drain', run: () => drainChatControllers() })
     }
     if (components.commandHandlers.length > 0) {

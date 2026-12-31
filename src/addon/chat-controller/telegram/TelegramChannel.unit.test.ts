@@ -5,6 +5,7 @@ import type { Message } from 'grammy/types'
 import { waitUntil } from '@/testing'
 import { TelegramChannel } from './TelegramChannel'
 import { TelegramChannelConfig } from './TelegramChannelConfig'
+import { readTelegramMedia } from './telegramMessage'
 
 const BOT_TOKEN = '123:fake-token'
 
@@ -39,20 +40,16 @@ function okResponse(body: string): Response {
   } as unknown as Response
 }
 
-const extractMedia = (channel: TelegramChannel, api: Api, message: Partial<Message>) =>
-  (channel as any).extractMedia(api, message) as Promise<{
-    images: any[]
-    documents: any[]
-    audios: any[]
-  }>
+const readMedia = (api: Api, message: Partial<Message>): Promise<Record<string, any[]>> =>
+  readTelegramMedia({ api, botToken: BOT_TOKEN }, message as Message)
 
-test.describe('TelegramChannel.extractMedia', () => {
+test.describe('readTelegramMedia', () => {
   test('downloads the highest-resolution photo as a base64 image', async () => {
     const requested: string[] = []
     const result = await withFetch(
       async () => okResponse('hello'),
       () =>
-        extractMedia(makeChannel(), makeApi(requested), {
+        readMedia(makeApi(requested), {
           photo: [
             { file_id: 'small', file_unique_id: 'us', width: 90, height: 90 },
             { file_id: 'big', file_unique_id: 'ub', width: 1280, height: 1280 },
@@ -79,7 +76,7 @@ test.describe('TelegramChannel.extractMedia', () => {
         return okResponse('x')
       },
       () =>
-        extractMedia(makeChannel(), makeApi([]), {
+        readMedia(makeApi([]), {
           photo: [{ file_id: 'big', file_unique_id: 'ub', width: 10, height: 10 }],
         }),
     )
@@ -91,7 +88,7 @@ test.describe('TelegramChannel.extractMedia', () => {
     const result = await withFetch(
       async () => okResponse('pdf-bytes'),
       () =>
-        extractMedia(makeChannel(), makeApi([]), {
+        readMedia(makeApi([]), {
           document: {
             file_id: 'doc1',
             file_unique_id: 'ud',
@@ -112,7 +109,7 @@ test.describe('TelegramChannel.extractMedia', () => {
     const result = await withFetch(
       async () => okResponse('png-bytes'),
       () =>
-        extractMedia(makeChannel(), makeApi([]), {
+        readMedia(makeApi([]), {
           document: {
             file_id: 'doc2',
             file_unique_id: 'ud2',
@@ -131,7 +128,7 @@ test.describe('TelegramChannel.extractMedia', () => {
     const result = await withFetch(
       async () => okResponse('bytes'),
       () =>
-        extractMedia(makeChannel(), makeApi([]), {
+        readMedia(makeApi([]), {
           document: { file_id: 'doc3', file_unique_id: 'ud3' },
         }),
     )
@@ -143,7 +140,7 @@ test.describe('TelegramChannel.extractMedia', () => {
     const result = await withFetch(
       async () => ({ ok: false, status: 500, statusText: 'Server Error' }) as Response,
       () =>
-        extractMedia(makeChannel(), makeApi([]), {
+        readMedia(makeApi([]), {
           photo: [{ file_id: 'big', file_unique_id: 'ub', width: 10, height: 10 }],
         }),
     )
@@ -153,7 +150,7 @@ test.describe('TelegramChannel.extractMedia', () => {
   })
 
   test('returns empty arrays when there is no media', async () => {
-    const result = await extractMedia(makeChannel(), makeApi([]), { text: 'just text' })
+    const result = await readMedia(makeApi([]), { text: 'just text' })
     assert.deepEqual(result, { images: [], documents: [], audios: [] })
   })
 })

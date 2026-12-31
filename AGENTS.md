@@ -91,6 +91,7 @@ export function myDecorator(config: IConfig) {
 
 - `ValidationMetadataStore` - Property validators per model class
 - `ControllerMetadataStore` - Chat controllers and channel mappings
+- `ConnectableMetadataStore` - `@connectable` methods: the kinds of channel users can connect at run time (`src/feature/connected-channel`)
 - `ChatBotMetadataStore` - ChatBot instances with mindsets
 - `RestControllerMetadataStore` - REST endpoints and methods (and class-level middlewares, shared with MCP servers)
 - `McpServerMetadataStore` - `@mcpServer` classes (MCP 2026-07-28 over Streamable HTTP, `src/feature/mcp`)
@@ -196,6 +197,7 @@ Validators are decorators that save metadata, queried at runtime:
 @isArray(options) // Array with item validators
 @isModel() // Nested object validation
 @isRecord() // Key-value object
+@isSecret() // Text → Secret, never printed (JSON Schema `format: password`)
 
 // Usage
 export class CreateUserRequest {
@@ -246,7 +248,7 @@ export class PgMyRepository extends PgCrudRepository<MyEntity> implements IMyRep
 
 **Storage strategy:** a repository declares where its fields live by the base class it extends — `PgJsonbRepository` (one JSONB blob, framework-managed schema) or `PgColumnsRepository` (a real column per field, schema owned by migrations). Plain `CrudRepository` declares nothing and the active backend picks its default. The declaration is read off the class by `storageOf()` (a `static storage = { engine, strategy }` inherited through the constructor chain) and handed to `adapter.build()`; the memory backend ignores it, which is what keeps `DATABASE_URL`-less runs working whatever the base class.
 
-Every repository the framework itself declares goes through this pattern and lives in the `wabot` schema: `ChatRepository`, `ChatItemRepository` (the store behind `ChatMemory`), `JobRepository`, `CronJobRepository`, `JwtRefreshTokenRepository`, `ApiKeyRepository`. Their custom queries ship as `*PgQueries` / `*MemoryQueries` extensions under `addon/*/pg` and `addon/*/in-memory`, which register themselves on import — the runner imports those index modules and never registers a repository implementation by hand.
+Every repository the framework itself declares goes through this pattern and lives in the `wabot` schema: `ChatRepository`, `ChatItemRepository` (the store behind `ChatMemory`), `JobRepository`, `CronJobRepository`, `JwtRefreshTokenRepository`, `ApiKeyRepository`, `ConnectedChannelRepository`. Their custom queries ship as `*PgQueries` / `*MemoryQueries` extensions under `addon/*/pg` and `addon/*/in-memory`, which register themselves on import — the runner imports those index modules and never registers a repository implementation by hand.
 
 `@repository({ fields })` is an optional field subset: those fields alone are read and written, everything else in the row is invisible to that repository. The memory backend honours it too, so dev matches production. Two validations guard the pairing — `@dbExtension` refuses an extension whose strategy contradicts the repository's (at import time), and the adapter refuses a repository or extension declaring another engine (at build time).
 
@@ -316,6 +318,8 @@ export * from './MyChannel'
 ```
 
 **5. Publish it — root entry or its own subpath** (see "Integrations and dependencies" below): a channel that only needs Node and the framework's own dependencies is re-exported from `src/addon/chat-controller/index.ts`. One that needs a third-party SDK gets its own entry point instead and must never be re-exported from the root.
+
+**6. Let users connect it at run time** (optional): export an `IChannelKind` beside the decorator (`telegramChannel()` in `telegramChannelKind.ts`, `kapsoChannel()` in `kapsoChannelKind.ts`). It only talks to the provider — `verify`, `activate`, `deactivate`, `receive`, `send` — and shares the parsing and sending code with the fixed channel; `ConnectedChannels` stores, seals, routes and keeps the status. The design is in `docs/connected-channels.md`.
 
 ### Adding a New LLM Adapter
 
@@ -589,6 +593,7 @@ harness.tools()
 
 - `MockChatAdapter` — scriptable IChatAdapter (`reply`/`callTool`/`enqueue(fn)`), records `requests`. Throws if the queue is empty (a `callTool` turn triggers another adapter call).
 - `createChatControllerHarness({ controller })` — drives a `@chatController` method end-to-end via the production `prepareChatContainer` (exported from `runChatControllers.ts`); `harness.invoke('onCmdMessage', 'hola')`.
+- `createConnectedChannelsHarness({ controller })` — users connecting channels to a `@connectable`, with real validation, sealing and turns and no provider: `harness.channels.connect(...)`, `harness.receive(channel, 'hola')`, `harness.refuse(reason)`.
 - `TestChatMemory`/`TestChatRepository` — pure in-RAM (the `in-memory` addon persists to `.wabot/`, don't use it in tests).
 - Fixtures: `humanMessage`, `imageMessage`, `documentMessage`, `humanItem`, `botItem`, `testImageBase64Url` (embedded receipt photo, total 11.570), `testPdfBase64Url`.
 

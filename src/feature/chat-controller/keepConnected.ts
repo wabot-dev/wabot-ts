@@ -6,8 +6,10 @@ const MAX_RETRY_MS = 5 * 60_000
 
 const logger = new Logger('wabot:chat-controller')
 
+export type IConnection = Pick<IChatChannel, 'connect' | 'disconnect'>
+
 /** What to cancel when a channel is disconnected. */
-const connections = new WeakMap<IChatChannel, { retry?: ReturnType<typeof setTimeout> }>()
+const connections = new WeakMap<IConnection, { retry?: ReturnType<typeof setTimeout> }>()
 
 /**
  * Connect a channel and keep it connected: when its connection fails, now or
@@ -20,7 +22,7 @@ const connections = new WeakMap<IChatChannel, { retry?: ReturnType<typeof setTim
  * What `connect()` throws synchronously the first time is a mistake in the
  * configuration found at startup, and is thrown to the caller.
  */
-export function keepConnected(channel: IChatChannel, name: string): void {
+export function keepConnected(channel: IConnection, name: string): void {
   const connection: { retry?: ReturnType<typeof setTimeout> } = {}
   connections.set(channel, connection)
 
@@ -42,7 +44,7 @@ export function keepConnected(channel: IChatChannel, name: string): void {
 }
 
 /** Disconnect a channel and stop trying to connect it. */
-export async function stopKeepingConnected(channel: IChatChannel): Promise<void> {
+export async function stopKeepingConnected(channel: IConnection): Promise<void> {
   clearTimeout(connections.get(channel)?.retry)
   connections.delete(channel)
   await channel.disconnect()

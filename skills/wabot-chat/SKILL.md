@@ -134,6 +134,10 @@ In the HubSpot app, set the webhooks' target URL to `https://<your app>/hubspot/
 
 The webhooks of `@kapso`, `@whatsApp`, `@wasender` and `@hubspot` answer the provider before the bot replies, so a long turn does not cause a second delivery. If the provider delivers a message twice anyway, the bot handles it once. A shutdown waits for the messages already accepted.
 
+### Channels that the app's users connect
+
+The decorators above fix a channel in the code. When each customer brings their own bot or number, use `@connectable({ name, channels: [telegramChannel(), kapsoChannel()] })` on the same method: see `wabot-connected-channels`.
+
 ### Several channels of the same kind
 
 `@kapso` and `@whatsApp` numbers can share one `webhookPath`: each message goes to the channel of the number it was sent to. `@wasender` and `@hubspot` channels are told apart by their `webhookSecret`: with the same secret, give each one its own `webhookPath`.

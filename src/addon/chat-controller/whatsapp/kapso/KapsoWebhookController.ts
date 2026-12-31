@@ -1,16 +1,12 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
 import { IncomingMessage } from 'node:http'
 import { CustomError } from '@/core/error'
 import { Logger } from '@/core/logger'
 import { handleAfterAnswering } from '@/feature/chat-controller/chatTurns'
 import { onPost } from '@/feature/rest-controller/metadata'
 import { readRawBody } from '../../webhook/readRawBody'
-import type {
-  IKapsoBatchEvent,
-  IKapsoMessageReceivedEvent,
-  IKapsoUnknownEvent,
-} from './IKapsoEvent'
+import type { IKapsoMessageReceivedEvent, IKapsoUnknownEvent } from './IKapsoEvent'
 import { IKapsoChatMessage } from './IKapsoChatMessage'
+import { isSignedByKapso, kapsoMessagesOf, readKapsoMessage } from './kapsoWebhook'
 
 export type IKapsoChannelMessageListener = (
   message: IKapsoChatMessage,
@@ -46,8 +42,9 @@ export class KapsoWebhookController {
       throw new CustomError({ httpCode: 503, message: 'No channel is connected to this webhook' })
     }
 
-    const receivers = [...this.receivers].filter((receiver) =>
-      this.verifySignature(req, rawBody, receiver.webhookSecret),
+    const signature = this.header(req, 'x-webhook-signature')
+    const receivers = [...this.receivers].filter(
+      ({ webhookSecret }) => !webhookSecret || isSignedByKapso(rawBody, signature, webhookSecret),
     )
     if (receivers.length === 0) {
       this.logger.warn('rejected webhook with invalid signature')
@@ -62,16 +59,8 @@ export class KapsoWebhookController {
       throw new Error('Invalid webhook payload')
     }
 
-    const eventName = this.header(req, 'x-webhook-event') ?? event.event ?? event.type
-    this.logger.trace(`received event ${eventName}`)
-
-    if (eventName !== 'whatsapp.message.received') {
-      this.logger.trace(`unhandled event type ${eventName}`)
-      return
-    }
-    const received = event.batch
-      ? (event as unknown as IKapsoBatchEvent).data
-      : [event as unknown as IKapsoMessageReceivedEvent]
+    const received = kapsoMessagesOf(event, this.header(req, 'x-webhook-event'))
+    if (!received) return
     const deliveries = received.map((item) => ({ item, to: this.receiverOf(item, receivers) }))
 
     // Answer before the bot does: Kapso delivers again what takes over 10 s.
@@ -110,66 +99,17 @@ export class KapsoWebhookController {
     event: IKapsoMessageReceivedEvent,
     listener: IKapsoChannelMessageListener,
   ): Promise<void> {
-    const message = event.message
-    if (message.type !== 'text' || !message.text) {
-      this.logger.warn(`message type '${message.type}' is not supported yet`)
-      return
-    }
+    const read = readKapsoMessage(event)
+    if (!read) return
 
-    const rawNumber = message.from ?? event.conversation?.phone_number ?? ''
-    if (!rawNumber) {
-      this.logger.warn('received message without a sender number')
-      return
-    }
-    const from = rawNumber.startsWith('+') ? rawNumber : `+${rawNumber}`
-    const senderName =
-      event.conversation?.contact_name ??
-      event.conversation?.kapso?.contact_name ??
-      message.username ??
-      from
-
-    this.logger.trace(`new message from '${from}'`)
-
-    await listener(
-      {
-        text: message.text.body,
-        senderName,
-        senderId: from,
-        metadata: {
-          whatsAppNumber: from,
-        },
-      },
-      from,
-      // Not the X-Idempotency-Key header: it names a delivery, and a buffered one
-      // brings several messages, which Kapso may deliver again one by one.
-      message.id,
-    )
+    this.logger.trace(`new message from '${read.from}'`)
+    // Not the X-Idempotency-Key header: it names a delivery, and a buffered one
+    // brings several messages, which Kapso may deliver again one by one.
+    await listener(read.message, read.from, event.message.id)
   }
 
   private header(req: IncomingMessage, name: string): string | undefined {
     const value = req.headers[name]
     return Array.isArray(value) ? value[0] : value
-  }
-
-  private verifySignature(
-    req: IncomingMessage,
-    rawBody: string,
-    webhookSecret: string | undefined,
-  ): boolean {
-    if (!webhookSecret) {
-      return true
-    }
-    const provided = this.header(req, 'x-webhook-signature')
-    if (!provided) {
-      return false
-    }
-    const expected = createHmac('sha256', webhookSecret).update(rawBody).digest('hex')
-    const providedHex = provided.startsWith('sha256=') ? provided.slice('sha256='.length) : provided
-    const expectedBuf = Buffer.from(expected, 'hex')
-    const providedBuf = Buffer.from(providedHex, 'hex')
-    if (expectedBuf.length !== providedBuf.length) {
-      return false
-    }
-    return timingSafeEqual(expectedBuf, providedBuf)
   }
 }

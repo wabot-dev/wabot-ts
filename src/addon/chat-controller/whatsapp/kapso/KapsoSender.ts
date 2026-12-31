@@ -1,4 +1,5 @@
 import { Logger } from '@/core/logger'
+import { KapsoApiError } from './KapsoApi'
 import {
   ISendWhatsAppMessageReq,
   ISendWhatsAppTemplateReq,
@@ -41,7 +42,7 @@ export class KapsoSender implements IWhatsAppSender {
       this.logger.error(
         `Failed to send message from '${request.from}' to '${request.to}': ${response.status} ${errorBody}`,
       )
-      throw new Error(`Kapso send message failed: ${response.status} ${errorBody}`)
+      throw new KapsoApiError('send message', response.status, errorBody)
     }
 
     this.logger.trace(`message sent from '${request.from}' to '${request.to}'`)
