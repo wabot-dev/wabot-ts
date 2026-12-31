@@ -63,6 +63,7 @@ const tool: IToolSchema = {
 }
 
 const config = (over: Partial<IRealtimeVoiceSessionConfig> = {}): IRealtimeVoiceSessionConfig => ({
+  model: 'gpt-realtime-2.1',
   instructions: 'Eres un asistente colombiano',
   tools: [tool],
   audioFormat: 'g711_ulaw',
@@ -247,6 +248,54 @@ test.describe('OpenaiRealtimeVoiceEngine', () => {
     const session = await opening
     assert.ok(session)
     assert.equal(resolved, true)
+  })
+
+  test('open() asks for the model it is given', async () => {
+    const asked: string[] = []
+    class Engine extends OpenaiRealtimeVoiceEngine {
+      protected override createSocket(model: string) {
+        asked.push(model)
+        const socket = new FakeSocket()
+        setImmediate(() => socket.emitMessage({ type: 'session.updated' }))
+        return socket
+      }
+    }
+    await new Engine().open(config({ model: 'gpt-realtime-2.1-mini' }))
+    assert.deepEqual(asked, ['gpt-realtime-2.1-mini'])
+  })
+
+  test('open() fails if OpenAI refuses the session, instead of a call in silence', async () => {
+    const failures: [(socket: FakeSocket) => void, RegExp][] = [
+      [
+        (s) => s.emitMessage({ type: 'error', error: { message: 'The model was shut down' } }),
+        /The model was shut down/,
+      ],
+      [(s) => s.emitClose(), /closed the session/],
+      [(s) => s.emitError(new Error('Unexpected server response: 404')), /404/],
+    ]
+    for (const [happen, expected] of failures) {
+      const socket = new FakeSocket()
+      const engine = new OpenaiRealtimeVoiceEngine()
+      ;(engine as unknown as { createSocket: () => IRealtimeSocket }).createSocket = () => socket
+      const opening = engine.open(config())
+      socket.emitOpen()
+      happen(socket)
+      await assert.rejects(opening, expected)
+      assert.equal(socket.closed, true)
+    }
+  })
+
+  test('open() does not wait for ever for a server that never answers', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const socket = new FakeSocket()
+    const engine = new OpenaiRealtimeVoiceEngine()
+    ;(engine as unknown as { createSocket: () => IRealtimeSocket }).createSocket = () => socket
+    const opening = engine.open(config())
+    t.mock.timers.tick(5000)
+    await assert.rejects(opening, /did not answer in 5 seconds/)
+    assert.equal(socket.closed, true)
+    socket.emitOpen() // too late: nothing is sent to it
+    assert.deepEqual(socket.parsed(), [])
   })
 
   test('response.done fires onResponseDone (ends the greeting window)', () => {

@@ -25,6 +25,8 @@ export interface ITurnDetectionConfig {
 }
 
 export interface IRealtimeVoiceSessionConfig {
+  /** The model to open, from `models().realtime` of the mindset. */
+  model: string
   /** System instructions (the Mindset system prompt). */
   instructions: string
   /** Tools exposed to the model, mapped to provider function-calling. */

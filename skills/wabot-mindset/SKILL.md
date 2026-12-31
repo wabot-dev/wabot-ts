@@ -68,13 +68,21 @@ Invalidate on demand with the injectable **`MindsetCache`**: `mindsets.invalidat
 
 ```typescript
 type IMindsetModelKind =
-  'llm' | 'visionLlm' | 'audioLlm' | 'speechToText' | 'textToSpeech' | 'imageGen' | 'embedding'
+  | 'llm'
+  | 'visionLlm'
+  | 'audioLlm'
+  | 'realtime' // speech to speech, for calls
+  | 'speechToText'
+  | 'textToSpeech'
+  | 'imageGen'
+  | 'embedding'
 ```
 
 Fallback rules:
 
 - `visionLlm` falls back to `llm` if the chat has no images / no vision model is configured.
 - `audioLlm` falls back to `llm`.
+- `realtime` answers the calls of a `@voiceBot` and is required for them: it never falls back to `llm`. See `wabot-voice`.
 - Everything else fails fast if you request a kind you didn't configure.
 
 `provider` is matched against registered chat adapters (`openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `wabot`). If you omit it, the registry's default provider is used.

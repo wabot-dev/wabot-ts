@@ -166,7 +166,7 @@ export class BoardController {
 
 ## 📞 Voz por teléfono
 
-Bots de **llamadas en tiempo real** sobre Twilio, puenteados a un modelo _Realtime_ de OpenAI — con **el mismo Mindset** como cerebro. Entrantes y salientes, múltiples números/cuentas.
+Bots de **llamadas en tiempo real** sobre Twilio, puenteados a un modelo _Realtime_ de OpenAI — con **el mismo Mindset** como cerebro, que dice el modelo en `models()`: `realtime: [{ provider: 'openai', model: 'gpt-realtime-2.1' }]`. Entrantes y salientes, múltiples números/cuentas.
 
 ```typescript
 @voiceController()

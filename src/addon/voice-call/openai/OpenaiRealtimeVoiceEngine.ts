@@ -13,8 +13,9 @@ import {
 import { IRealtimeSocket } from './IRealtimeSocket'
 import { openaiRealtimeWsSocket } from './openaiRealtimeWsSocket'
 
-const DEFAULT_MODEL = 'gpt-realtime'
 const DEFAULT_VOICE = 'alloy'
+/** Longest wait for the connection: somebody is on the line, hearing nothing. */
+const CONNECT_TIMEOUT_MS = 5000
 /** Fallback so a missing `session.updated` ack can never hang the call. */
 const SESSION_READY_TIMEOUT_MS = 2000
 /**
@@ -41,12 +42,11 @@ function turnDetection(config?: ITurnDetectionConfig) {
   return detection
 }
 
-/** True when a raw message is OpenAI's ack that our `session.update` applied. */
-function isSessionUpdated(raw: string): boolean {
+function parseEvent(raw: string): { type?: string; error?: { code?: string; message?: string } } {
   try {
-    return (JSON.parse(raw) as { type?: string }).type === 'session.updated'
+    return JSON.parse(raw) ?? {}
   } catch {
-    return false
+    return {}
   }
 }
 
@@ -70,8 +70,16 @@ function mapTool(tool: IToolSchema) {
 export class OpenaiRealtimeVoiceEngine implements IRealtimeVoiceEngine {
   private logger = new Logger('wabot:openai-realtime-voice-engine')
 
+  constructor() {
+    if (!process.env.OPENAI_REALTIME_MODEL) return
+    this.logger.warn(
+      'OPENAI_REALTIME_MODEL is not read any more: say the model in the mindset, in models().realtime',
+    )
+  }
+
   async open(config: IRealtimeVoiceSessionConfig): Promise<IRealtimeVoiceEngineSession> {
-    const socket = this.createSocket()
+    const { model } = config
+    const socket = this.createSocket(model)
     const session = new OpenaiRealtimeVoiceEngineSession(socket, config)
 
     await new Promise<void>((resolve, reject) => {
@@ -85,30 +93,44 @@ export class OpenaiRealtimeVoiceEngine implements IRealtimeVoiceEngine {
         if (settled) return
         settled = true
         if (timer) clearTimeout(timer)
-        this.logger.info('realtime voice session opened')
+        this.logger.info('realtime voice session opened', { model })
         resolve()
       }
-      socket.onMessage((raw) => {
-        if (isSessionUpdated(raw)) ready()
-      })
-      socket.onOpen(() => {
-        session.configure()
-        timer = setTimeout(ready, SESSION_READY_TIMEOUT_MS)
-      })
-      socket.onError((error) => {
+      const fail = (error: Error) => {
         if (settled) return
         settled = true
         if (timer) clearTimeout(timer)
-        reject(error instanceof Error ? error : new Error(String(error)))
+        socket.close()
+        reject(error)
+      }
+      socket.onMessage((raw) => {
+        const event = parseEvent(raw)
+        if (event.type === 'session.updated') ready()
+        // Refused (a model or a voice that does not exist): without this, the
+        // call would go on with a bot that has no instructions, or in silence.
+        if (event.type === 'error') {
+          fail(new Error(`OpenAI refused the session: ${event.error?.message ?? raw}`))
+        }
       })
+      socket.onClose(() => fail(new Error('OpenAI closed the session before it was ready')))
+      timer = setTimeout(
+        () => fail(new Error(`OpenAI did not answer in ${CONNECT_TIMEOUT_MS / 1000} seconds`)),
+        CONNECT_TIMEOUT_MS,
+      )
+      socket.onOpen(() => {
+        if (settled) return
+        clearTimeout(timer)
+        session.configure()
+        timer = setTimeout(ready, SESSION_READY_TIMEOUT_MS)
+      })
+      socket.onError((error) => fail(error instanceof Error ? error : new Error(String(error))))
     })
 
     return session
   }
 
   /** Overridable in tests to inject a fake socket. */
-  protected createSocket(): IRealtimeSocket {
-    const model = process.env.OPENAI_REALTIME_MODEL ?? DEFAULT_MODEL
+  protected createSocket(model: string): IRealtimeSocket {
     const apiKey = process.env.OPENAI_API_KEY ?? ''
     return openaiRealtimeWsSocket({
       url: `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`,

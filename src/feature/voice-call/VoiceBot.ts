@@ -26,12 +26,20 @@ export class VoiceBot {
   ) {}
 
   async answer(call: IVoiceCall, options: IVoiceAnswerOptions = {}): Promise<RealtimeVoiceSession> {
+    const models = await this.mindset.resolveModels('realtime')
+    if (models.length === 0) {
+      throw new Error(
+        "The mindset that answers this call has no 'realtime' in models(), such as " +
+          "{ realtime: [{ provider: 'openai', model: 'gpt-realtime-2.1' }] }",
+      )
+    }
     const instructions = await this.mindset.systemPrompt()
     const tools = this.mindset.tools()
     return RealtimeVoiceSession.start({
       media: call.media,
       engine: this.engine,
       connection: call.connection,
+      models,
       instructions,
       tools,
       callFunction: (name, args) => this.mindset.callFunction(name, args),

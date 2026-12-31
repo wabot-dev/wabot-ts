@@ -1,4 +1,5 @@
 import { Logger } from '@/core/logger'
+import { IMindsetModelRef } from '@/feature/mindset'
 import { IToolSchema } from '@/feature/tool'
 import {
   IRealtimeFunctionCall,
@@ -18,10 +19,11 @@ export interface IRealtimeVoiceSessionOptions {
   tools?: IToolSchema[]
   /** Runs a tool the model invoked; returns the result string for the model. */
   callFunction?: (name: string, args: string) => Promise<string>
+  /** The models that may answer, best first: the next one is tried if one does not open. */
+  models: IMindsetModelRef[]
   voice?: string
   /** If set, the bot speaks first with this instruction when the call connects. */
   greeting?: string
-  provider?: string
   /** Tune how long the bot waits for the caller to finish before it replies. */
   turnDetection?: ITurnDetectionConfig
   /** Expose a built-in `end_call` tool so the bot can hang up (default true). */
@@ -70,14 +72,7 @@ export class RealtimeVoiceSession {
   ) {}
 
   static async start(options: IRealtimeVoiceSessionOptions): Promise<RealtimeVoiceSession> {
-    const engineSession = await options.engine.open({
-      instructions: options.instructions,
-      tools: withEndCallTool(options.tools ?? [], options.endCall !== false),
-      audioFormat: options.media.format,
-      voice: options.voice,
-      provider: options.provider,
-      turnDetection: options.turnDetection,
-    })
+    const engineSession = await openFirst(options)
 
     const session = new RealtimeVoiceSession(options.media, engineSession, options)
     // Open the greeting window before wiring so any caller audio already
@@ -254,6 +249,36 @@ export class RealtimeVoiceSession {
       })
     }
   }
+}
+
+/**
+ * Open the first model that can be. Whatever the reason one cannot, the next is
+ * tried: somebody is on the line.
+ */
+async function openFirst(
+  options: IRealtimeVoiceSessionOptions,
+): Promise<IRealtimeVoiceEngineSession> {
+  let lastError: unknown = new Error('No realtime model was given to answer the call')
+  for (const { provider, model } of options.models) {
+    try {
+      return await options.engine.open({
+        provider,
+        model,
+        instructions: options.instructions,
+        tools: withEndCallTool(options.tools ?? [], options.endCall !== false),
+        audioFormat: options.media.format,
+        voice: options.voice,
+        turnDetection: options.turnDetection,
+      })
+    } catch (error) {
+      new Logger('wabot:realtime-voice-session').warn(
+        `The realtime model '${model}' did not open`,
+        error instanceof Error ? { message: error.message } : { error },
+      )
+      lastError = error
+    }
+  }
+  throw lastError
 }
 
 /** True for the API's "no active response to cancel" error, which barge-in can

@@ -13,6 +13,7 @@ test.describe('OpenaiRealtimeVoiceEngine (live)', { skip }, () => {
     const engine = container.resolve(OpenaiRealtimeVoiceEngine)
 
     const session = await engine.open({
+      model: 'gpt-realtime-2.1',
       instructions: 'Eres un asistente breve. Responde en español, con una sola palabra.',
       tools: [],
       audioFormat: 'g711_ulaw',

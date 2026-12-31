@@ -17,12 +17,21 @@ export interface IMindsetModelRef {
 }
 
 export type IMindsetModelKind =
-  'llm' | 'visionLlm' | 'audioLlm' | 'speechToText' | 'textToSpeech' | 'imageGen' | 'embedding'
+  | 'llm'
+  | 'visionLlm'
+  | 'audioLlm'
+  | 'realtime'
+  | 'speechToText'
+  | 'textToSpeech'
+  | 'imageGen'
+  | 'embedding'
 
 export interface IMindsetModels {
   llm?: IMindsetModelRef[]
   visionLlm?: IMindsetModelRef[]
   audioLlm?: IMindsetModelRef[]
+  /** Speech to speech: what answers the calls of a `@voiceBot`. Required for one. */
+  realtime?: IMindsetModelRef[]
   speechToText?: IMindsetModelRef[]
   textToSpeech?: IMindsetModelRef[]
   imageGen?: IMindsetModelRef[]
