@@ -182,6 +182,8 @@ export class VoiceController {
 }
 ```
 
+Con `@webVoice()` en el mismo método, tu panel de control habla con **el mismo bot sin llamar**. Con `answer(call, { record: { keepDays: 90 } })` la llamada **queda grabada**, y `CallRecordings` la lista, la reproduce y la borra.
+
 ---
 
 ## ⏱️ Async: commands, crons y transacciones

@@ -10,8 +10,11 @@ export interface IVoiceCallConnection {
   to: string
   direction: VoiceCallDirection
   channelName: string
-  /** The connected channel it came by (`@connectable`), if any. */
+  /** The connected channel it came by (`@connectable`), or the one tried from a page, if any. */
   channelId?: string
-  /** What the app put in the link of a web call (`WebVoiceCalls.create`). */
+  /**
+   * What the app put in the connected channel, and in the link of a web call
+   * (`WebVoiceCalls.create`).
+   */
   metadata?: Record<string, string>
 }

@@ -139,7 +139,8 @@ class LineController {
   @connectable({ name: 'line', channels: [twilioVoiceChannel()] })
   async onCall(call: IVoiceCall) {
     if (call.connection.from === '+1666') throw new Error('not you')
-    await this.bot.answer(call, { greeting: 'Say hello' })
+    const { record } = call.connection.metadata ?? {}
+    await this.bot.answer(call, { greeting: 'Say hello', record: record === 'yes' })
   }
 }
 
@@ -180,6 +181,12 @@ test.describe('ConnectedChannelsHarness, with calls', () => {
     assert.match(call!.session!.instructions, /Reception/)
     assert.ok(call!.session!.tools.some(({ name }) => name === 'whichDesk'))
     assert.equal(call?.greeting, 'Say hello')
+    assert.equal(call?.record, undefined)
+    const recorded = await harness.channels.connect({
+      ...line('+15550000004'),
+      metadata: { desk: 'south', record: 'yes' },
+    })
+    assert.deepEqual((await harness.call(recorded))?.record, {})
     await assert.rejects(harness.call(channel, { from: '+1666' }), /not you/)
     await assert.rejects(harness.receive(channel, 'hello'), /is for calls: use call\(\)/)
 

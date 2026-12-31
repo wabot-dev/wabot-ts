@@ -116,7 +116,7 @@ export class CallReceiver {
       { controllerConstructor, functionName, container: this.baseContainer },
       {
         ...call,
-        connection: { ...call.connection, channelId: channel.id },
+        connection: { ...call.connection, channelId: channel.id, metadata: channel.metadata },
         injectInstances: [
           ...(call.injectInstances ?? []),
           [CurrentChannel, CurrentChannel.of(channel)],

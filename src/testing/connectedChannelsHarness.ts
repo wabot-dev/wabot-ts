@@ -36,8 +36,10 @@ import { WebSocketRoutes } from '@/feature/http'
 import { RepositoryAdapterRegistry } from '@/feature/repository'
 import { ICallVoiceRef } from '@/feature/mindset'
 import {
+  CallRecorder,
   CallVoices,
   handleVoiceCall,
+  ICallRecordingOptions,
   IRealtimeVoiceEngine,
   IRealtimeVoiceSessionConfig,
   RealtimeVoiceEngine,
@@ -66,6 +68,8 @@ export interface ITestCall {
   voice: ICallVoiceRef | undefined
   /** What the bot was asked to say first. */
   greeting: string | undefined
+  /** How it would be recorded: `answer(call, { record })`. `undefined` if it would not. */
+  record: ICallRecordingOptions | undefined
 }
 
 /** One of the things to choose from, like a number of an account. */
@@ -241,7 +245,12 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
     const stored = await this.repository.findOrThrow(id)
     if (stored.status === 'paused') return undefined
 
-    const call: ITestCall = { session: undefined, voice: undefined, greeting: undefined }
+    const call: ITestCall = {
+      session: undefined,
+      voice: undefined,
+      greeting: undefined,
+      record: undefined,
+    }
     const closed: (() => void)[] = []
     const [target, incoming] = this.calls.prepare(stored, {
       connection: {
@@ -267,6 +276,7 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
       silentEngine(call) as RealtimeVoiceEngine,
     )
     target.container.registerInstance(CallVoices, silentVoices(call) as CallVoices)
+    target.container.registerInstance(CallRecorder, silentRecorder(call) as CallRecorder)
     try {
       await handleVoiceCall(target, incoming)
     } finally {
@@ -375,6 +385,16 @@ function silentVoices(call: ITestCall): Pick<CallVoices, 'open'> {
     open: async (voice) => {
       call.voice = voice
       return { async *say() {} }
+    },
+  }
+}
+
+/** Notes how it is asked to record, and records nothing. */
+function silentRecorder(call: ITestCall): Pick<CallRecorder, 'record'> {
+  return {
+    record: ({ media }, options) => {
+      call.record = options
+      return media
     },
   }
 }

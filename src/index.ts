@@ -47,6 +47,7 @@ export * from './feature/voice-call'
 
 export * from './addon/async'
 export * from './addon/auth'
+export * from './addon/call-recording'
 export * from './addon/chat-bot'
 export * from './addon/chat-controller'
 export * from './addon/connected-channel'

@@ -1,15 +1,24 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { AddressInfo } from 'node:net'
 import test from 'node:test'
 import { WebSocket } from 'ws'
 
+import { telegramChannel } from '@/addon/chat-controller/telegram'
 import { InMemoryIdempotency } from '@/addon/idempotency/InMemoryIdempotency'
+import { twilioVoiceChannel } from '@/addon/voice-call/twilio'
 import { Auth } from '@/core/auth'
 import { description } from '@/core/description'
 import { Idempotency } from '@/core/idempotency'
 import { container } from '@/core/injection'
+import { chatController } from '@/feature/chat-controller'
+import {
+  connectable,
+  ConnectedChannel,
+  ConnectedChannelRepository,
+  CurrentChannel,
+} from '@/feature/connected-channel'
 import { HttpServerProvider } from '@/feature/http'
 import { type IMindset, type IMindsetDescription, mindset } from '@/feature/mindset'
 import { tools } from '@/feature/tool'
@@ -28,10 +37,13 @@ import {
   voiceBot,
   voiceController,
 } from '@/feature/voice-call'
-import { waitUntil } from '@/testing'
+import { useMemoryRepositories, waitUntil } from '@/testing'
 import { webVoice } from './@webVoice'
 import { WebVoiceCalls } from './WebVoiceCalls'
+import { webVoiceChannelName } from './webVoiceChannelName'
 import { WebVoiceConfig } from './WebVoiceConfig'
+
+useMemoryRepositories()
 
 class FakeSession {
   heard: string[] = []
@@ -131,6 +143,39 @@ class WebController {
   }
 }
 
+@mindset()
+class LineBot implements IMindset {
+  constructor(private current: CurrentChannel) {}
+  async describe(): Promise<IMindsetDescription> {
+    const { name, metadata } = this.current.require()
+    const identity = { name, language: 'english' }
+    return { identity, context: `Of ${metadata.teamId}`, skills: '', limits: '', workflow: '' }
+  }
+  async models() {
+    return { realtime: [{ provider: 'web-fake', model: 'web-1' }] }
+  }
+}
+
+@voiceController()
+class LineController {
+  constructor(@voiceBot(LineBot) private bot: VoiceBot) {}
+
+  @connectable({ name: 'web-line', channels: [twilioVoiceChannel()], maxSeconds: 120 })
+  @webVoice({ path: '/voice/line' })
+  async onCall(call: IVoiceCall) {
+    answered.push({ call, session: await this.bot.answer(call) })
+  }
+
+  @connectable({ name: 'only-phone', channels: [twilioVoiceChannel()] })
+  async onPhone() {}
+}
+
+@chatController()
+class ChatLineController {
+  @connectable({ name: 'web-chat', channels: [telegramChannel()] })
+  async onMessage() {}
+}
+
 test.describe('WebVoiceChannel', () => {
   const provider = container.resolve(HttpServerProvider)
   const before = { key: process.env.WABOT_SECRETS_KEY, url: process.env.WABOT_PUBLIC_URL }
@@ -143,7 +188,7 @@ test.describe('WebVoiceChannel', () => {
     container.registerInstance(Idempotency, new InMemoryIdempotency())
     provider.deferListen() // listen on a port of our own
     runRealtimeVoiceEngines([FakeEngine])
-    channels = runVoiceControllers([WebController])
+    channels = runVoiceControllers([WebController, LineController])
     const server = provider.getHttpServer().listen(0)
     await once(server, 'listening')
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -340,6 +385,59 @@ test.describe('WebVoiceChannel', () => {
     await assert.rejects(create({ maxSeconds: 0 }), /maxSeconds/)
     await assert.rejects(create({ metadata: { big: 'x'.repeat(9000) } }), /do not fit in a link/)
     assert.throws(() => new WebVoiceConfig({ path: 'voice' }), /must be like \/voice\/web/)
+  })
+
+  test('a page talks with the bot of a number that a user connected', async () => {
+    const repository = container.resolve(ConnectedChannelRepository)
+    const connected = async (to: string, kind = 'twilio') => {
+      const channel = new ConnectedChannel({
+        to,
+        kind,
+        name: 'Sales',
+        key: randomUUID(),
+        externalId: randomUUID(),
+        label: '+15550000001',
+        config: {},
+        secrets: {},
+        webhookSecret: '',
+        status: 'paused', // to try it before it answers anybody
+        metadata: { teamId: 't-1', plan: 'free' },
+      })
+      await repository.create(channel)
+      return channel
+    }
+    const channel = await connected('web-line')
+    const link = await calls.create({
+      caller: 'admin-1',
+      channelId: channel.id,
+      metadata: { plan: 'trial' },
+    })
+    assert.equal(link.maxSeconds, 120)
+    assert.match(link.url, /\/voice\/line\?/) // the @webVoice of the method that answers it
+    const page = await connect(link.url)
+    await until(() => answered.length === 1)
+    assert.match(sessions[0].config.instructions, /Sales/)
+    assert.match(sessions[0].config.instructions, /Of t-1/)
+    const { connection } = answered[0].call
+    assert.equal(connection.channelName, webVoiceChannelName)
+    assert.deepEqual(
+      [connection.from, connection.channelId, connection.metadata],
+      ['admin-1', channel.id, { teamId: 't-1', plan: 'trial' }],
+    )
+    page.ws.terminate()
+
+    const removed = await calls.create({ caller: 'admin-1', channelId: channel.id })
+    await repository.delete(channel)
+    assert.equal((await (await connect(removed.url)).closed).code, 1011)
+    await assert.rejects(calls.create({ caller: 'admin-1', channelId: channel.id }))
+
+    const phone = await connected('only-phone')
+    await assert.rejects(
+      calls.create({ caller: 'a', channelId: phone.id }),
+      /add @webVoice\(\) to LineController.onPhone/,
+    )
+    const chat = await connected('web-chat', 'telegram')
+    await assert.rejects(calls.create({ caller: 'a', channelId: chat.id }), /is not for calls/)
   })
 
   test('to stop, takes no more calls', async () => {

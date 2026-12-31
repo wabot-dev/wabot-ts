@@ -30,9 +30,11 @@ import { ProviderKeyKindStore } from '@/feature/provider-key'
 import { SocketServerProvider } from '@/feature/socket'
 import { JobExecutor } from '@/feature/async/JobExecutor'
 import {
+  drainCallRecordings,
   drainVoiceCalls,
   IRealtimeVoiceEngine,
   IVoiceChannel,
+  RecordingStore,
   runRealtimeVoiceEngines,
   runVoiceControllers,
   stopVoiceControllers,
@@ -80,9 +82,13 @@ import {
 import { scanProjectFiles } from './scanner'
 import { EmailSender } from '../email/EmailSender'
 import { isMissingPackageError } from './isMissingPackageError'
+import { LocalRecordingStore } from '../../addon/call-recording/LocalRecordingStore'
 import { LocalUploadStore } from '../../addon/upload/LocalUploadStore'
 import { mountUploads } from '../upload/mountUploads'
 import { UploadStore } from '../upload/UploadStore'
+
+/** To keep the last second of the recorded calls, once they ended. */
+const RECORDINGS_DRAIN_MS = 5000
 
 export interface IProjectRunnerConfig {
   directories?: string[]
@@ -440,6 +446,9 @@ export class ProjectRunner {
     if (!container.isRegistered(UploadStore, true)) {
       container.register(UploadStore, { useClass: LocalUploadStore })
     }
+    if (!container.isRegistered(RecordingStore, true)) {
+      container.registerSingleton(RecordingStore, LocalRecordingStore)
+    }
   }
 
   /** `SMTP_URL` makes the app send email through that server, unless it registered its own sender. */
@@ -718,7 +727,10 @@ export class ProjectRunner {
       shutdown.register({
         name: 'voice-calls',
         phase: 'drain',
-        run: () => drainVoiceCalls(httpDrainGraceMs()),
+        run: async () => {
+          await drainVoiceCalls(httpDrainGraceMs())
+          await drainCallRecordings(RECORDINGS_DRAIN_MS)
+        },
       })
     }
     if (components.commandHandlers.length > 0) {

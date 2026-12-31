@@ -1,6 +1,6 @@
 ---
 name: wabot-connected-channels
-description: Use when the users of a Wabot app connect their own channels at run time — their Telegram bot, their WhatsApp number, their Twilio phone number — instead of the channels being fixed in the code with @telegram / @kapso / @twilioVoice. Covers @connectable, telegramChannel(), kapsoChannel() and twilioVoiceChannel() (calls: choosing a number, unavailable, maxSeconds, replaceCurrent), the ConnectedChannels service (options, choices, connect, configure, pause, resume, remove, send), ConnectedChannelRepository and metadata, CurrentChannel in a mindset or tool, writing your own IChannelKind or IVoiceChannelKind, createConnectedChannelsHarness, and what production needs (WABOT_PUBLIC_URL, WABOT_SECRETS_KEY).
+description: Use when the users of a Wabot app connect their own channels at run time — their Telegram bot, their WhatsApp number, their Twilio phone number — instead of the channels being fixed in the code with @telegram / @kapso / @twilioVoice. Covers @connectable, telegramChannel(), kapsoChannel() and twilioVoiceChannel() (calls: choosing a number, unavailable, maxSeconds, replaceCurrent, trying the bot from a panel with @webVoice and channelId), the ConnectedChannels service (options, choices, connect, configure, pause, resume, remove, send), ConnectedChannelRepository and metadata, CurrentChannel in a mindset or tool, writing your own IChannelKind or IVoiceChannelKind, createConnectedChannelsHarness, and what production needs (WABOT_PUBLIC_URL, WABOT_SECRETS_KEY).
 ---
 
 # Channels that users connect
@@ -288,7 +288,37 @@ export class PhonesController {
 - The Auth Token gives full control of the Twilio account. Recommend a [subaccount](https://www.twilio.com/docs/iam/api/subaccounts) with only that number.
 - If the credentials no longer work when the channel is removed, the number keeps pointing to the app: the user must change it in Twilio.
 - Only for calls that come in: to call out, see `TwilioCalls` in `wabot-voice`.
-- In development Twilio needs a public address: open a tunnel and set `WABOT_PUBLIC_URL`. Without one, talk to the bot from a page: add `@webVoice()` to the same method. There `CurrentChannel.channel` is `undefined`.
+- In development Twilio needs a public address: open a tunnel and set `WABOT_PUBLIC_URL`.
+- To record the calls of the numbers whose user wants it: `answer(call, { record })`, see `wabot-voice`.
+
+### Try it from the panel, without calling
+
+Add `@webVoice()` to the method of the `@connectable`, and make the link of the call with the id of the channel:
+
+```typescript
+@connectable({ name: 'phone', channels: [twilioVoiceChannel()], maxSeconds: 600 })
+@webVoice()
+async onCall(call: IVoiceCall) {
+  await this.bot.answer(call)
+}
+```
+
+```typescript
+// In PhonesController, with `private calls: WebVoiceCalls` in the constructor
+@onPost('/:id/test-calls')
+async testCall({ id }: ChannelRequest) {
+  const channel = await this.own(id) // of the team of who asks
+  const { teamId } = this.auth.require()
+  const { url } = await this.calls.create({ caller: teamId, channelId: channel.id })
+  return { url }
+}
+```
+
+The page gives the link to `startVoiceCall`, with the button of `wabot-voice` ("Calls from a web page"). The same bot answers as if someone had called that number: `CurrentChannel` is that channel, with its name, its `metadata` and its keys.
+
+- It works with a **paused** number too: connect it, pause it, try it, and `resume` it when it answers well.
+- **The tools run for real**, and the call is charged to the same keys. A tool that should not book or charge in a test checks `CurrentCall`: `connection.channelName === webVoiceChannelName`.
+- The page hears more than a phone does. Before publishing a number, call it once.
 
 ## What it needs
 

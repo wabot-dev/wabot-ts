@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto'
 
 import { Env } from '@/core/env'
-import { injectable } from '@/core/injection'
+import { container, injectable } from '@/core/injection'
 import { Secrets } from '@/core/secrets'
+import {
+  ConnectableMetadataStore,
+  ConnectedChannel,
+  ConnectedChannelRepository,
+  IConnectableMetadata,
+  isVoiceKind,
+} from '@/feature/connected-channel'
 import { publicUrl } from '@/feature/http'
 import { VoiceControllerMetadataStore } from '@/feature/voice-call'
 import { WebVoiceConfig } from './WebVoiceConfig'
@@ -20,7 +27,13 @@ export interface ICreateWebVoiceCallOptions {
   auth?: object
   /** Anything else the controller, the mindset or the tools need: `connection.metadata`. */
   metadata?: Record<string, string>
-  /** The app hangs up after this time. Default 10 minutes. */
+  /**
+   * A number that a user connected (`@connectable`), to try its bot from a page:
+   * the call is answered as if it came by it, and `CurrentChannel` is that channel.
+   * It works with a paused one too. Check first that the user may use it.
+   */
+  channelId?: string
+  /** The app hangs up after this time. Default the one of the channel, or 10 minutes. */
   maxSeconds?: number
   /** How long the link waits to be used. Default 1 minute. */
   ttlSeconds?: number
@@ -43,6 +56,7 @@ export interface IWebVoiceGrant {
   caller: string
   auth?: object
   metadata?: Record<string, string>
+  channelId?: string
   maxSeconds: number
   expiresAt: number
 }
@@ -83,14 +97,20 @@ export class WebVoiceCalls {
 
   async create(options: ICreateWebVoiceCallOptions): Promise<IWebVoiceCallLink> {
     if (!options.caller) throw new Error('WebVoiceCalls.create: caller is required')
-    const maxSeconds = positive('maxSeconds', options.maxSeconds ?? DEFAULT_MAX_SECONDS)
+    const { channelId } = options
+    const answers = channelId === undefined ? undefined : await this.answererOf(channelId)
+    const maxSeconds = positive(
+      'maxSeconds',
+      options.maxSeconds ?? answers?.maxSeconds ?? DEFAULT_MAX_SECONDS,
+    )
     const ttlSeconds = positive('ttlSeconds', options.ttlSeconds ?? DEFAULT_TTL_SECONDS)
-    const path = this.pathOf(options.path)
+    const path = this.pathOf(options.path, answers)
     const grant: IWebVoiceGrant = {
       id: randomUUID(),
       caller: options.caller,
       auth: options.auth,
       metadata: options.metadata,
+      channelId,
       maxSeconds,
       expiresAt: Date.now() + ttlSeconds * 1000,
     }
@@ -119,13 +139,39 @@ export class WebVoiceCalls {
     return grant
   }
 
-  private pathOf(asked?: string): string {
+  /** @internal The connected channel of a link, as it is now. */
+  async channelOf({ channelId }: IWebVoiceGrant): Promise<ConnectedChannel | undefined> {
+    if (channelId === undefined) return undefined
+    return container.resolve(ConnectedChannelRepository).findOrThrow(channelId)
+  }
+
+  /** The method that answers the calls of a connected channel. */
+  private async answererOf(channelId: string): Promise<IAnswerer> {
+    const channel = await container.resolve(ConnectedChannelRepository).findOrThrow(channelId)
+    const connectables = container.resolve(ConnectableMetadataStore)
+    const connectable = connectables.get(channel.to)
+    const kind = connectables.getKind(channel.to, channel.kind)
+    if (!connectable || !kind || !isVoiceKind(kind)) {
+      throw new Error(`WebVoiceCalls.create: the channel ${channelId} is not for calls`)
+    }
+    return connectable
+  }
+
+  private pathOf(asked?: string, answers?: IAnswerer): string {
     const paths: string[] = []
     for (const controller of this.store.getAllVoiceControllerConstructors()) {
+      if (answers && answers.controllerConstructor !== controller) continue
       const metadata = this.store.getVoiceControllerMetadata(controller)
-      for (const { channelConfig } of metadata?.channels ?? []) {
+      for (const { channelConfig, functionName } of metadata?.channels ?? []) {
+        if (answers && answers.functionName !== functionName) continue
         if (channelConfig instanceof WebVoiceConfig) paths.push(channelConfig.path)
       }
+    }
+    if (answers && paths.length === 0) {
+      throw new Error(
+        `WebVoiceCalls.create: add @webVoice() to ${answers.controllerConstructor.name}.` +
+          `${answers.functionName}, the method that answers this channel`,
+      )
     }
     const declared = paths.length ? `Declared: ${paths.join(', ')}` : 'None is declared'
     if (asked !== undefined) {
@@ -140,6 +186,8 @@ export class WebVoiceCalls {
     )
   }
 }
+
+type IAnswerer = Pick<IConnectableMetadata, 'controllerConstructor' | 'functionName' | 'maxSeconds'>
 
 /** A link for one channel does not work in another. */
 function contextOf(path: string): string {

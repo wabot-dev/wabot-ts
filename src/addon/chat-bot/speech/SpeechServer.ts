@@ -7,7 +7,7 @@ import {
   ISpeechStreamReq,
   IVoiceOption,
 } from '@/feature/chat-bot'
-import { PhoneAudio } from './PhoneAudio'
+import { PhoneAudio } from '@/feature/voice-call/PhoneAudio'
 import { audioOf, speechRequest } from './speechRequest'
 
 export interface ISpeechServerOptions {

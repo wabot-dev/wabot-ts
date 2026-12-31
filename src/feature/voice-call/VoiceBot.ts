@@ -3,8 +3,10 @@ import { MindsetOperator } from '@/feature/mindset'
 import { CallVoices } from './CallVoices'
 import { IVoiceCall } from './IIncomingVoiceCall'
 import { ITurnDetectionConfig } from './IRealtimeVoiceEngine'
+import { IVoiceMediaStream } from './IVoiceMediaStream'
 import { RealtimeVoiceEngine } from './RealtimeVoiceEngine'
 import { RealtimeVoiceSession } from './RealtimeVoiceSession'
+import { CallRecorder, ICallRecordingOptions } from './recording'
 
 export interface IVoiceAnswerOptions {
   /** Instruction for the bot's opening line when the call connects. */
@@ -13,6 +15,11 @@ export interface IVoiceAnswerOptions {
   voice?: string
   /** Tune how long the bot waits for the caller to finish before it replies. */
   turnDetection?: ITurnDetectionConfig
+  /**
+   * Record the call, to play it with `CallRecordings`. The person is not told:
+   * say it in the `greeting`, as the law of many places asks.
+   */
+  record?: boolean | ICallRecordingOptions
 }
 
 /**
@@ -26,6 +33,7 @@ export class VoiceBot {
     private mindset: MindsetOperator,
     private engine: RealtimeVoiceEngine,
     private voices?: CallVoices,
+    private recorder?: CallRecorder,
   ) {}
 
   async answer(call: IVoiceCall, options: IVoiceAnswerOptions = {}): Promise<RealtimeVoiceSession> {
@@ -39,7 +47,7 @@ export class VoiceBot {
     const instructions = await this.mindset.systemPrompt()
     const tools = await this.mindset.offeredTools()
     return RealtimeVoiceSession.start({
-      media: call.media,
+      media: this.mediaOf(call, options.record),
       engine: this.engine,
       voices: this.voices,
       connection: call.connection,
@@ -54,5 +62,11 @@ export class VoiceBot {
       greeting: options.greeting ?? call.greeting,
       turnDetection: options.turnDetection,
     })
+  }
+
+  private mediaOf(call: IVoiceCall, record: IVoiceAnswerOptions['record']): IVoiceMediaStream {
+    if (!record) return call.media
+    if (!this.recorder) throw new Error('This VoiceBot was made without a CallRecorder')
+    return this.recorder.record(call, record === true ? {} : record)
   }
 }

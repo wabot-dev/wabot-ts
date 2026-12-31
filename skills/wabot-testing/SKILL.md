@@ -108,6 +108,7 @@ const call = await harness.call(channel, { from: '+573001112233' })
 call.session // { model, keyId, instructions, tools, voice }
 call.voice // { provider, model, voice, keyId }, if another provider says its answers
 call.greeting
+call.record // { keepDays, metadata }, if it would be recorded
 ```
 
 `accountSid` must look like one: `AC` and 32 hexadecimal characters.

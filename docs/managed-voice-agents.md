@@ -20,15 +20,16 @@ Que un desarrollador pueda, con poco código, dar a un administrador una página
 
 ## 2. Qué hay y qué falta
 
-| Pieza                                    | Hoy                                                                                  |
-| ---------------------------------------- | ------------------------------------------------------------------------------------ |
-| Contestar por Twilio con OpenAI Realtime | Sí, con una sola cuenta de cada uno, en variables de entorno                         |
-| Usar la llave de OpenAI de cada cliente  | Sí (fase A): `userKeys` y `keyId`                                                    |
-| Conectar un canal desde la app           | Sí, para Telegram y Kapso. `@connectable` aún no acepta voz                          |
-| Un comportamiento distinto por registro  | Sí (`optionalTools`, `enabledTools()`), pero cada cambio llega de una a las llamadas |
-| Probar un comportamiento                 | Solo el desarrollador, en sus pruebas (`LlmJudge`). Nada para el administrador       |
-| Hablar con el agente sin teléfono        | Sí, desde una página (`feat/web-voice`)                                              |
-| Elegir la voz                            | Sí: las de OpenAI, las de ElevenLabs y las de código abierto (`feat/voices`)         |
+| Pieza                                    | Hoy                                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------- |
+| Contestar por Twilio con OpenAI Realtime | Sí, con una sola cuenta de cada uno, en variables de entorno                          |
+| Usar la llave de OpenAI de cada cliente  | Sí (fase A): `userKeys` y `keyId`                                                     |
+| Conectar un canal desde la app           | Sí, para Telegram y Kapso. `@connectable` aún no acepta voz                           |
+| Un comportamiento distinto por registro  | Sí (`optionalTools`, `enabledTools()`), pero cada cambio llega de una a las llamadas  |
+| Probar un comportamiento                 | Solo el desarrollador, en sus pruebas (`LlmJudge`). Nada para el administrador        |
+| Hablar con el agente sin teléfono        | Sí, desde una página, también como un número conectado: `calls.create({ channelId })` |
+| Grabar las llamadas                      | Sí: `answer(call, { record })` y `CallRecordings` (`feat/call-recordings`)            |
+| Elegir la voz                            | Sí: las de OpenAI, las de ElevenLabs y las de código abierto (`feat/voices`)          |
 
 ## 3. Lo que escribe el desarrollador
 
@@ -133,6 +134,9 @@ export class PhoneController {
   }
 }
 ```
+
+Con `record: channel.metadata.record === 'yes' && { keepDays: 90 }` en `answer`, el administrador decide
+si se graban las llamadas de su número. El aviso a quien llama va en `greeting`.
 
 **La página del administrador** llama a tres servicios, después de comprobar sus permisos:
 
@@ -344,7 +348,8 @@ al final se revisa.
 
 **Lo que el texto no prueba** es la voz: acentos, ruido, interrupciones, demoras. Para eso está
 `behaviors.testCall(id, version)`, que da un enlace para **hablar con el borrador desde la página**,
-también con las herramientas simuladas.
+también con las herramientas simuladas. Para hablar con lo que ya está publicado, el enlace es
+`calls.create({ caller, channelId })`: contesta el mismo bot de ese número, con las herramientas reales.
 
 Las pruebas bajan el riesgo, no lo eliminan. Lo que no puede pasar nunca va en una herramienta
 apagada o en una comprobación dentro de ella, no en una frase del prompt.
@@ -360,25 +365,27 @@ apagada o en una comprobación dentro de ella, no en una frase del prompt.
 | Dejar sin servicio un número en uso                     | 409 y confirmación; se restaura al quitarlo                                                        |
 | El administrador escribe algo que contradice las reglas | Pruebas obligatorias que no puede quitar, y herramientas que comprueban por su cuenta              |
 | Una prueba agenda o cobra de verdad                     | Las herramientas reales no corren                                                                  |
+| Escuchar las grabaciones de otro                        | Es de la app, como los canales: comprobar `metadata`. El audio no tiene dirección pública          |
 | Cuentas altas                                           | `maxSeconds`, límite de casos y turnos, una prueba a la vez                                        |
 | Un administrador toca lo de otro                        | Es de la app: comprobar `metadata` antes de llamar, como en los canales                            |
 
 ## 9. Fases
 
-| Fase     | Contenido                                                                                                                               |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| A ✅     | Unir las ramas de voz, canales y herramientas. Llaves de proveedores: `keyId`, `openaiKey()`, `anthropicKey()`, skill `wabot-user-keys` |
-| B ✅     | `twilioVoiceChannel()`, `choices()`, `replaceCurrent`, `maxSeconds`, `unavailable`                                                      |
-| Voces ✅ | `voice` en `realtime` y `textToSpeech`, ElevenLabs, `elevenLabsKey()`, `SpeechServer`, `Voices`                                         |
-| C        | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`, y `behaviorId` en los canales                                         |
-| D        | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio                                   |
+| Fase                   | Contenido                                                                                                                               |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| A ✅                   | Unir las ramas de voz, canales y herramientas. Llaves de proveedores: `keyId`, `openaiKey()`, `anthropicKey()`, skill `wabot-user-keys` |
+| B ✅                   | `twilioVoiceChannel()`, `choices()`, `replaceCurrent`, `maxSeconds`, `unavailable`                                                      |
+| Voces ✅               | `voice` en `realtime` y `textToSpeech`, ElevenLabs, `elevenLabsKey()`, `SpeechServer`, `Voices`                                         |
+| Panel y grabaciones ✅ | `channelId` en `WebVoiceCalls.create`, `record` en `answer`, `CallRecordings`, `RecordingStore`                                         |
+| C                      | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`, y `behaviorId` en los canales                                         |
+| D                      | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio                                   |
 
 Con A y B el administrador ya tiene su agente contestando; C agrega el control. `behaviorId` pasó de B a C: antes no
 hay a qué apuntar ni cómo comprobarlo, y mientras tanto el vínculo va en `metadata`. Las herramientas HTTP
 y los servidores MCP que conecta el usuario (fase 3b de `connected-channels.md`) van después.
 
 **Fuera de esta entrega:** transcripción de las llamadas reales, y convertir una que salió mal en un
-caso de prueba (es lo siguiente que más valor da); pruebas con audio grabado; llamadas salientes desde
+caso de prueba (es lo siguiente que más valor da; con la grabación ya está el audio); pruebas con audio grabado; llamadas salientes desde
 los números conectados; firma de Twilio con llave aparte.
 
 ## 10. Decisiones aprobadas (2026-12-31)

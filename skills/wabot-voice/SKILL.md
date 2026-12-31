@@ -1,6 +1,6 @@
 ---
 name: wabot-voice
-description: Use when building real-time voice bots for Wabot — phone calls over Twilio (inbound and outbound) and calls from a web page, bridged to an OpenAI Realtime model, with the same Mindset as the brain. Covers @voiceController, @voiceBot, @webVoice + WebVoiceCalls (one-time call links) + startVoiceCall in the browser (@wabot-dev/framework/voice-client), CurrentCall (who is calling), @twilioVoice (webhook/media routes + X-Twilio-Signature verification), VoiceBot.answer, IVoiceCall, the voice of the bot (OpenAI's own, ElevenLabs with ELEVENLABS_API_KEY, or an open source one such as Kokoro or Qwen3-TTS with SpeechServer) and the Voices list to choose from, TwilioCalls.initiate (channel picked by `from`) + TwilioAccountRegistry (multiple numbers/accounts), InitiateCallTools, the @realtimeVoiceEngine provider model, and how run() auto-boots it. Also the speechToText/textToSpeech chat voice notes.
+description: Use when building real-time voice bots for Wabot — phone calls over Twilio (inbound and outbound) and calls from a web page, bridged to an OpenAI Realtime model, with the same Mindset as the brain. Covers @voiceController, @voiceBot, @webVoice + WebVoiceCalls (one-time call links) + startVoiceCall in the browser (@wabot-dev/framework/voice-client), CurrentCall (who is calling), @twilioVoice (webhook/media routes + X-Twilio-Signature verification), VoiceBot.answer, IVoiceCall, the voice of the bot (OpenAI's own, ElevenLabs with ELEVENLABS_API_KEY, or an open source one such as Kokoro or Qwen3-TTS with SpeechServer) and the Voices list to choose from, recording the calls (answer({ record }), CallRecordings to list, play and delete them, RecordingStore for a bucket), TwilioCalls.initiate (channel picked by `from`) + TwilioAccountRegistry (multiple numbers/accounts), InitiateCallTools, the @realtimeVoiceEngine provider model, and how run() auto-boots it. Also the speechToText/textToSpeech chat voice notes.
 ---
 
 # Voice controllers, channels, and the realtime engine
@@ -45,7 +45,7 @@ Inbound needs **no wiring**: `run()` auto-loads the realtime engine (with `OPENA
 `VoiceBot.answer(call, options?)`:
 
 - Opens a `RealtimeVoiceSession` bridging `call.media` ⇄ the realtime engine, using the mindset's system prompt, tools and `models().realtime`.
-- `options: { greeting?: string; voice?: string }` — `greeting` is the instruction for the bot's opening line; without it, `call.greeting`. `voice` is another voice of whoever speaks (see [The voice](#the-voice--voice-in-modelsrealtime)); usually you leave it to the mindset.
+- `options: { greeting?: string; voice?: string; record?: boolean | { keepDays?, metadata? } }` — `greeting` is the instruction for the bot's opening line; without it, `call.greeting`. `voice` is another voice of whoever speaks (see [The voice](#the-voice--voice-in-modelsrealtime)); usually you leave it to the mindset. `record` keeps the audio (see [Recording the calls](#recording-the-calls--callrecordings)).
 - Returns the `RealtimeVoiceSession` (usually you just `await` it).
 
 ## The model — `models().realtime`
@@ -173,7 +173,7 @@ interface IVoiceCallConnection {
   to: string //       callee (the number dialed), E.164
   direction: 'inbound' | 'outbound'
   channelName: string
-  metadata?: Record<string, string> // web calls: what the app put in the link
+  metadata?: Record<string, string> // what the app put in the link of a web call, and in the connected channel
   channelId?: string // the number that a user connected, with @connectable
 }
 ```
@@ -266,14 +266,15 @@ export class VoiceCallsController {
 }
 ```
 
-| `create` option | Notes                                                                                                                   |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `caller`        | Who calls: `connection.from`.                                                                                           |
-| `auth`          | What `Auth` gives the tools in this call, so tools written for a chat or an endpoint work the same. Without it, nobody. |
-| `metadata`      | Strings for the controller, the mindset or the tools: `connection.metadata`.                                            |
-| `maxSeconds`    | The app hangs up after it. Default 600. The model charges by the minute: keep it as short as the use allows.            |
-| `ttlSeconds`    | How long the link waits to be used. Default 60.                                                                         |
-| `path`          | Which `@webVoice` answers, if there are several.                                                                        |
+| `create` option | Notes                                                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `caller`        | Who calls: `connection.from`.                                                                                                                  |
+| `auth`          | What `Auth` gives the tools in this call, so tools written for a chat or an endpoint work the same. Without it, nobody.                        |
+| `metadata`      | Strings for the controller, the mindset or the tools: `connection.metadata`.                                                                   |
+| `channelId`     | Answer as a number that a user connected, to try its bot from a panel. See `wabot-connected-channels`.                                         |
+| `maxSeconds`    | The app hangs up after it. Default 600, or the one of the `@connectable`. The model charges by the minute: keep it as short as the use allows. |
+| `ttlSeconds`    | How long the link waits to be used. Default 60.                                                                                                |
+| `path`          | Which `@webVoice` answers, if there are several.                                                                                               |
 
 The link works **once**, is sealed with `WABOT_SECRETS_KEY` (required: `openssl rand -base64 32`; the page cannot read or change it) and points to `WABOT_PUBLIC_URL` (default `http://localhost:<PORT>`). For a public page without login, still limit the links by visitor: each one is minutes you pay.
 
@@ -335,6 +336,108 @@ export default island(CallButton)
 - A page with a `csp` on the same origin needs nothing more. From another origin, it adds yours: `connect-src wss://app.example.com` and `script-src https://app.example.com`. If the site sends `Permissions-Policy`, it must allow `microphone`.
 - A phone that locks its screen may stop the microphone; without audio for 20 seconds, the app ends the call.
 - Behind a proxy, let it pass WebSockets at the channel's path.
+
+**To try the phone bot without calling**, put `@webVoice()` on the same method as `@twilioVoice` or `@connectable`: the same mindset, tools and voice answer. The tools run for real; `connection.channelName === webVoiceChannelName` says that it comes from a page.
+
+## Recording the calls — `CallRecordings`
+
+`record` keeps the audio of a call, by phone or from a page and with any voice:
+
+```typescript
+await this.assistant.answer(call, {
+  greeting: 'Saluda, avisa que la llamada se graba y pregunta en qué puedes ayudar.',
+  record: { keepDays: 90, metadata: { campaign: 'renewals' } }, // or true
+})
+```
+
+**Say that it is recorded.** The framework tells nobody, and in many places recording without telling is illegal. It is a condition like any other: `record: channel.metadata.record === 'yes'` lets an administrator turn it on for their number.
+
+Each one is a WAV file with the caller on the left and the bot on the right, at the moment each was heard: what the bot had left to say when it was interrupted is not in it. It takes 1 MB a minute, with the quality of a phone.
+
+```typescript
+@restController('/api/recordings')
+@jwtGuard()
+export class RecordingsController {
+  constructor(
+    private recordings: CallRecordings,
+    private auth: Auth<{ teamId: string }>,
+    @inject(EXPRESS_RES) private res: Response, // from 'express'
+  ) {}
+
+  @onGet() // newest first, 50 at a time; also { channelId, limit, before: Date }
+  async list() {
+    const { teamId } = this.auth.require()
+    return (await this.recordings.list({ metadata: { teamId } })).map(toDto)
+  }
+
+  @onGet('/:id/audio') // <audio controls preload="none" src="/api/recordings/…/audio">
+  async audio({ id }: RecordingRequest) {
+    await this.recordings.send(await this.own(id), this.res)
+  }
+
+  @onDelete('/:id') // the audio too
+  async remove({ id }: RecordingRequest) {
+    await this.recordings.delete(await this.own(id))
+  }
+
+  /** The recording, only if it is of the team of who asks. */
+  private async own(id: string): Promise<CallRecording> {
+    const recording = await this.recordings.find(id)
+    if (recording?.metadata.teamId !== this.auth.require().teamId) {
+      throw new CustomError({ httpCode: 404, message: 'Recording not found' })
+    }
+    return recording
+  }
+}
+```
+
+- A `CallRecording` has `callId`, `from`, `to`, `direction`, `channelName`, `channelId`, `createdAt`, `seconds`, `status`, `expiresAt` and `metadata`. Its `metadata` is the one of the connected channel, of the link of the web call and of `record`, so each team finds its own.
+- Link it with what the tools stored during the call by `callId`, which `CurrentCall` has.
+- `status`: `recording` while the call goes on, then `ready`; `failed` if the audio could not be kept, which the log explains and the call does not notice. One that stays in `recording` is of an app that died: its audio is there up to that moment.
+- `<audio>` sends cookies but no `Authorization` header. If your page logs in with a header, get the audio with `fetch` and play `URL.createObjectURL(await response.blob())`.
+- `read(recording)` gives the file, for example to transcribe it.
+- After `keepDays` nobody gets it, and it is deleted the next time that the app records or lists. Without it, it is kept until you delete it.
+
+**Where the audio is kept.** In development, in `.wabot/recordings`. In production it is the disk of the app: set `WABOT_RECORDINGS_DIR` to a volume that stays between deploys and that all the instances share, or keep it in a bucket with a `RecordingStore` of yours:
+
+```typescript
+import { Readable } from 'node:stream'
+import { DeleteObjectCommand, GetObjectCommand, NoSuchKey, S3Client } from '@aws-sdk/client-s3'
+import { Upload } from '@aws-sdk/lib-storage'
+import { container, RecordingStore, singleton } from '@wabot-dev/framework'
+
+@singleton()
+export class BucketRecordingStore extends RecordingStore {
+  private s3 = new S3Client({}) // the AWS_* variables
+
+  async write(id: string, audio: AsyncIterable<Buffer>) {
+    const params = { ...this.file(id), Body: Readable.from(audio), ContentType: 'audio/wav' }
+    await new Upload({ client: this.s3, params }).done()
+  }
+
+  async read(id: string) {
+    try {
+      const { Body } = await this.s3.send(new GetObjectCommand(this.file(id)))
+      return Buffer.from(await Body!.transformToByteArray())
+    } catch (error) {
+      if (error instanceof NoSuchKey) return undefined
+      throw error
+    }
+  }
+
+  async delete(id: string) {
+    await this.s3.send(new DeleteObjectCommand(this.file(id)))
+  }
+
+  private file(id: string) {
+    return { Bucket: process.env.RECORDINGS_BUCKET!, Key: `calls/${id}.wav` }
+  }
+}
+
+container.register(RecordingStore, { useClass: BucketRecordingStore })
+```
+
+`audio` comes while the call goes on, a piece each second, so a long call does not fill the memory. Keep the bucket private, and give the audio through `CallRecordings`: the length of the file is written when it is read.
 
 ## Outbound — `TwilioCalls`
 
