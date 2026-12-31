@@ -173,7 +173,7 @@ Bots de **llamadas en tiempo real** sobre Twilio, puenteados a un modelo _Realti
 export class VoiceController {
   constructor(@voiceBot(PhoneAssistantMindset) private assistant: VoiceBot) {}
 
-  @twilioVoice({ publicBaseUrl: str`public.base.url` })
+  @twilioVoice({ publicBaseUrl: str`public.base.url`, verifySignature: true })
   async onCall(call: IVoiceCall) {
     await this.assistant.answer(call, {
       greeting: call.greeting ?? 'Saluda breve y cálido, y pregunta en qué puedes ayudar.',

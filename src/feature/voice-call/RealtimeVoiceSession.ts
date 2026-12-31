@@ -84,6 +84,7 @@ export class RealtimeVoiceSession {
     // buffered at connect is held back rather than flushed into the model.
     if (options.greeting) session.beginGreeting()
     session.wire()
+    if (session.closed) return session // they hung up while the engine connected
 
     if (options.greeting) {
       engineSession.createResponse(options.greeting)

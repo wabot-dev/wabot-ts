@@ -13,7 +13,10 @@ export interface IVoiceMediaStream {
   onAudio(listener: (audioBase64: string) => void): void
   /** Caller keypad (DTMF) digits, when the provider surfaces them. */
   onDtmf(listener: (digit: string) => void): void
-  /** The call/stream ended (caller hung up or transport closed). */
+  /**
+   * The call/stream ended (caller hung up or transport closed). Called at once
+   * if it already did: the caller may hang up while the engine is connecting.
+   */
   onClose(listener: () => void): void
 
   /** Play audio to the caller (base64 frame in `format`). */

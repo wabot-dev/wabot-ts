@@ -164,6 +164,14 @@ test.describe('TwilioVoiceMediaStream', () => {
     assert.equal(socket.closed, true)
   })
 
+  test('tells a late listener that the call already ended', () => {
+    const media = new TwilioVoiceMediaStream(new FakeSocket())
+    media.handleClose()
+    let closes = 0
+    media.onClose(() => closes++)
+    assert.equal(closes, 1)
+  })
+
   test('ignores malformed messages', () => {
     const media = new TwilioVoiceMediaStream(new FakeSocket())
     assert.doesNotThrow(() => media.handleMessage('not json'))

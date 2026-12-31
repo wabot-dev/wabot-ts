@@ -4,10 +4,13 @@ import { Logger } from '@/core/logger'
 import { Mindset } from '@/feature/mindset'
 import { IIncomingVoiceCall } from './IIncomingVoiceCall'
 import { IVoiceChannel } from './IVoiceChannel'
+import { IVoiceMediaStream } from './IVoiceMediaStream'
 import { VoiceBot } from './VoiceBot'
 import { VoiceBotMetadataStore, VoiceControllerMetadataStore } from './metadata'
 
 const logger = new Logger('wabot:voice-controller')
+
+const callsInProgress = new Set<IVoiceMediaStream>()
 
 /**
  * Builds a per-call child container and registers a VoiceBot (bound to the right
@@ -35,7 +38,8 @@ function prepareVoiceContainer(parent: DependencyContainer): DependencyContainer
  * and dispatches each call to the controller method (which picks the VoiceBot).
  * With no argument, boots every `@voiceController`. Mirrors `runChatControllers`.
  */
-export function runVoiceControllers(controllers?: IConstructor<any>[]) {
+export function runVoiceControllers(controllers?: IConstructor<any>[]): IVoiceChannel[] {
+  const channels: IVoiceChannel[] = []
   const store = container.resolve(VoiceControllerMetadataStore)
   const targets = controllers ?? (store.getAllVoiceControllerConstructors() as IConstructor<any>[])
 
@@ -54,6 +58,8 @@ export function runVoiceControllers(controllers?: IConstructor<any>[]) {
 
       const channel = channelContainer.resolve<IVoiceChannel>(channelMetadata.channelConstructor)
       channel.listen(async (call: IIncomingVoiceCall) => {
+        callsInProgress.add(call.media)
+        call.media.onClose(() => callsInProgress.delete(call.media))
         try {
           const callContainer = prepareVoiceContainer(channelContainer)
           if (call.injectInstances) {
@@ -68,10 +74,40 @@ export function runVoiceControllers(controllers?: IConstructor<any>[]) {
             `Error in voice controller ${channelMetadata.controllerConstructor.name}.${channelMetadata.functionName}:`,
             error,
           )
+          // Nobody is going to answer: do not leave the person listening to nothing.
+          call.media.hangup()
         }
       })
 
       channel.connect()
+      channels.push(channel)
     }
   }
+  return channels
+}
+
+/** Take no more calls. Those in progress go on: see {@link drainVoiceCalls}. */
+export function stopVoiceControllers(channels: IVoiceChannel[]): void {
+  for (const channel of channels) {
+    try {
+      channel.disconnect()
+    } catch (error) {
+      logger.error('Error disconnecting voice channel:', error)
+    }
+  }
+}
+
+/** Wait for the calls in progress to end, and hang up those that last more than `graceMs`. */
+export async function drainVoiceCalls(graceMs: number): Promise<void> {
+  if (callsInProgress.size === 0) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const ended = Promise.all(
+    [...callsInProgress].map((media) => new Promise<void>((resolve) => media.onClose(resolve))),
+  )
+  const expired = new Promise<void>((resolve) => (timer = setTimeout(resolve, graceMs)))
+  await Promise.race([ended, expired])
+  clearTimeout(timer)
+  if (callsInProgress.size === 0) return
+  logger.warn(`Hanging up ${callsInProgress.size} call(s) in progress to shut down`)
+  for (const media of [...callsInProgress]) media.hangup()
 }

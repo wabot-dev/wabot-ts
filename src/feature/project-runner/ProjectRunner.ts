@@ -17,9 +17,12 @@ import { IChatChannel, runChatControllers, stopChatControllers } from '@/feature
 import { SocketServerProvider } from '@/feature/socket'
 import { JobExecutor } from '@/feature/async/JobExecutor'
 import {
+  drainVoiceCalls,
   IRealtimeVoiceEngine,
+  IVoiceChannel,
   runRealtimeVoiceEngines,
   runVoiceControllers,
+  stopVoiceControllers,
   VoiceControllerMetadataStore,
 } from '@/feature/voice-call'
 import { runRestControllers } from '@/feature/rest-controller'
@@ -36,7 +39,7 @@ import {
 } from '@/feature/async'
 import { runSocketControllers } from '@/feature/socket-controller'
 import { ExpressProvider } from '@/feature/express'
-import { HttpServerProvider } from '@/feature/http'
+import { httpDrainGraceMs, HttpServerProvider } from '@/feature/http'
 import {
   runUiControllers,
   UiRendererRegistry,
@@ -607,6 +610,7 @@ export class ProjectRunner {
       runSocketControllers(components.socketControllers)
     }
 
+    let voiceChannels: IVoiceChannel[] = []
     if (components.voiceControllers.length > 0) {
       const voiceEngines = await this.resolveDefaultVoiceEngines()
       if (voiceEngines.length > 0) {
@@ -617,13 +621,13 @@ export class ProjectRunner {
         )
       }
       logger.info(`Starting ${components.voiceControllers.length} voice controller(s)`)
-      runVoiceControllers(components.voiceControllers)
+      voiceChannels = runVoiceControllers(components.voiceControllers)
     }
 
     // All routes and namespaces are registered — now open the port.
     httpServerProvider.releaseListen()
 
-    this.setupGracefulShutdown(components, chatChannels, httpServerProvider)
+    this.setupGracefulShutdown(components, chatChannels, voiceChannels, httpServerProvider)
   }
 
   /**
@@ -636,6 +640,7 @@ export class ProjectRunner {
   private setupGracefulShutdown(
     components: DiscoveredComponents,
     chatChannels: IChatChannel[],
+    voiceChannels: IVoiceChannel[],
     httpServerProvider: HttpServerProvider,
   ): void {
     const shutdown = container.resolve(ShutdownManager)
@@ -646,6 +651,13 @@ export class ProjectRunner {
         name: 'chat-channels',
         phase: 'intake',
         run: () => stopChatControllers(chatChannels),
+      })
+    }
+    if (voiceChannels.length > 0) {
+      shutdown.register({
+        name: 'voice-channels',
+        phase: 'intake',
+        run: async () => stopVoiceControllers(voiceChannels),
       })
     }
     if (components.commandHandlers.length > 0) {
@@ -664,6 +676,13 @@ export class ProjectRunner {
     }
 
     // drain — let in-flight work finish
+    if (voiceChannels.length > 0) {
+      shutdown.register({
+        name: 'voice-calls',
+        phase: 'drain',
+        run: () => drainVoiceCalls(httpDrainGraceMs()),
+      })
+    }
     if (components.commandHandlers.length > 0) {
       const drainMs =
         container.resolve(Env).requireNumber('WABOT_SHUTDOWN_TIMEOUT_SECONDS', { default: 30 }) *
