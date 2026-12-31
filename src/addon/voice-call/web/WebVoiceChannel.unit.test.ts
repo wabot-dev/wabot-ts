@@ -108,7 +108,7 @@ class WebBot implements IMindset {
     }
   }
   async models() {
-    return {}
+    return { realtime: [{ provider: 'web-fake', model: 'web-1' }] }
   }
 }
 

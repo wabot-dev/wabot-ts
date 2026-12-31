@@ -44,9 +44,39 @@ Inbound needs **no wiring**: `run()` auto-loads the realtime engine (gated by `O
 
 `VoiceBot.answer(call, options?)`:
 
-- Opens a `RealtimeVoiceSession` bridging `call.media` ⇄ the realtime engine, using the mindset's system prompt and tools.
+- Opens a `RealtimeVoiceSession` bridging `call.media` ⇄ the realtime engine, using the mindset's system prompt, tools and `models().realtime`.
 - `options: { greeting?: string; voice?: string }` — `greeting` is the instruction for the bot's opening line; `voice` is the provider voice name. Each falls back to `call.greeting` / `call.voice` (the channel default or outbound-intent value) when omitted, so a thin `answer(call)` still uses the configured voice.
 - Returns the `RealtimeVoiceSession` (usually you just `await` it).
+
+## The model — `models().realtime`
+
+The mindset says which model answers its calls. It is **required**: there is no default, and a call to a mindset without it fails with an error that says so.
+
+```typescript
+export class PhoneAssistantMindset implements IMindset {
+  async models() {
+    return {
+      realtime: [
+        { provider: 'openai', model: 'gpt-realtime-2.1' },
+        { provider: 'openai', model: 'gpt-realtime-2.1-mini' }, // if the first does not open
+      ],
+    }
+  }
+}
+```
+
+The candidates are tried in order when the call connects: one that OpenAI refuses, or that does not connect in 5 seconds, gives way to the next. A mindset that also answers chats has its `llm` next to `realtime`.
+
+| Model                   | For                                                                    | Audio in / out, per 1M tokens |
+| ----------------------- | ---------------------------------------------------------------------- | ----------------------------- |
+| `gpt-realtime-2.1`      | The one to start with: the strongest at reasoning and choosing tools   | $32 / $64                     |
+| `gpt-realtime-2.1-mini` | A third of the price. Say in the prompt when to use each tool          | $10 / $20                     |
+| `gpt-realtime-1.5`      | Does not reason: for simple conversations where the delay matters most | $32 / $64                     |
+
+- Read on 2026-12-31: check the [models](https://developers.openai.com/api/docs/models) and the [retirements](https://developers.openai.com/api/docs/deprecations) of OpenAI before choosing. `gpt-realtime` and `gpt-realtime-mini` stop on 2027-01-20, and `gpt-realtime-2` on 2027-06-01.
+- The 2.1 models say short phrases before they use a tool ("let me check"). If they are too many, say in `workflow` when to say them.
+- When you change the model, try the prompt again: the 2.1 models follow it more literally, and rules that contradict each other cost more.
+- `gpt-live-*` models use another API and do not work here.
 
 ## `IVoiceCall`
 
@@ -281,7 +311,7 @@ Add `InitiateCallTools` to a mindset's `tools` to let the bot place a call mid-c
 
 ## The realtime engine (providers)
 
-Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`, model `gpt-realtime`, override with `OPENAI_REALTIME_MODEL`), bridging Twilio Media Streams (G.711 μ-law 8 kHz) and web calls (PCM 24 kHz) end to end.
+Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`), which opens the model it is given in `IRealtimeVoiceSessionConfig.model`, bridging Twilio Media Streams (G.711 μ-law 8 kHz) and web calls (PCM 24 kHz) end to end.
 
 `run()` selects it automatically when `OPENAI_API_KEY` is set. To wire manually (outside the runner):
 
@@ -295,7 +325,7 @@ runRealtimeVoiceEngines([OpenaiRealtimeVoiceEngine])
 runVoiceControllers([VoiceController])
 ```
 
-`runRealtimeVoiceEngines` binds a `UnionRealtimeVoiceEngine` dispatching by `provider`.
+`runRealtimeVoiceEngines` binds a `UnionRealtimeVoiceEngine` dispatching by the `provider` of the model; without one, the first engine registered.
 
 ## Chat voice notes (unrelated to Twilio)
 
