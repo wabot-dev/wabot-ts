@@ -117,7 +117,7 @@ To test the app's own code that connects channels, give it the harness's service
 
 ## Behaviors that users change — `BehaviorTestHarness`
 
-For a `@mindset({ behavior })` (see `wabot-user-assistants`). With the real models it runs the mandatory cases, as they run in the app. Do it in your CI: the app does not notice that you changed the fixed text of `describe()`.
+For a `@mindset({ behavior })` (see `wabot-managed-voice-agents`). With the real models it runs the mandatory cases, as they run in the app. Do it in your CI: the app does not notice that you changed the fixed text of `describe()`.
 
 ```typescript
 import { OpenaiRealtimeVoiceEngine } from '@wabot-dev/framework'

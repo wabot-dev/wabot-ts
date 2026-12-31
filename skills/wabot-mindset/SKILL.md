@@ -112,7 +112,7 @@ A tool class is decorated with `@tools()`. Every method decorated with `@descrip
 
 > **Tools that each user turns on:** list them in `optionalTools` (agents in `optionalAgents`) and return the names that are on from `enabledTools()`. See `wabot-user-assistants`.
 >
-> **A behavior that users change, and that must pass tests before it answers calls:** `behavior`, in the same skill.
+> **A behavior that users change, and that must pass tests before it answers calls:** `behavior`, in `wabot-managed-voice-agents`.
 
 > **Tool names must be unique** across a mindset's tools (and its `agents`). Two exposed functions with the same name — whether from two tool classes or an agent tool colliding with a `@tools` method — throw at first use (`DUPLICATE_TOOL_NAME`). Rename the method, or exclude one side (`allow`/`deny` on an agent binding, or a distinct agent `name`).
 

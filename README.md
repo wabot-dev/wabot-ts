@@ -24,7 +24,7 @@ npx wabot-skills sync          # instala/actualiza los skills en tu proyecto
 npx wabot-skills list          # ver los skills disponibles
 ```
 
-Se instalan 16 skills —persistencia, mindsets, agentes, chat, REST, Socket.IO, UI, voz, async, auth, ops, testing, validación, DI/config, design system y una skill paraguas del framework— versionados junto al framework. Actualizas el framework, corres `sync`, y tu agente sigue al día. **Esto acelera tanto a las personas como a los agentes que construyen contigo.**
+Se instalan 23 skills —persistencia, mindsets, agentes, chat, voz, REST, Socket.IO, UI, MCP, email, async, auth, ops, testing, validación, DI/config, design system, lo que tus usuarios configuran por su cuenta y una skill paraguas del framework— versionados junto al framework. Actualizas el framework, corres `sync`, y tu agente sigue al día. **Esto acelera tanto a las personas como a los agentes que construyen contigo.**
 
 ---
 
@@ -373,6 +373,13 @@ Las skills (`skills/`) son la documentación del framework: se publican con cada
 [socket](skills/wabot-socket/SKILL.md) ·
 [ui](skills/wabot-ui/SKILL.md) ·
 [voz](skills/wabot-voice/SKILL.md) ·
+[agentes de voz administrados](skills/wabot-managed-voice-agents/SKILL.md) ·
+[canales de tus usuarios](skills/wabot-connected-channels/SKILL.md) ·
+[llaves de tus usuarios](skills/wabot-user-keys/SKILL.md) ·
+[asistentes de tus usuarios](skills/wabot-user-assistants/SKILL.md) ·
+[mcp](skills/wabot-mcp/SKILL.md) ·
+[mcp teams](skills/wabot-mcp-teams/SKILL.md) ·
+[email](skills/wabot-email/SKILL.md) ·
 [async](skills/wabot-async/SKILL.md) ·
 [auth](skills/wabot-auth/SKILL.md) ·
 [ops](skills/wabot-ops/SKILL.md) ·

@@ -1,6 +1,6 @@
 # Agente de voz que maneja un administrador — Diseño
 
-> Estado: **aprobado el 2026-12-31. Fases A, B y C construidas**, además de las voces y las grabaciones, sin probar con cuentas reales. Falta la D.
+> Estado: **aprobado el 2026-12-31 y construido** (fases A a D, las voces y las grabaciones), sin probar con cuentas reales. Cómo se usa: skill `wabot-managed-voice-agents`. Aquí queda el porqué.
 > Se apoya en `connected-channels.md` (canales que conecta el usuario) y en la voz por web.
 > "Probado" es lo que se comprobó ejecutando el framework construido, con proveedores simulados.
 
@@ -396,7 +396,7 @@ apagada o en una comprobación dentro de ella, no en una frase del prompt.
 | Voces ✅               | `voice` en `realtime` y `textToSpeech`, ElevenLabs, `elevenLabsKey()`, `SpeechServer`, `Voices`                                         |
 | Panel y grabaciones ✅ | `channelId` en `WebVoiceCalls.create`, `record` en `answer`, `CallRecordings`, `RecordingStore`                                         |
 | C ✅                   | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`, `behaviorId` en los canales, `createBehaviorTestHarness`              |
-| D                      | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio                                   |
+| D ✅                   | Skill `wabot-managed-voice-agents` y la app de ejemplo `wabot-voice-agent`. Faltan las pruebas con cuentas reales de OpenAI y Twilio    |
 
 Con A y B el administrador ya tiene su agente contestando; C agrega el control. `behaviorId` pasó de B a C: antes no
 hay a qué apuntar ni cómo comprobarlo, y mientras tanto el vínculo va en `metadata`. Las herramientas HTTP

@@ -295,7 +295,7 @@ export class PhonesController {
 
 ### Which behavior answers — `behaviorId`
 
-When the mindset of the `@voiceBot` has a `behavior` (its users change it, and each version must pass tests: see `wabot-user-assistants`), say which one answers this number:
+When the mindset of the `@voiceBot` has a `behavior` (its users change it, and each version must pass tests: see `wabot-managed-voice-agents`), say which one answers this number:
 
 ```typescript
 await this.channels.connect({
