@@ -1,5 +1,5 @@
 import type { IRealtimeFunctionCall, IRealtimeVoiceEngineSession } from '@/feature/voice-call'
-import { END_CALL_TOOL_NAME } from '@/feature/voice-call/RealtimeVoiceSession'
+import { END_CALL_TOOL_NAME, EndCall, WAIT_TOOL_NAME } from '@/feature/voice-call/EndCall'
 import { withoutTokens } from '@/feature/voice-call/SpeechText'
 import type { IBehaviorTestLine } from './BehaviorTest'
 
@@ -16,6 +16,7 @@ export class TextCall {
   private answered = false
   private running: Promise<void>[] = []
   private rounds = 0
+  private endCall = new EndCall()
   private waiting?: { resolve: () => void; reject: (error: Error) => void }
   private broken?: Error
 
@@ -30,6 +31,11 @@ export class TextCall {
     session.onText((delta) => (this.said += delta))
     session.onFunctionCall((call) => {
       this.note() // what it said before using the tool
+      if (call.name === WAIT_TOOL_NAME) {
+        // To be silent is not an answer to somebody who said all they had to.
+        this.session.submitToolResult(call.callId, 'Listening.')
+        return
+      }
       this.running.push(this.run(call))
     })
     session.onResponseDone(() => {
@@ -43,6 +49,7 @@ export class TextCall {
   async say(text: string): Promise<void> {
     this.lines.push({ who: 'caller', text })
     this.answered = false
+    this.endCall.callerSpoke()
     await this.wait(() => this.session.sendUserText(text))
     // Some models give an empty answer now and then. On the phone they ask again.
     if (!this.answered) await this.wait(() => this.session.createResponse())
@@ -90,6 +97,11 @@ export class TextCall {
 
   private async run({ callId, name, arguments: args }: IRealtimeFunctionCall): Promise<void> {
     if (name === END_CALL_TOOL_NAME) {
+      const notYet = this.endCall.check()
+      if (notYet) {
+        this.session.submitToolResult(callId, notYet)
+        return
+      }
       this.ended = this.answered = true
       this.session.submitToolResult(callId, 'Call ended.')
       return

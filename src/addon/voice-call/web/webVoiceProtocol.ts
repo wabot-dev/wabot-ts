@@ -12,8 +12,10 @@ export const WEB_VOICE_BYTES_PER_SECOND = WEB_VOICE_SAMPLE_RATE * 2
 export type IWebVoiceServerMessage =
   /** The link was good: the call begins. */
   | { type: 'ready' }
-  /** Drop the audio not played yet: the caller interrupted. */
+  /** The caller interrupted: end the word, and drop the audio after it. */
   | { type: 'clear' }
+  /** Lower the voice of the bot, or bring it back. */
+  | { type: 'duck'; on: boolean }
   /** Say `drained` when everything sent until here has been heard. */
   | { type: 'drain'; id: number }
 

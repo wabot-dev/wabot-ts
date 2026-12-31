@@ -2,7 +2,7 @@ import type { ConfigReference } from '@/core/config'
 import { resolveConfigReferences } from '@/core/config'
 import type { IConstructor } from '@/core/generics'
 import { container } from '@/core/injection'
-import { VoiceControllerMetadataStore } from '@/feature/voice-call'
+import { VoiceControllerMetadataStore, type VoiceNoiseReduction } from '@/feature/voice-call'
 import { WebVoiceChannel } from './WebVoiceChannel'
 import { WebVoiceConfig } from './WebVoiceConfig'
 
@@ -11,6 +11,12 @@ export interface IWebVoiceDecoratorConfig {
   path?: string | ConfigReference<string>
   /** Provider voice name. */
   voice?: string | ConfigReference<string>
+  /**
+   * Cleans what the microphone hears before looking for a voice in it, so that a
+   * noise, or the bot in the loudspeakers, does not interrupt the bot. Default
+   * `far_field`, for laptops. `near_field` is for headsets, and `false` turns it off.
+   */
+  noiseReduction?: VoiceNoiseReduction | false
 }
 
 /**
@@ -25,7 +31,11 @@ export function webVoice(config: IWebVoiceDecoratorConfig = {}) {
       channelConstructor: WebVoiceChannel,
       functionName: propertyKey.toString(),
       controllerConstructor: target.constructor as IConstructor<any>,
-      channelConfig: new WebVoiceConfig({ path: resolved.path, voice: resolved.voice }),
+      channelConfig: new WebVoiceConfig({
+        path: resolved.path,
+        voice: resolved.voice,
+        noiseReduction: config.noiseReduction,
+      }),
     })
   }
 }

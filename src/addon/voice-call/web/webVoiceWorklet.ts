@@ -11,7 +11,10 @@ import { WEB_VOICE_PROCESSOR, WEB_VOICE_SAMPLE_RATE } from './webVoiceProtocol'
  * - Bot: plays what arrives, interpolating up from 24 kHz. A little is kept
  *   before starting, so an uneven network does not cut the voice.
  *
- * Gets: an ArrayBuffer (audio), `{ clear }`, `{ drain: id }`.
+ * - Interrupted, the bot does not go silent in the middle of a sound: it goes on
+ *   to the next dip of its voice, where a syllable or a word ends, fading out.
+ *
+ * Gets: an ArrayBuffer (audio), `{ clear }`, `{ duck: boolean }`, `{ drain: id }`.
  * Posts: an ArrayBuffer (audio), `{ drained: id }`, `{ playing: boolean }`.
  */
 export const WEB_VOICE_WORKLET_SOURCE = `
@@ -19,6 +22,14 @@ const RATE = ${WEB_VOICE_SAMPLE_RATE}
 const FRAME = RATE * 0.04
 const START_WITH = RATE * 0.08
 const QUIET_AFTER = sampleRate * 0.25
+/** The longest that the bot is heard after an interruption. */
+const TAIL = RATE * 0.2
+const FADE = RATE * 0.03
+const WINDOW = RATE * 0.01
+/** How loud a dip is, next to what is around it. */
+const DIP = 0.25
+const DUCKED = 0.25
+const DUCK_STEP = 1 / (sampleRate * 0.08)
 
 class WabotVoiceCall extends AudioWorkletProcessor {
   constructor() {
@@ -38,14 +49,20 @@ class WabotVoiceCall extends AudioWorkletProcessor {
     this.phase = 0
     this.playing = false
     this.quiet = 0
+    this.gain = 1
+    this.loudness = 1
+    this.ending = false
 
     this.port.onmessage = ({ data }) => {
       if (data instanceof ArrayBuffer) {
         const samples = new Int16Array(data)
         this.queue.push(samples)
         this.queued += samples.length
+        this.ending = false
       } else if (data.clear) {
         this.clear()
+      } else if (data.duck !== undefined) {
+        this.loudness = data.duck ? DUCKED : 1
       } else if (data.drain !== undefined) {
         this.queue.push(data.drain)
         if (this.queued === 0) this.skipMarks()
@@ -104,14 +121,18 @@ class WabotVoiceCall extends AudioWorkletProcessor {
         this.previous = this.next
         this.next = this.read()
       }
-      output[i] = this.previous + (this.next - this.previous) * this.phase
+      const change = this.loudness - this.gain
+      this.gain += Math.max(-DUCK_STEP, Math.min(DUCK_STEP, change))
+      output[i] = (this.previous + (this.next - this.previous) * this.phase) * this.gain
       if (this.started) sounding = true
     }
     for (let c = 1; c < channels.length; c++) channels[c].set(output)
 
     this.quiet = sounding ? 0 : this.quiet + output.length
-    if (sounding && !this.playing) this.setPlaying(true)
-    if (this.playing && this.quiet >= QUIET_AFTER) this.setPlaying(false)
+    const ended = this.ending && !this.started
+    if (ended) this.ending = false
+    if (sounding && !this.playing && !ended) this.setPlaying(true)
+    if (this.playing && (ended || this.quiet >= QUIET_AFTER)) this.setPlaying(false)
   }
 
   read() {
@@ -140,13 +161,57 @@ class WabotVoiceCall extends AudioWorkletProcessor {
 
   clear() {
     const marks = this.queue.filter((item) => typeof item === 'number')
+    const tail = this.started ? this.tail() : []
     this.queue = []
-    this.queued = 0
+    this.queued = tail.length
     this.offset = 0
+    // The tail is as loud as the bot was, and what comes next is not lowered.
+    this.previous *= this.gain
+    this.next *= this.gain
+    this.gain = this.loudness = 1
+    if (tail.length > 0) {
+      this.queue.push(tail, ...marks)
+      this.ending = true
+      return
+    }
     this.started = false
     this.waited = 0
     for (const drained of marks) this.port.postMessage({ drained })
     if (this.playing) this.setPlaying(false)
+  }
+
+  /** What is still heard after an interruption. */
+  tail() {
+    const next = new Int16Array(Math.min(TAIL, this.queued))
+    let filled = 0
+    let from = this.offset
+    for (const item of this.queue) {
+      if (typeof item === 'number') continue
+      const part = item.subarray(from, from + next.length - filled)
+      next.set(part, filled)
+      filled += part.length
+      from = 0
+      if (filled === next.length) break
+    }
+
+    const levels = []
+    for (let at = 0; at + WINDOW <= next.length; at += WINDOW / 2) {
+      let level = 0
+      for (let i = at; i < at + WINDOW; i++) level += Math.abs(next[i])
+      levels.push(level)
+    }
+    const loudest = Math.max(...levels)
+    let dip = levels.findIndex((level) => level <= loudest * DIP)
+    if (dip < 0) dip = levels.indexOf(Math.min(...levels))
+
+    const end = Math.max(FADE, ((Math.max(dip, 0) + 1) * WINDOW) / 2)
+    const tail = next.subarray(0, end)
+    const fade = Math.min(FADE, tail.length)
+    for (let i = 0; i < tail.length; i++) {
+      const left = Math.min(1, (tail.length - 1 - i) / fade)
+      tail[i] *= this.gain * (0.5 - 0.5 * Math.cos(Math.PI * left))
+    }
+    return tail
   }
 
   setPlaying(playing) {

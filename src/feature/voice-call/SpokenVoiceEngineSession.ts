@@ -9,6 +9,7 @@ import { SpeechText } from './SpeechText'
  * done when all of it has been said.
  */
 export class SpokenVoiceEngineSession implements IRealtimeVoiceEngineSession {
+  readonly onSpeechStopped?: IRealtimeVoiceEngineSession['onSpeechStopped']
   private text = new SpeechText()
   /** Aborted when the caller interrupts: the rest of the answer is not said. */
   private answer = new AbortController()
@@ -29,6 +30,7 @@ export class SpokenVoiceEngineSession implements IRealtimeVoiceEngineSession {
         `${session.constructor.name} cannot answer in text, so only its own voices can be used`,
       )
     }
+    this.onSpeechStopped = session.onSpeechStopped?.bind(session)
     session.onText((delta) => this.enqueue(this.text.push(delta)))
     session.onResponseDone(() => {
       this.enqueue(this.text.flush())

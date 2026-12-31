@@ -15,7 +15,7 @@ import {
   type IRealtimeVoiceEngineSession,
   RealtimeVoiceEngine,
 } from '@/feature/voice-call'
-import { withEndCallTool } from '@/feature/voice-call/RealtimeVoiceSession'
+import { withCallTools } from '@/feature/voice-call/RealtimeVoiceSession'
 import type { IBehaviorMetadata } from './BehaviorMetadataStore'
 import { BehaviorTestRepository } from './BehaviorRepository'
 import {
@@ -201,7 +201,7 @@ export class BehaviorTester {
       model,
       keyId,
       instructions: await bot.systemPrompt(),
-      tools: withEndCallTool(await bot.offeredTools(), true),
+      tools: withCallTools(await bot.offeredTools(), true),
       audioFormat: 'g711_ulaw',
       output: 'text',
     })

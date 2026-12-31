@@ -3,6 +3,7 @@ import { Logger } from '@/core/logger'
 import type { ILanguageModelUsage } from '@/feature/chat-bot'
 import { IToolSchema } from '@/feature/tool'
 import {
+  audioMs,
   IRealtimeFunctionCall,
   IRealtimeVoiceEngine,
   IRealtimeVoiceEngineSession,
@@ -26,21 +27,31 @@ const SESSION_READY_TIMEOUT_MS = 2000
  * can raise or lower it.
  */
 const DEFAULT_SILENCE_DURATION_MS = 700
+/** More messages than can be waiting to be heard. */
+const MESSAGES_KEPT = 20
 
 /** Maps our codec to the GA Realtime audio format object. */
 function audioFormat(format: VoiceAudioFormat) {
   return format === 'pcm16' ? { type: 'audio/pcm', rate: 24000 } : { type: 'audio/pcmu' }
 }
 
-/** Builds the server-VAD `turn_detection` object from our tuning config. */
-function turnDetection(config?: ITurnDetectionConfig) {
-  const detection: Record<string, unknown> = {
-    type: 'server_vad',
-    silence_duration_ms: config?.silenceMs ?? DEFAULT_SILENCE_DURATION_MS,
+/**
+ * Builds the `turn_detection` object from our tuning config. OpenAI only tells
+ * when a sound begins and ends: by itself, it would drop its answer at any noise.
+ */
+function turnDetection(config: ITurnDetectionConfig = {}) {
+  const { eagerness, silenceMs, threshold, prefixPaddingMs } = config
+  const decidedByUs = { interrupt_response: false, create_response: false }
+  if (silenceMs === undefined && threshold === undefined && prefixPaddingMs === undefined) {
+    return { type: 'semantic_vad', eagerness, ...decidedByUs }
   }
-  if (config?.threshold !== undefined) detection.threshold = config.threshold
-  if (config?.prefixPaddingMs !== undefined) detection.prefix_padding_ms = config.prefixPaddingMs
-  return detection
+  return {
+    type: 'server_vad',
+    silence_duration_ms: silenceMs ?? DEFAULT_SILENCE_DURATION_MS,
+    threshold,
+    prefix_padding_ms: prefixPaddingMs,
+    ...decidedByUs,
+  }
 }
 
 function mapTool(tool: IToolSchema) {
@@ -137,6 +148,7 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   private audioListener?: (audioBase64: string) => void
   private textListener?: (delta: string) => void
   private speechStartedListener?: () => void
+  private speechStoppedListener?: () => void
   private responseDoneListener?: () => void
   private usageListener?: (usage: ILanguageModelUsage) => void
   private functionCallListener?: (call: IRealtimeFunctionCall) => void
@@ -147,6 +159,11 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
    * rejects with `response_cancel_not_active`. */
   private responseActive = false
   private cancelling = false
+  private logger = new Logger('wabot:openai-realtime-voice-engine')
+  /** The audio of the last messages, to tell OpenAI how much of it was heard. */
+  private said: { itemId: string; ms: number }[] = []
+  /** The message that the text arriving now is part of. */
+  private textItem?: string
   /** A response asked for while another was active: OpenAI takes one at a time. */
   private queuedResponse?: { instructions?: string }
 
@@ -162,7 +179,7 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   /** Sends the initial session configuration (called once the socket is open). */
   configure() {
     const format = audioFormat(this.config.audioFormat)
-    const { voice, output = 'audio' } = this.config
+    const { voice, output = 'audio', noiseReduction } = this.config
     this.socket.send(
       JSON.stringify({
         type: 'session.update',
@@ -171,7 +188,11 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
           instructions: this.config.instructions,
           output_modalities: [output],
           audio: {
-            input: { format, turn_detection: turnDetection(this.config.turnDetection) },
+            input: {
+              format,
+              ...(noiseReduction ? { noise_reduction: { type: noiseReduction } } : {}),
+              turn_detection: turnDetection(this.config.turnDetection),
+            },
             ...(output === 'audio' ? { output: { format, voice } } : {}),
           },
           tools: this.config.tools.map(mapTool),
@@ -214,6 +235,23 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
     this.socket.send(JSON.stringify({ type: 'response.cancel' }))
   }
 
+  /** OpenAI forgets that audio, and the text of it. */
+  truncate(unheardMs: number) {
+    for (let unheard = unheardMs; unheard > 0;) {
+      const last = this.said.pop()
+      if (!last) return
+      this.socket.send(
+        JSON.stringify({
+          type: 'conversation.item.truncate',
+          item_id: last.itemId,
+          content_index: 0,
+          audio_end_ms: Math.max(0, Math.floor(last.ms - unheard)),
+        }),
+      )
+      unheard -= last.ms
+    }
+  }
+
   sendUserText(text: string) {
     this.socket.send(
       JSON.stringify({
@@ -236,6 +274,9 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   }
   onSpeechStarted(listener: () => void) {
     this.speechStartedListener = listener
+  }
+  onSpeechStopped(listener: () => void) {
+    this.speechStoppedListener = listener
   }
   onResponseDone(listener: () => void) {
     this.responseDoneListener = listener
@@ -263,6 +304,14 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
     }
   }
 
+  private saying(itemId: string, audioBase64: string) {
+    const ms = audioMs(audioBase64, this.config.audioFormat)
+    const last = this.said.at(-1)
+    if (last?.itemId === itemId) last.ms += ms
+    else this.said.push({ itemId, ms })
+    if (this.said.length > MESSAGES_KEPT) this.said.shift()
+  }
+
   private sendQueuedResponse() {
     const queued = this.queuedResponse
     this.queuedResponse = undefined
@@ -281,19 +330,33 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
       case 'input_audio_buffer.speech_started':
         this.speechStartedListener?.()
         break
+      // The turn of the caller is in the conversation: it can be answered.
+      case 'input_audio_buffer.committed':
+        if (this.speechStoppedListener) this.speechStoppedListener()
+        else this.createResponse()
+        break
       // A response is now generating — barge-in may cancel it from here on.
       case 'response.created':
         this.responseActive = true
         this.cancelling = false
+        this.textItem = undefined
         break
       // Audio chunk event name varies across API versions; handle both. What was
       // on its way when the caller interrupted is not for them to hear.
       case 'response.audio.delta':
       case 'response.output_audio.delta':
-        if (typeof msg.delta === 'string' && !this.cancelling) this.audioListener?.(msg.delta)
+        if (typeof msg.delta === 'string' && !this.cancelling) {
+          if (msg.item_id) this.saying(msg.item_id, msg.delta)
+          this.audioListener?.(msg.delta)
+        }
         break
       case 'response.output_text.delta':
-        if (typeof msg.delta === 'string' && !this.cancelling) this.textListener?.(msg.delta)
+        if (typeof msg.delta === 'string' && !this.cancelling) {
+          // One answer can have several messages: first what it is about to do.
+          const isAnother = this.textItem !== undefined && msg.item_id !== this.textItem
+          this.textItem = msg.item_id
+          this.textListener?.(isAnother ? `\n${msg.delta}` : msg.delta)
+        }
         break
       case 'response.function_call_arguments.done':
         this.functionCallListener?.({
@@ -313,6 +376,10 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
           this.errorListener?.(
             realtimeEventError('The bot could not speak', msg.response.status_details?.error),
           )
+        }
+        if (msg.response?.status === 'incomplete') {
+          const { reason } = msg.response.status_details ?? {}
+          this.logger.warn('the model left an answer unfinished', { reason })
         }
         this.responseDoneListener?.()
         this.sendQueuedResponse()

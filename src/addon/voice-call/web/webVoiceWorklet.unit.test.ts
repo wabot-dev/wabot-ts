@@ -113,19 +113,79 @@ test.describe('web voice worklet', () => {
     assert.deepEqual(page.drained(), [1, 2, 3])
   })
 
-  test('stops at once when the person interrupts, and plays what comes next', () => {
+  /** Syllables of 200 ms, with a dip where each one ends. */
+  const syllables = (t: number) => tone(220)(t) * Math.sin(Math.PI * ((t / 0.2) % 1))
+  /** When the last thing was heard, in seconds, and the largest jump between two samples. */
+  const ending = (heard: number[], rate: number) => ({
+    at: heard.reduce((last, s, i) => (Math.abs(s) > 0.001 ? i : last), 0) / rate,
+    jump: Math.max(...heard.map((s, i) => (i > 0 ? Math.abs(s - heard[i - 1]) : 0))),
+  })
+
+  for (const rate of [24_000, 44_100, 48_000]) {
+    test(`interrupted, it ends the syllable at ${rate} Hz, and plays what comes next`, () => {
+      const page = load(rate)
+      page.send(pcm(5, syllables))
+      page.send({ drain: 1 })
+      // In the middle of the second one, that ends at 0.4.
+      const before = page.run(0.3)
+      page.send({ clear: true })
+      const heard = [...before, ...page.run(0.5)]
+      const { at, jump } = ending(heard, rate)
+      assert.ok(at > 0.36 && at < 0.42, `heard until ${at}`)
+      // Not a click: no steeper than the sound itself.
+      assert.ok(jump < (2 * Math.PI * 220 * 0.5) / rate + 0.001, `jump of ${jump}`)
+      assert.deepEqual(page.drained(), [1])
+      assert.deepEqual(page.states(), [true, false])
+
+      page.send(pcm(0.5, tone(440)))
+      assert.ok(measure(page.run(0.5), rate).rms > 0.2)
+    })
+  }
+
+  test('interrupted in a sound without dips, it fades out in 200 ms', () => {
     const page = load(48_000)
-    page.send(pcm(5, tone(440)))
+    page.send(pcm(5, tone(220)))
+    const heard = [...page.run(0.3), ...(page.send({ clear: true }), page.run(0.5))]
+    const { at, jump } = ending(heard, 48_000)
+    assert.ok(at < 0.51, `heard until ${at}`)
+    assert.ok(jump < 0.016, `jump of ${jump}`)
+  })
+
+  test('interrupted before it was heard, it says nothing', () => {
+    const page = load(48_000)
+    page.send(pcm(0.05, tone(440)))
     page.send({ drain: 1 })
-    page.run(0.2)
     page.send({ clear: true })
     assert.deepEqual(page.drained(), [1])
-    assert.deepEqual(page.states(), [true, false])
-    const after = page.run(0.5)
-    assert.ok(after.slice(4).every((s) => s === 0))
+    assert.ok(page.run(0.5).every((s) => s === 0))
+  })
 
+  test('lowers its voice in doubt, and brings it back, without losing a word', () => {
+    const page = load(48_000)
+    page.send(pcm(3, tone(440)))
+    page.run(0.5)
+    page.send({ duck: true })
+    page.run(0.1)
+    const low = measure(page.run(0.3), 48_000)
+    page.send({ duck: false })
+    page.run(0.1)
+    const back = measure(page.run(0.3), 48_000)
+    assert.ok(Math.abs(low.rms - 0.354 / 4) < 0.01, `rms ${low.rms}`)
+    assert.ok(Math.abs(back.rms - 0.354) < 0.01, `rms ${back.rms}`)
+    const left = page.run(3).filter((s) => s !== 0).length / 48_000
+    assert.ok(Math.abs(left - 1.7) < 0.12, `${left} s left`)
+  })
+
+  test('interrupted with its voice lowered, the end is low and the next answer is not', () => {
+    const page = load(48_000)
+    page.send(pcm(3, tone(440)))
+    page.run(0.3)
+    page.send({ duck: true })
+    page.run(0.2)
+    page.send({ clear: true })
+    assert.ok(Math.max(...page.run(0.5)) < 0.13)
     page.send(pcm(0.5, tone(440)))
-    assert.ok(measure(page.run(0.5), 48_000).rms > 0.2)
+    assert.ok(Math.max(...page.run(0.5)) > 0.49)
   })
 
   test('plays something shorter than the margin', () => {

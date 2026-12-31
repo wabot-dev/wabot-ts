@@ -30,6 +30,7 @@ useMemoryRepositories()
 
 class FakeMedia implements IVoiceMediaStream {
   readonly format = 'g711_ulaw' as const
+  readonly noiseReduction = 'far_field' as const
   played: string[] = []
   cleared = 0
   private waiting: string[] = []
@@ -49,6 +50,10 @@ class FakeMedia implements IVoiceMediaStream {
   }
   clear() {
     this.cleared++
+  }
+  ducked = false
+  duck(on: boolean) {
+    this.ducked = on
   }
   hangup() {
     for (const listener of this.closing.splice(0)) listener()
@@ -107,7 +112,12 @@ describe('recording calls', () => {
       media,
     }
     const recorder = new CallRecorder(repository, store, recordings)
-    return { media, tape: recorder.record(call, options) }
+    const tape = recorder.record(call, options)
+    // Recording a call does not change how it is heard.
+    assert.deepEqual([tape.format, tape.noiseReduction], [media.format, media.noiseReduction])
+    tape.duck?.(true)
+    assert.equal(media.ducked, true)
+    return { media, tape }
   }
 
   /** A whole call of some seconds. */

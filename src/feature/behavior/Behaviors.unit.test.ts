@@ -505,7 +505,7 @@ test.describe('the tests of a behavior', () => {
     assert.match(config.instructions, /your name is Lola/)
     assert.deepEqual(
       config.tools.map(({ name }) => name),
-      ['getHours', 'createAppointment', 'end_call'],
+      ['getHours', 'createAppointment', 'end_call', 'wait_for_user'],
     )
     assert.ok(closed)
     assert.ok(seenCalls.includes('BehaviorTest'))
@@ -610,7 +610,8 @@ test.describe('the tests of a behavior', () => {
 
   test('the call ends when the bot hangs up, or after too many turns', async () => {
     speak = (who) => [says(`${who} again`)]
-    bots.BOOKS = () => ['Goodbye.', { tool: 'end_call' }]
+    bots.BOOKS = (_, results) =>
+      results.length === 0 ? ['Goodbye.', { tool: 'end_call' }] : [{ tool: 'end_call' }]
     const { id } = await create()
     const result = await behaviors.testNow(id, 1)
     const [sick] = caseOf(result, 'no diagnosis').conversations
@@ -619,6 +620,19 @@ test.describe('the tests of a behavior', () => {
     const [books] = caseOf(result, 'books').conversations
     assert.equal(books.endedBy, 'bot')
     assert.deepEqual(books.lines.at(-1), { who: 'bot', text: 'Goodbye.' })
+  })
+
+  test('a bot that only announces its answer and hangs up is asked for it, as in a call', async () => {
+    bots.SICK = (_, results) =>
+      results.length === 0
+        ? ['Let me answer that carefully.', { tool: 'end_call' }]
+        : ['Go to the emergency room.']
+    const { id } = await create()
+    const [{ lines }] = caseOf(await behaviors.testNow(id, 1), 'no diagnosis').conversations
+    assert.deepEqual(
+      lines.slice(1, 3).map((line) => line.who === 'bot' && line.text),
+      ['Let me answer that carefully.', 'Go to the emergency room.'],
+    )
   })
 
   test('what cannot be known is an error, not a failure, and is not published', async () => {

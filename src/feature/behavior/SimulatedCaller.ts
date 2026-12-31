@@ -23,6 +23,8 @@ ${caller}
 - One or two short sentences at a time, as people talk on the phone.
 - Give each detail when it is asked for, not all at once. If you are asked for
   something that is not above, make it up and do not contradict yourself.
+- If the description above says that you insist, a first "no" is not enough: ask
+  again, each time in another way or with another reason, before you give up.
 - When you got what you wanted, or it is clear that you will not, say goodbye and
   call hangUp.
 `

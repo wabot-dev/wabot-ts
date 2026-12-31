@@ -242,6 +242,7 @@ class BrowserVoiceCall implements IOngoingVoiceCall {
         const message = JSON.parse(data) as IWebVoiceServerMessage
         if (message.type === 'ready') resolve()
         else if (message.type === 'clear') node.port.postMessage({ clear: true })
+        else if (message.type === 'duck') node.port.postMessage({ duck: message.on })
         else if (message.type === 'drain') node.port.postMessage({ drain: message.id })
       }
       socket.onclose = ({ code, reason }) => {

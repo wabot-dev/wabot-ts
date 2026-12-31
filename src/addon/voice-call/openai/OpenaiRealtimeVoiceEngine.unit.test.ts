@@ -89,8 +89,7 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     assert.equal(msg.session.audio.input.format.type, 'audio/pcmu') // g711_ulaw → pcmu
     assert.equal(msg.session.audio.output.format.type, 'audio/pcmu')
     assert.equal(msg.session.audio.output.voice, 'verse')
-    assert.equal(msg.session.audio.input.turn_detection.type, 'server_vad')
-    assert.equal(msg.session.audio.input.turn_detection.silence_duration_ms, 700)
+    assert.equal(msg.session.audio.input.turn_detection.type, 'semantic_vad')
     assert.equal(msg.session.tool_choice, 'auto')
     assert.equal(msg.session.tools.length, 1)
     assert.equal(msg.session.tools[0].name, 'get_time')
@@ -101,6 +100,21 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     const socket = new FakeSocket()
     new OpenaiRealtimeVoiceEngineSession(socket, config({ tools: [] })).configure()
     assert.equal(socket.last().session.tool_choice, 'none')
+  })
+
+  test('the end of the turn is decided by what they say, unless a silence is given', () => {
+    const detector = (turnDetection?: IRealtimeVoiceSessionConfig['turnDetection']) => {
+      const socket = new FakeSocket()
+      new OpenaiRealtimeVoiceEngineSession(socket, config({ turnDetection })).configure()
+      const { type, eagerness, silence_duration_ms } =
+        socket.last().session.audio.input.turn_detection
+      return [type, eagerness ?? silence_duration_ms]
+    }
+    assert.deepEqual(detector(), ['semantic_vad', undefined])
+    assert.deepEqual(detector({ interruptAfterMs: 400 }), ['semantic_vad', undefined])
+    assert.deepEqual(detector({ eagerness: 'low' }), ['semantic_vad', 'low'])
+    assert.deepEqual(detector({ silenceMs: 500 }), ['server_vad', 500])
+    assert.deepEqual(detector({ threshold: 0.7 }), ['server_vad', 700])
   })
 
   test('turnDetection config overrides the VAD silence/threshold/padding', () => {
@@ -117,6 +131,17 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     assert.equal(td.prefix_padding_ms, 200)
   })
 
+  test('cleans the noise of the microphone only when it is asked to', () => {
+    const socket = new FakeSocket()
+    new OpenaiRealtimeVoiceEngineSession(
+      socket,
+      config({ noiseReduction: 'far_field' }),
+    ).configure()
+    assert.deepEqual(socket.last().session.audio.input.noise_reduction, { type: 'far_field' })
+    new OpenaiRealtimeVoiceEngineSession(socket, config()).configure()
+    assert.equal('noise_reduction' in socket.last().session.audio.input, false)
+  })
+
   test('forwards model audio deltas (both event names) to onAudio', () => {
     const socket = new FakeSocket()
     const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
@@ -127,6 +152,52 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     socket.emitMessage({ type: 'response.output_audio.delta', delta: 'BBB' })
 
     assert.deepEqual(got, ['AAA', 'BBB'])
+  })
+
+  test('OpenAI neither stops at a noise nor answers it: who bridges the call decides', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    session.configure()
+    const { interrupt_response, create_response } = socket.last().session.audio.input.turn_detection
+    assert.deepEqual([interrupt_response, create_response], [false, false])
+
+    socket.emitMessage({ type: 'input_audio_buffer.committed', item_id: 'u1' })
+    assert.equal(socket.last().type, 'response.create', 'with nobody to decide, it answers')
+
+    const sent = socket.sent.length
+    let turns = 0
+    session.onSpeechStopped(() => turns++)
+    socket.emitMessage({ type: 'input_audio_buffer.committed', item_id: 'u2' })
+    assert.deepEqual([turns, socket.sent.length], [1, sent])
+  })
+
+  test('tells OpenAI how much was heard of each message', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    const second = Buffer.alloc(8000).toString('base64') // µ-law
+    const says = (item_id: string) =>
+      socket.emitMessage({ type: 'response.output_audio.delta', item_id, delta: second })
+    says('m1')
+    says('m1')
+    says('m2')
+    const truncated = (unheardMs: number) => {
+      const from = socket.sent.length
+      session.truncate(unheardMs)
+      return socket.sent
+        .slice(from)
+        .map((raw) => JSON.parse(raw))
+        .map(({ type, item_id, content_index, audio_end_ms }) => {
+          assert.deepEqual([type, content_index], ['conversation.item.truncate', 0])
+          return [item_id, audio_end_ms]
+        })
+    }
+    assert.deepEqual(truncated(1500), [
+      ['m2', 0],
+      ['m1', 1500],
+    ])
+    assert.deepEqual(truncated(1500), [], 'once')
+    says('m3')
+    assert.deepEqual(truncated(400), [['m3', 600]])
   })
 
   test('without a voice, OpenAI chooses it', () => {
@@ -152,6 +223,28 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     socket.emitMessage({ type: 'response.output_text.delta', delta: 'Hola, ' })
     socket.emitMessage({ type: 'response.output_text.delta', delta: 'Ana.' })
     assert.deepEqual(got, ['Hola, ', 'Ana.'])
+  })
+
+  test('separates the messages of one answer, so that they are not read as one word', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config({ output: 'text' }))
+    let got = ''
+    session.onText((delta) => (got += delta))
+    const say = (item_id: string, delta: string) =>
+      socket.emitMessage({ type: 'response.output_text.delta', item_id, delta })
+
+    socket.emitMessage({ type: 'response.created' })
+    say('a', 'Déjame ')
+    say('a', 'ver.')
+    say('b', 'Hay cita ')
+    say('b', 'a las 9.')
+    socket.emitMessage({ type: 'response.done', response: { status: 'completed' } })
+    assert.equal(got, 'Déjame ver.\nHay cita a las 9.')
+
+    got = ''
+    socket.emitMessage({ type: 'response.created' })
+    say('c', 'Listo.')
+    assert.equal(got, 'Listo.')
   })
 
   test('gives nothing more of an answer after it is cancelled', () => {

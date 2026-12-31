@@ -243,6 +243,7 @@ test.describe('WebVoiceChannel', () => {
     await until(() => session.heard.length === 2)
     assert.deepEqual(page.messages, [{ type: 'ready' }])
     assert.equal(config.audioFormat, 'pcm16')
+    assert.equal(config.noiseReduction, 'far_field')
     assert.equal(config.voice, 'marin')
     assert.deepEqual(
       session.heard.map((audio) => [...Buffer.from(audio, 'base64')]),
@@ -343,8 +344,10 @@ test.describe('WebVoiceChannel', () => {
     const page = await connect((await create()).url)
     await until(() => sessions.length === 1)
     const { session } = sessions[0]
-    session.call({ callId: 'c1', name: 'end_call', arguments: '{}' })
-    session.done()
+    for (const callId of ['c1', 'c2']) {
+      session.call({ callId, name: 'end_call', arguments: '{}' })
+      session.done()
+    }
     await until(() => page.messages.some((m) => m.type === 'drain'))
     assert.equal(page.ws.readyState, WebSocket.OPEN)
     const { id } = page.messages.find((m) => m.type === 'drain')

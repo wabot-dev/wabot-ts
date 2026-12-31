@@ -171,7 +171,7 @@ test.describe('RealtimeVoiceSession', () => {
     assert.equal(engine.openConfig?.audioFormat, 'g711_ulaw')
     assert.equal(engine.openConfig?.instructions, 'Actúa como asistente')
     const toolNames = engine.openConfig?.tools.map((t) => t.name)
-    assert.deepEqual(toolNames, ['get_time', 'end_call']) // end_call auto-added
+    assert.deepEqual(toolNames, ['get_time', 'end_call', 'wait_for_user']) // the last two, of any call
   })
 
   test('closes the engine if the caller hung up while it was connecting', async () => {
@@ -222,17 +222,43 @@ test.describe('RealtimeVoiceSession', () => {
     assert.match(engine.session.userTexts[0], /5/)
   })
 
-  test('the built-in end_call tool hangs up', async () => {
+  /** The model asks to hang up, and that response ends. */
+  const endCall = async (engine: FakeEngine, callId: string) => {
+    engine.session.emitFunctionCall({ callId, name: 'end_call', arguments: '{}' })
+    engine.session.emitResponseDone()
+    await flush()
+  }
+
+  test('hangs up when the model asks for it again, once it was told to check', async () => {
     const media = new FakeMediaStream()
     const engine = new FakeEngine()
     await RealtimeVoiceSession.start({ media, engine, connection, models, instructions: 'x' })
 
-    engine.session.emitFunctionCall({ callId: 'c1', name: 'end_call', arguments: '{}' })
-    engine.session.emitResponseDone() // goodbye finished generating
-    await flush()
+    // "Let me answer that carefully", and end_call: the answer never came.
+    await endCall(engine, 'c1')
+    assert.equal(media.hangups, 0)
+    assert.match(engine.session.toolResults[0].output, /still on the line/)
+    assert.equal(engine.session.responses.length, 1, 'it can still answer')
+
+    await endCall(engine, 'c2')
     assert.equal(media.hangups, 1)
     assert.equal(engine.session.closes, 1)
-    assert.equal(engine.session.toolResults[0]?.callId, 'c1')
+    assert.equal(engine.session.toolResults[1].callId, 'c2')
+    assert.equal(engine.session.responses.length, 1)
+  })
+
+  test('checks again if the caller said something else, but not forever', async () => {
+    const media = new FakeMediaStream()
+    const engine = new FakeEngine()
+    await RealtimeVoiceSession.start({ media, engine, connection, models, instructions: 'x' })
+
+    for (const callId of ['c1', 'c2', 'c3']) {
+      await endCall(engine, callId)
+      engine.session.emitSpeechStarted()
+    }
+    assert.equal(media.hangups, 0)
+    await endCall(engine, 'c4') // a noisy line: it must be able to end
+    assert.equal(media.hangups, 1)
   })
 
   test('end_call waits for the goodbye to finish generating, then drains, before hanging up', async () => {
@@ -241,12 +267,13 @@ test.describe('RealtimeVoiceSession', () => {
     const engine = new FakeEngine()
     await RealtimeVoiceSession.start({ media, engine, connection, models, instructions: 'x' })
 
+    await endCall(engine, 'c0') // it was told to check
     engine.session.emitFunctionCall({ callId: 'c1', name: 'end_call', arguments: '{}' })
     await flush()
 
     // Goodbye acknowledged, but we must not drain yet: the model may still be
     // streaming the goodbye audio, so draining now would clip the last words.
-    assert.equal(engine.session.toolResults[0]?.callId, 'c1')
+    assert.equal(engine.session.toolResults[1]?.callId, 'c1')
     assert.equal(media.drainCalls, 0)
     assert.equal(media.hangups, 0)
 

@@ -70,10 +70,11 @@ export class WebVoiceChannel implements IVoiceChannel {
     req: IncomingMessage,
     callback: (call: IIncomingVoiceCall) => Promise<void>,
   ): Promise<void> {
-    const media = new WebVoiceMediaStream({
-      send: (data) => ws.send(data),
-      close: (reason) => close(ws, NORMAL_CLOSURE, reason),
-    })
+    const socket = {
+      send: (data: string | Buffer) => ws.send(data),
+      close: (reason?: string) => close(ws, NORMAL_CLOSURE, reason),
+    }
+    const media = new WebVoiceMediaStream(socket, this.config.noiseReduction)
     const silent = setTimeout(() => media.hangup('lost'), SILENT_PAGE_MS)
     let limit: ReturnType<typeof setTimeout> | undefined
     ws.on('message', (data, isBinary) => {

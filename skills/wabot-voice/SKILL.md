@@ -233,7 +233,7 @@ The person talks to the bot from the browser. The audio goes through your app, s
 export class VoiceController {
   constructor(@voiceBot(PhoneAssistantMindset) private assistant: VoiceBot) {}
 
-  @webVoice() // { path?: '/voice/web', voice? }
+  @webVoice() // { path?: '/voice/web', voice?, noiseReduction?: 'far_field' }
   async onWebCall(call: IVoiceCall) {
     await this.assistant.answer(call, { greeting: 'Saluda y pregunta en qué puedes ayudar.' })
   }
@@ -334,6 +334,9 @@ export default island(CallButton)
 - The call: `call.muted = true`, `call.hangUp()`, `await call.ended` → `hung-up`, `bot-ended`, `time-limit`, `failed`, `shutdown`, `microphone-lost`, `lost`, or the reason given to `RealtimeVoiceSession.close(reason)`.
 - `VoiceCallError.code`: `MICROPHONE_DENIED`, `MICROPHONE_NOT_FOUND`, `MICROPHONE_FAILED`, `NOT_SUPPORTED`, `NEEDS_CLICK`, `LINK_INVALID`, `LINK_EXPIRED`, `LINK_USED`, `UNREACHABLE`, `CANCELLED`. An error of your own function arrives as it is.
 - A page with a `csp` on the same origin needs nothing more. From another origin, it adds yours: `connect-src wss://app.example.com` and `script-src https://app.example.com`. If the site sends `Permissions-Policy`, it must allow `microphone`.
+- **Interruptions.** When a sound comes while the bot speaks, it lowers its voice at once, and stops only if it was a voice of 250 ms or more, at the end of the syllable and fading out; the model is told how much of the answer was heard. After a shorter sound it goes on as before. `answer(call, { turnDetection: { interruptAfterMs: 500 } })` asks for more voice, so that an "aha" does not stop it. On the phone it does not lower its voice, and stops at once when it is sure.
+- **When the caller has finished** is decided by what they say, so the bot waits longer for who stops to think ("umm…", "let me see…"). `turnDetection: { eagerness: 'low' }` waits even more, and `'high'` less. `silenceMs`, `threshold` or `prefixPaddingMs` go back to deciding it only by the silence. If they only hesitated, the model has the built-in `wait_for_user` to go on listening without a word; say in `workflow` when to be silent, such as "If they are only thinking aloud, say nothing and wait". A click without a voice is not answered.
+- **If the bot stops and nobody spoke**, its microphone heard a noise, or the bot itself in the loudspeakers. `DEBUG=wabot:realtime-voice-session:debug` logs each interruption with what was left unheard (`unheardMs`), and each turn of the caller with how much voice it had (`voiceMs`) and if it was answered. `noiseReduction` is `far_field` by default, for laptops; `near_field` is for headsets and `false` turns it off.
 - A phone that locks its screen may stop the microphone; without audio for 20 seconds, the app ends the call.
 - Behind a proxy, let it pass WebSockets at the channel's path.
 
@@ -498,7 +501,7 @@ Add `InitiateCallTools` to a mindset's `tools` to let the bot place a call mid-c
 
 ## The realtime engine (providers)
 
-Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. One that answers in text (`output: 'text'`, `onText`) can be heard with the voice of another provider. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`), which opens the model it is given in `IRealtimeVoiceSessionConfig.model`, bridging Twilio Media Streams (G.711 μ-law 8 kHz) and web calls (PCM 24 kHz) end to end.
+Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. One that answers in text (`output: 'text'`, `onText`) can be heard with the voice of another provider. One with `onSpeechStopped` neither stops nor answers by itself, so noises do not cut the bot; without it, any sound does. `truncate` lets the model know how much was heard. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`), which opens the model it is given in `IRealtimeVoiceSessionConfig.model`, bridging Twilio Media Streams (G.711 μ-law 8 kHz) and web calls (PCM 24 kHz) end to end.
 
 `run()` selects it automatically when `OPENAI_API_KEY` is set, or users bring their key (`wabot-user-keys`). To wire manually (outside the runner):
 
@@ -525,6 +528,7 @@ A **chat** mindset that declares `speechToText` / `textToSpeech` in `models()` w
 - Never make a web call link in a public endpoint without a limit, nor put secrets in the page: the link is the only thing it needs.
 - Register more than one `@twilioVoice` only with **distinct** `webhookPath` and `mediaPath` (two channels on one `mediaPath` fail at startup), and give each its own `numbers` so outbound calls can pick a channel by `from`.
 - Enable `verifySignature` in production: `connection.from` can only be trusted with it on. The signature covers the exact public URL, so `publicBaseUrl` must match the one Twilio calls. The app logs a warning at startup when it is off in production.
+- The bot hangs up with the built-in `end_call`. The first time it asks, it is told to check that it answered and said goodbye, and the call ends when it asks again: some models announce an answer ("let me check that") and use the tool before giving it. In `workflow`, say what it must confirm before ending: that the appointment was made, with its day and hour.
 - If the call cannot be answered (the engine fails, the method throws), the framework hangs up. On shutdown it takes no new calls (503, so Twilio uses the number's fallback URL) and gives those in progress `WABOT_HTTP_DRAIN_TIMEOUT_SECONDS` (10 in production) before hanging up.
 - Consent is yours to enforce — check it before `initiate`, never assume the framework gates calls.
 - Multi-instance: outbound per-call greeting routing uses an in-process `OutboundCallIntents`, so dial from one instance or use sticky routing. Inbound has no such constraint.

@@ -96,7 +96,9 @@ export async function drainCallRecordings(graceMs: number): Promise<void> {
 /** Goes between the call and who answers it, and notes what each one says. */
 class Tape implements IVoiceMediaStream {
   readonly format
+  readonly noiseReduction
   readonly waitForDrain?: IVoiceMediaStream['waitForDrain']
+  readonly duck?: IVoiceMediaStream['duck']
 
   private tracks: CallTracks
   private listeners: ((audioBase64: string) => void)[] = []
@@ -108,7 +110,9 @@ class Tape implements IVoiceMediaStream {
 
   constructor(private media: IVoiceMediaStream) {
     this.format = media.format
+    this.noiseReduction = media.noiseReduction
     this.waitForDrain = media.waitForDrain?.bind(media)
+    this.duck = media.duck?.bind(media)
     this.tracks = new CallTracks(media.format)
     media.onClose(() => {
       if (!this.ended) this.push(this.tracks.end())

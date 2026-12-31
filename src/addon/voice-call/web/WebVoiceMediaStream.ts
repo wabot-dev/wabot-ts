@@ -1,4 +1,4 @@
-import { IVoiceMediaStream, VoiceAudioFormat } from '@/feature/voice-call'
+import { IVoiceMediaStream, VoiceAudioFormat, VoiceNoiseReduction } from '@/feature/voice-call'
 import {
   IWebVoiceClientMessage,
   IWebVoiceServerMessage,
@@ -30,7 +30,10 @@ export class WebVoiceMediaStream implements IVoiceMediaStream {
   private drains = new Map<number, () => void>()
   private lastDrain = 0
 
-  constructor(private socket: IWebVoiceSocket) {}
+  constructor(
+    private socket: IWebVoiceSocket,
+    readonly noiseReduction?: VoiceNoiseReduction,
+  ) {}
 
   get isClosed(): boolean {
     return this.closed
@@ -54,6 +57,9 @@ export class WebVoiceMediaStream implements IVoiceMediaStream {
   }
   clear() {
     this.say({ type: 'clear' })
+  }
+  duck(on: boolean) {
+    this.say({ type: 'duck', on })
   }
   hangup(reason?: string) {
     this.close(reason)
