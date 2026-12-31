@@ -24,10 +24,22 @@ import {
   ConnectedChannelRepository,
   ConnectedChannels,
   IChannelKind,
+  IChannelKindBase,
+  IConnectableKind,
+  isVoiceKind,
+  IVoiceChannelKind,
 } from '@/feature/connected-channel'
 import { ActiveChannels } from '@/feature/connected-channel/ActiveChannels'
+import { CallReceiver } from '@/feature/connected-channel/CallReceiver'
 import { ChannelReceiver } from '@/feature/connected-channel/ChannelReceiver'
+import { WebSocketRoutes } from '@/feature/http'
 import { RepositoryAdapterRegistry } from '@/feature/repository'
+import {
+  handleVoiceCall,
+  IRealtimeVoiceEngine,
+  IRealtimeVoiceSessionConfig,
+  RealtimeVoiceEngine,
+} from '@/feature/voice-call'
 
 import { IChatBotTurn } from './chatBotHarness'
 import { humanMessage } from './fixtures'
@@ -36,12 +48,28 @@ import { useMemoryRepositories } from './repositories'
 import { TestChatRepository } from './TestChatMemory'
 
 export interface IConnectedChannelsHarnessOptions<A extends IChatAdapter> {
-  /** The `@chatController` with the `@connectable` methods. */
+  /** The `@chatController` or `@voiceController` with the `@connectable` methods. */
   controller: IConstructor<any>
   /** LLM adapter; defaults to a fresh MockChatAdapter. */
   adapter?: A
   /** Extra DI registrations: [token, instance]. */
   register?: [any, any][]
+}
+
+/** A call that a connected channel took. */
+export interface ITestCall {
+  /** What the model was opened with: its instructions, tools and voice. `undefined` if none was. */
+  session: IRealtimeVoiceSessionConfig | undefined
+  /** What the bot was asked to say first. */
+  greeting: string | undefined
+}
+
+/** One of the things to choose from, like a number of an account. */
+export interface ITestChoice {
+  value: string
+  label?: string
+  /** What answers there today: connecting it asks for `replaceCurrent`. */
+  inUse?: string
 }
 
 export interface ITestSentMessage {
@@ -75,10 +103,12 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
 
   private connectables = new ConnectableMetadataStore()
   private receiver: ChannelReceiver
+  private calls: CallReceiver
   private accounts = new Map<string, string>()
   /** The account of the channel being configured: new credentials are of the same one. */
   private configuring: string | undefined
   private refusal: string | undefined
+  private offered: ITestChoice[] = []
 
   constructor(options: IConnectedChannelsHarnessOptions<A>) {
     this.adapter = options.adapter ?? (new MockChatAdapter() as IChatAdapter as A)
@@ -109,7 +139,9 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
     const secrets = new Secrets(env)
     const locker = new InMemoryLocker()
     const active = new ActiveChannels(this.repository, secrets, locker)
-    this.receiver = new ChannelReceiver(this.repository, this.connectables, active, env)
+    const routes = container.resolve(WebSocketRoutes)
+    this.calls = new CallReceiver(this.repository, this.connectables, active, routes)
+    this.receiver = new ChannelReceiver(this.repository, this.connectables, active, env, this.calls)
     this.channels = new ConnectedChannels(
       this.repository,
       this.connectables,
@@ -138,11 +170,17 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
       child.registerInstance(token, instance)
     }
     this.receiver.baseContainer = child
+    this.calls.baseContainer = child
   }
 
   /** The provider does not accept the next thing it is asked: to connect, or to send. */
   refuse(reason = 'The provider does not accept the credentials'): void {
     this.refusal = reason
+  }
+
+  /** What the account has to choose from: what `channels.choices(...)` gives. */
+  offer(choices: ITestChoice[]): void {
+    this.offered = choices
   }
 
   /**
@@ -164,6 +202,7 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
       channelName: 'TestChannel',
     }
     const kind = this.connectables.getKind(stored.to, stored.kind)!
+    if (isVoiceKind(kind)) throw new Error(`${stored.name} is for calls: use call()`)
     const turn = await this.receiver.prepare(stored, kind, {
       connection,
       message: humanMessage(message),
@@ -186,6 +225,51 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
     }
   }
 
+  /**
+   * A person calls a connected channel. It says what the model that would talk
+   * to them is opened with: no model runs. `undefined` if the channel is paused.
+   */
+  async call(
+    channel: ConnectedChannel | string,
+    options: { from?: string } = {},
+  ): Promise<ITestCall | undefined> {
+    const id = typeof channel === 'string' ? channel : channel.id
+    const stored = await this.repository.findOrThrow(id)
+    if (stored.status === 'paused') return undefined
+
+    const call: ITestCall = { session: undefined, greeting: undefined }
+    const closed: (() => void)[] = []
+    const [target, incoming] = this.calls.prepare(stored, {
+      connection: {
+        callId: randomUUID(),
+        from: options.from ?? '+15550000001',
+        to: stored.label,
+        direction: 'inbound',
+        channelName: 'TestChannel',
+      },
+      media: {
+        format: 'g711_ulaw',
+        onAudio: () => {},
+        onDtmf: () => {},
+        onClose: (listener) => void closed.push(listener),
+        play: () => {},
+        clear: () => {},
+        hangup: () => closed.splice(0).forEach((listener) => listener()),
+      },
+    })
+    target.container = target.container.createChildContainer()
+    target.container.registerInstance(
+      RealtimeVoiceEngine,
+      silentEngine(call) as RealtimeVoiceEngine,
+    )
+    try {
+      await handleVoiceCall(target, incoming)
+    } finally {
+      incoming.media.hangup()
+    }
+    return call
+  }
+
   private async history(channel: ConnectedChannel, connection: IChatConnection) {
     const chat = await this.chatRepository.findByConnection({
       ...connection,
@@ -195,19 +279,30 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
     return memory ? memory.allData() : []
   }
 
-  private withoutProvider(kind: IChannelKind): IChannelKind {
+  private withoutProvider(kind: IConnectableKind): IConnectableKind {
     const answer = () => {
       const { refusal } = this
       this.refusal = undefined
       if (refusal !== undefined) throw new ChannelRejectedError(refusal)
     }
-    return {
+    const { choices } = kind
+    /** The number itself is the account: with other credentials it is the same one. */
+    const accountOf = ({ value, label = value, inUse }: ITestChoice) => ({
+      externalId: `${kind.kind}:${value}`,
+      label,
+      ...(inUse && { inUse: { by: inUse, restore: {} } }),
+    })
+    const base: IChannelKindBase = {
       kind: kind.kind,
       title: kind.title,
       config: kind.config,
       fixed: kind.fixed,
       verify: async (config) => {
         answer()
+        if (choices) {
+          const value = String((config as Record<string, unknown>)[choices.field])
+          return accountOf(this.offered.find((choice) => choice.value === value) ?? { value })
+        }
         const given = Object.entries(config).map(([name, value]) => [
           name,
           value instanceof Secret ? value.reveal() : value,
@@ -217,13 +312,53 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
         this.accounts.set(credentials, externalId)
         return { externalId, label: `${kind.title} (test)` }
       },
+      choices: choices && {
+        field: choices.field,
+        list: async () => {
+          answer()
+          return this.offered.map((choice) => ({ value: choice.value, ...accountOf(choice) }))
+        },
+      },
       activate: async () => answer(),
+    }
+    if (isVoiceKind(kind)) {
+      const calls: Omit<IVoiceChannelKind, keyof IChannelKindBase> = {
+        answer: () => ({ contentType: 'text/plain', body: '' }),
+        decline: () => ({ contentType: 'text/plain', body: '' }),
+        connect: () => Promise.reject(new Error('Use call() of the harness')),
+      }
+      return { ...base, ...calls }
+    }
+    const messages: Omit<IChannelKind, keyof IChannelKindBase> = {
       receive: () => [],
       send: async (channel, to, message) => {
         answer()
         this.sent.push({ channelId: channel.id, to, message })
       },
     }
+    return { ...base, ...messages }
+  }
+}
+
+/** Notes what it is opened with, and never says nor hears anything. */
+function silentEngine(call: ITestCall): IRealtimeVoiceEngine {
+  return {
+    open: async (config) => {
+      call.session = config
+      return {
+        appendAudio: () => {},
+        submitToolResult: () => {},
+        createResponse: (instructions) => void (call.greeting = instructions),
+        cancelResponse: () => {},
+        sendUserText: () => {},
+        close: () => {},
+        onAudio: () => {},
+        onSpeechStarted: () => {},
+        onFunctionCall: () => {},
+        onClose: () => {},
+        onError: () => {},
+      }
+    },
   }
 }
 

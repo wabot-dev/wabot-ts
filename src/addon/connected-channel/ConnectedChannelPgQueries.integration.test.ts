@@ -81,6 +81,9 @@ describe('ConnectedChannelPgQueries', { skip: !url && 'DATABASE_URL is not set' 
       channel.id,
     )
     assert.equal(await repo.findOneByKindAndExternalId('kapso', channel.externalId), null)
+    const among = [channel.externalId, randomUUID()]
+    assert.deepEqual(ids(await repo.findByKindAndExternalIdIn('telegram', among)), [channel.id])
+    assert.deepEqual(await repo.findByKindAndExternalIdIn('telegram', []), [])
   })
 
   test('forgets why it failed when it works again', async () => {

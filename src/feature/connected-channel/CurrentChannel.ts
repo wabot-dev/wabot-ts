@@ -2,7 +2,7 @@ import { injectable } from '@/core/injection'
 import { ConnectedChannel } from './ConnectedChannel'
 
 /**
- * The connected channel that brought the message being handled. Inject it in a
+ * The connected channel that brought the message or the call being handled. Inject it in a
  * mindset, a tool or the controller to answer as that channel needs.
  */
 @injectable()
@@ -16,7 +16,7 @@ export class CurrentChannel {
     return current
   }
 
-  /** `undefined` when the message came by a channel fixed in the code (`@telegram`, `@cmd`). */
+  /** `undefined` when it came by a channel fixed in the code (`@telegram`, `@webVoice`). */
   get channel(): ConnectedChannel | undefined {
     return this.connected
   }
@@ -24,7 +24,7 @@ export class CurrentChannel {
   /** The channel, for what only makes sense with one. Throws without it. */
   require(): ConnectedChannel {
     if (!this.connected) {
-      throw new Error('This message did not come by a connected channel (@connectable)')
+      throw new Error('This did not come by a connected channel (@connectable)')
     }
     return this.connected
   }

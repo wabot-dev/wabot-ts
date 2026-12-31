@@ -96,6 +96,7 @@ interface IVoiceCallConnection {
   direction: 'inbound' | 'outbound'
   channelName: string
   metadata?: Record<string, string> // web calls: what the app put in the link
+  channelId?: string // the number that a user connected, with @connectable
 }
 ```
 
@@ -118,6 +119,8 @@ export class PhoneAssistantMindset implements IMindset {
 `call.connection` is the `IVoiceCallConnection` above; `call.require()` throws outside a call. On the phone, `from` is only as good as the caller ID: do not give private data because of it.
 
 ## Inbound — the `@twilioVoice` channel
+
+For **one account, the app's**. If each customer connects a number of their own Twilio account from a page of the app, use `@connectable({ channels: [twilioVoiceChannel()] })`: see "Phone numbers" in `wabot-connected-channels`.
 
 ```typescript
 @twilioVoice({

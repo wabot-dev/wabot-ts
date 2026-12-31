@@ -709,7 +709,7 @@ export class ProjectRunner {
     if (chatChannels.length > 0 || stopConnectedChannels) {
       shutdown.register({ name: 'chat-turns', phase: 'drain', run: () => drainChatControllers() })
     }
-    if (voiceChannels.length > 0) {
+    if (components.voiceControllers.length > 0) {
       shutdown.register({
         name: 'voice-calls',
         phase: 'drain',

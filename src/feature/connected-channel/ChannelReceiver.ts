@@ -15,11 +15,20 @@ import {
 import { IChatTurnTarget, runChatTurn } from '@/feature/chat-controller/runChatTurn'
 import { publicUrl } from '@/feature/http'
 import { ActiveChannels, CONNECTED_CHANNELS_ROUTE, POLLING } from './ActiveChannels'
+import { CallReceiver } from './CallReceiver'
 import { ConnectableMetadataStore, IConnectableMetadata } from './ConnectableMetadataStore'
 import { ConnectedChannel } from './ConnectedChannel'
 import { ConnectedChannelRepository } from './ConnectedChannelRepository'
 import { CurrentChannel } from './CurrentChannel'
-import { IActiveChannel, IChannelKind, IChannelRequest, IInboundMessage } from './IChannelKind'
+import {
+  IActiveChannel,
+  IChannelAnswer,
+  IChannelKind,
+  IChannelRequest,
+  IConnectableKind,
+  IInboundMessage,
+  isVoiceKind,
+} from './IChannelKind'
 
 const MAX_BODY = '4mb'
 
@@ -47,32 +56,36 @@ export class ChannelReceiver {
     private connectables: ConnectableMetadataStore,
     private active: ActiveChannels,
     private env: Env,
+    private calls: CallReceiver,
   ) {}
 
   /**
    * Where a channel activated now would receive: the app's public address, or
    * `polling` in development. Throws a 503 if there is no way.
    */
-  origin(kind: IChannelKind): string {
+  origin(kind: IConnectableKind): string {
     const url = publicUrl(this.env)
     if (url.startsWith('https://')) return url
-    if (kind.poll && !isProduction()) return POLLING
+    if (!isVoiceKind(kind) && kind.poll && !isProduction()) return POLLING
     throw new CustomError({
       httpCode: 503,
       code: 'PUBLIC_URL_MISSING',
-      message: `WABOT_PUBLIC_URL must be the app's public https address for ${kind.title} to deliver messages`,
+      message: `WABOT_PUBLIC_URL must be the app's public https address for ${kind.title} to reach it`,
       humanMessage: `The app cannot connect ${kind.title} channels yet: the admin must set WABOT_PUBLIC_URL to its public https address`,
     })
   }
 
   mount(app: Express): void {
+    this.calls.mount()
     app.post(
       `${CONNECTED_CHANNELS_ROUTE}/:kind/:key`,
       express.raw({ type: () => true, limit: MAX_BODY }),
       async (req: Request, res: Response) => {
         try {
-          await this.receive(String(req.params.kind), String(req.params.key), channelRequest(req))
-          res.sendStatus(200)
+          const { kind, key } = req.params
+          const answer = await this.receive(String(kind), String(key), channelRequest(req))
+          if (answer) res.type(answer.contentType).send(answer.body)
+          else res.sendStatus(200)
         } catch (error) {
           const { status, error: body } = clientError(error, isProduction())
           if (status >= 500) logger.error('A webhook of a connected channel failed:', error)
@@ -84,15 +97,20 @@ export class ChannelReceiver {
   }
 
   /** Handle a request to the webhook. It resolves as soon as the provider can be answered. */
-  async receive(kindName: string, key: string, request: IChannelRequest): Promise<void> {
-    if (this.stopped) {
-      // Not a 2xx, so the provider delivers it again, to the next version of the app.
-      throw new CustomError({ httpCode: 503, message: 'The app is shutting down' })
-    }
+  async receive(
+    kindName: string,
+    key: string,
+    request: IChannelRequest,
+  ): Promise<IChannelAnswer | void> {
     const channel = await this.repository.findOneByKey(key)
     const kind = channel && this.connectables.getKind(channel.to, channel.kind)
     if (!channel || !kind || kind.kind !== kindName) {
       throw new CustomError({ httpCode: 404, message: 'No channel is connected here' })
+    }
+    if (isVoiceKind(kind)) return this.calls.answer(channel, kind, request)
+    if (this.stopped) {
+      // Not a 2xx, so the provider delivers it again, to the next version of the app.
+      throw new CustomError({ httpCode: 503, message: 'The app is shutting down' })
     }
     if (channel.status === 'paused') return
     let opened: IActiveChannel
@@ -142,9 +160,10 @@ export class ChannelReceiver {
     })
   }
 
-  /** Take no more messages. Those already taken go on: see `drainChatControllers`. */
+  /** Take no more messages nor calls. Those already taken go on. */
   async stop(): Promise<void> {
     this.stopped = true
+    this.calls.stop()
     await Promise.all([...this.pollers.keys()].map((id) => this.stopPolling(id)))
   }
 

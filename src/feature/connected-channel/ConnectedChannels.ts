@@ -8,12 +8,20 @@ import { Secrets } from '@/core/secrets'
 import { modelInfo } from '@/core/validation'
 import { IChatConnection, IChatMessage } from '@/feature/chat-bot'
 import { buildModelSchema, IToolParameterSchema } from '@/feature/tool'
-import { ActiveChannels, POLLING, reasonOf, userFields, WEBHOOK_SECRET } from './ActiveChannels'
+import {
+  ActiveChannels,
+  CONNECTED_CHANNELS_ROUTE,
+  POLLING,
+  reasonOf,
+  REPLACED,
+  userFields,
+  WEBHOOK_SECRET,
+} from './ActiveChannels'
 import { ChannelReceiver } from './ChannelReceiver'
 import { ConnectableMetadataStore } from './ConnectableMetadataStore'
 import { ConnectedChannel } from './ConnectedChannel'
 import { ConnectedChannelRepository } from './ConnectedChannelRepository'
-import { ChannelRejectedError, IChannelAccount, IChannelKind } from './IChannelKind'
+import { ChannelRejectedError, IChannelUse, IConnectableKind, isVoiceKind } from './IChannelKind'
 
 /** A kind of channel to offer to a user. */
 export interface IChannelOption {
@@ -24,6 +32,18 @@ export interface IChannelOption {
     properties: Record<string, IToolParameterSchema>
     required: string[]
   }
+  /** The field to choose from a list, which `choices` gives once the others are known. */
+  choose?: string
+}
+
+/** A value for the field `choose`: a number of the account. */
+export interface IChannelChoice {
+  value: string
+  label: string
+  /** It is already a connected channel, so it cannot be connected again. */
+  connected: boolean
+  /** What answers there today: connecting it needs `replaceCurrent`. */
+  inUse?: string
 }
 
 export interface IConnectChannelReq {
@@ -35,6 +55,8 @@ export interface IConnectChannelReq {
   config: object
   /** Links to the app's own data. Find the channels by it with `ConnectedChannelRepository`. */
   metadata?: Record<string, string>
+  /** Connect it even if it already serves something else, which comes back when it is removed. */
+  replaceCurrent?: boolean
 }
 
 const logger = new Logger('wabot:connected-channels')
@@ -65,7 +87,38 @@ export class ConnectedChannels {
       kind: kind.kind,
       title: kind.title,
       schema: schemaOf(kind),
+      ...(kind.choices && { choose: kind.choices.field }),
     }))
+  }
+
+  /**
+   * What the field `choose` of a kind can be, for the credentials given: the
+   * numbers of an account. Nothing is stored.
+   */
+  async choices(to: string, kindName: string, config: object): Promise<IChannelChoice[]> {
+    const kind = this.offered(to, kindName)
+    const { choices } = kind
+    if (!choices) {
+      throw new CustomError({
+        httpCode: 400,
+        code: 'CHANNEL_WITHOUT_CHOICES',
+        message: `${kind.title} has nothing to choose from`,
+      })
+    }
+    this.secrets.assertReady()
+    const origin = this.receiver.origin(kind)
+    this.refuseFixed(kind, config)
+    const given = this.active.validate(kind, config, choices.field)
+    const found = await this.ask(kind, () => choices.list(given))
+    const stored = await this.repository.findByKindAndExternalIdIn(
+      kind.kind,
+      found.map(({ externalId }) => externalId),
+    )
+    const connected = new Set(stored.map(({ externalId }) => externalId))
+    return found.map(({ value, label, externalId, inUse }) => {
+      const by = elsewhere(inUse, origin)?.by
+      return { value, label, connected: connected.has(externalId), ...(by && { inUse: by }) }
+    })
   }
 
   /**
@@ -73,17 +126,20 @@ export class ConnectedChannels {
    * receiving its messages.
    *
    * Throws when it is not stored: the configuration is not valid (400), the
-   * provider refuses it (422), or that bot or number is already connected (409).
+   * provider refuses it (422), or that bot or number is already connected or
+   * serves something else (409).
    * When it is stored but the provider could not be set up, it comes back as
    * `failing`, with the reason in `lastError`: `resume` tries again.
    */
   async connect(req: IConnectChannelReq): Promise<ConnectedChannel> {
     const kind = this.offered(req.to, req.kind)
     this.secrets.assertReady()
-    this.receiver.origin(kind)
+    const origin = this.receiver.origin(kind)
     this.refuseFixed(kind, req.config)
     const config = this.active.validate(kind, req.config)
-    const { externalId, label } = await this.verify(kind, config)
+    const account = await this.ask(kind, () => kind.verify(config))
+    const { externalId, label } = account
+    const inUse = elsewhere(account.inUse, origin)
 
     const key = randomBytes(24).toString('base64url')
     const channel = new ConnectedChannel({
@@ -95,7 +151,10 @@ export class ConnectedChannels {
       label,
       ...this.active.seal(kind, key, config),
       webhookSecret: this.active.sealValue(key, WEBHOOK_SECRET, newWebhookSecret()),
-      // Until it is set up, in case the app stops in between.
+      replaced: inUse && this.active.sealValue(key, REPLACED, JSON.stringify(inUse.restore)),
+      // Until it is set up, in case the app stops in between. With the address,
+      // so that removing it also undoes what was set up of it.
+      receivesAt: origin === POLLING ? undefined : origin,
       status: 'failing',
       lastError: 'It was not set up',
       failingSince: Date.now(),
@@ -107,6 +166,15 @@ export class ConnectedChannels {
           httpCode: 409,
           code: 'CHANNEL_ALREADY_CONNECTED',
           message: `The ${kind.title} channel ${label} is already connected`,
+        })
+      }
+      if (inUse && !req.replaceCurrent) {
+        throw new CustomError({
+          httpCode: 409,
+          code: 'CHANNEL_IN_USE',
+          message: `${label} already answers with ${inUse.by}: confirm to replace it (replaceCurrent)`,
+          humanMessage: `${label} already answers with ${inUse.by}. Connecting it here replaces that.`,
+          info: { inUse: inUse.by },
         })
       }
       await this.repository.create(channel)
@@ -129,7 +197,7 @@ export class ConnectedChannels {
       ...this.active.given(channel),
       ...Object.fromEntries(given),
     })
-    const { externalId, label } = await this.verify(kind, config)
+    const { externalId, label } = await this.ask(kind, () => kind.verify(config))
     if (externalId !== channel.externalId) {
       throw new CustomError({
         httpCode: 409,
@@ -171,7 +239,7 @@ export class ConnectedChannels {
     await this.receiver.stopPolling(id)
     if (kind?.deactivate && channel.receivesAt && channel.receivesAt !== POLLING) {
       try {
-        await kind.deactivate(this.active.open(channel, kind))
+        await kind.deactivate(this.active.open(channel, kind), this.active.replaced(channel))
       } catch (error) {
         // Often why it is being removed: its token no longer works.
         logger.warn(`Could not tell the provider that the channel ${id} is removed:`, error)
@@ -193,10 +261,18 @@ export class ConnectedChannels {
         message: `The channel ${channel.name} is paused`,
       })
     }
-    await this.active.send(channel, this.offered(channel.to, channel.kind), connection, message)
+    const kind = this.offered(channel.to, channel.kind)
+    if (isVoiceKind(kind)) {
+      throw new CustomError({
+        httpCode: 400,
+        code: 'CHANNEL_WITHOUT_MESSAGES',
+        message: `The channel ${channel.name} is for calls: it cannot be written to`,
+      })
+    }
+    await this.active.send(channel, kind, connection, message)
   }
 
-  private offered(to: string, name: string): IChannelKind {
+  private offered(to: string, name: string): IConnectableKind {
     const kind = this.connectables.getKind(to, name)
     if (!kind) {
       throw new CustomError({
@@ -208,7 +284,7 @@ export class ConnectedChannels {
     return kind
   }
 
-  private refuseFixed(kind: IChannelKind, given: object): void {
+  private refuseFixed(kind: IConnectableKind, given: object): void {
     const sent = Object.keys(kind.fixed ?? {}).filter((name) => name in given)
     if (sent.length === 0) return
     throw new CustomError({
@@ -218,9 +294,10 @@ export class ConnectedChannels {
     })
   }
 
-  private async verify(kind: IChannelKind, config: object): Promise<IChannelAccount> {
+  /** Ask the provider something about the credentials, before storing them. */
+  private async ask<T>(kind: IConnectableKind, question: () => Promise<T>): Promise<T> {
     try {
-      return await kind.verify(config)
+      return await question()
     } catch (error) {
       if (error instanceof ChannelRejectedError) throw error
       throw new CustomError({
@@ -233,7 +310,10 @@ export class ConnectedChannels {
     }
   }
 
-  private async activate(channel: ConnectedChannel, kind: IChannelKind): Promise<ConnectedChannel> {
+  private async activate(
+    channel: ConnectedChannel,
+    kind: IConnectableKind,
+  ): Promise<ConnectedChannel> {
     const { id } = channel
     const origin = this.receiver.origin(kind)
     await this.receiver.stopPolling(id)
@@ -245,7 +325,7 @@ export class ConnectedChannels {
       return this.active.update(id, (stored) => stored.markFailing(reasonOf(error)))
     }
     const updated = await this.active.update(id, (stored) => stored.markActive(origin))
-    if (origin === POLLING) await this.receiver.startPolling(updated, kind)
+    if (origin === POLLING && !isVoiceKind(kind)) await this.receiver.startPolling(updated, kind)
     return updated
   }
 }
@@ -254,7 +334,12 @@ function newWebhookSecret(): string {
   return randomBytes(32).toString('base64url')
 }
 
-function schemaOf(kind: IChannelKind): IChannelOption['schema'] {
+/** Unless it is an address of this app: what is left of a channel that was removed. */
+function elsewhere(inUse: IChannelUse | undefined, origin: string): IChannelUse | undefined {
+  return inUse?.by.startsWith(`${origin}${CONNECTED_CHANNELS_ROUTE}/`) ? undefined : inUse
+}
+
+function schemaOf(kind: IConnectableKind): IChannelOption['schema'] {
   const { properties, required } = buildModelSchema(modelInfo(kind.config), {
     descriptionStore: container.resolve(DescriptionMetadataStore),
   })

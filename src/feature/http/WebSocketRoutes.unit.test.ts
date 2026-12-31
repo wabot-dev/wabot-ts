@@ -56,6 +56,17 @@ test.describe('WebSocketRoutes', () => {
     b.terminate()
   })
 
+  test('gives what is right under a path to it, unless it has its own', async () => {
+    const urls: string[] = []
+    const stop = routes.add('/calls/', { maxPayload: 100 }, (_ws, req) => urls.push(req.url!))
+    const sockets = [await open('/calls/1?x=/2'), await open('/calls/2')]
+    assert.deepEqual(urls, ['/calls/1?x=/2', '/calls/2'])
+    for (const target of ['/calls', '/calls/1/2']) assert.match(await raw(target), /404/, target)
+    stop()
+    assert.match(await raw('/calls/1'), /404/)
+    for (const ws of sockets) ws.terminate()
+  })
+
   test('survives targets that are no URL, and closes what nobody serves', async () => {
     for (const target of ['//', '/%', 'http://[', '/other']) {
       assert.match(await raw(target), /404/, target)

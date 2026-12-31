@@ -7,7 +7,12 @@ import { modelInfo, validateModel } from '@/core/validation'
 import { IChatConnection, IChatMessage } from '@/feature/chat-bot'
 import { ConnectedChannel, IConnectedChannelData } from './ConnectedChannel'
 import { ConnectedChannelRepository } from './ConnectedChannelRepository'
-import { ChannelRejectedError, IActiveChannel, IChannelKind } from './IChannelKind'
+import {
+  ChannelRejectedError,
+  IActiveChannel,
+  IChannelKind,
+  IConnectableKind,
+} from './IChannelKind'
 
 /** `receivesAt` of the channels that receive without a webhook, in development. */
 export const POLLING = 'polling'
@@ -30,9 +35,17 @@ export class ActiveChannels {
     private locker: Locker,
   ) {}
 
-  /** What a user gives, checked and completed with what the app sets. Throws a 400. */
-  validate(kind: IChannelKind, given: object): object {
-    const { value, error } = validateModel({ ...given, ...kind.fixed }, modelInfo(kind.config))
+  /**
+   * What a user gives, checked and completed with what the app sets. Throws a
+   * 400. `without` is a field that is not known yet.
+   */
+  validate(kind: IConnectableKind, given: object, without?: string): object {
+    const info = modelInfo(kind.config)
+    const properties = Object.entries(info.properties).filter(([name]) => name !== without)
+    const { value, error } = validateModel(
+      { ...given, ...kind.fixed },
+      { ...info, properties: Object.fromEntries(properties) },
+    )
     if (error) {
       const fields = Object.keys(error.properties).join(', ')
       throw new CustomError({
@@ -47,7 +60,7 @@ export class ActiveChannels {
 
   /** What to store of a validated configuration: without what the app sets, and the secrets sealed. */
   seal(
-    kind: IChannelKind,
+    kind: IConnectableKind,
     key: string,
     config: object,
   ): Pick<IConnectedChannelData, 'config' | 'secrets'> {
@@ -82,6 +95,13 @@ export class ActiveChannels {
     return given
   }
 
+  /** What the channel took the place of, as its kind described it. */
+  replaced(channel: ConnectedChannel): object | undefined {
+    const { replaced } = channel.sealed()
+    const opened = replaced && this.openOrWarn(channel, REPLACED, replaced)
+    return opened ? JSON.parse(opened.reveal()) : undefined
+  }
+
   /** `undefined` if it does not open. */
   webhookSecret(channel: ConnectedChannel): Secret | undefined {
     return this.openOrWarn(channel, WEBHOOK_SECRET, channel.sealed().webhookSecret)
@@ -98,7 +118,7 @@ export class ActiveChannels {
   }
 
   /** The channel as its kind takes it. Throws a `ChannelNotOpenedError` if it cannot be used. */
-  open(channel: ConnectedChannel, kind: IChannelKind): IActiveChannel {
+  open(channel: ConnectedChannel, kind: IConnectableKind): IActiveChannel {
     const { key, receivesAt } = channel
     const secret = this.webhookSecret(channel)
     if (!secret) throw new ChannelNotOpenedError()
@@ -135,11 +155,15 @@ export class ActiveChannels {
       await this.noteFailure(channel.id, error)
       throw error
     }
-    if (channel.status === 'failing') {
-      await this.update(channel.id, (stored) => {
-        if (stored.status === 'failing') stored.markActive()
-      }).catch((error) => logger.error(`Could not update the channel ${channel.id}:`, error))
-    }
+    await this.noteWorking(channel)
+  }
+
+  /** The provider and the channel understand each other: it is not failing any more. Never rejects. */
+  async noteWorking(channel: ConnectedChannel): Promise<void> {
+    if (channel.status !== 'failing') return
+    await this.update(channel.id, (stored) => {
+      if (stored.status === 'failing') stored.markActive()
+    }).catch((error) => logger.error(`Could not update the channel ${channel.id}:`, error))
   }
 
   /**
@@ -182,9 +206,11 @@ export class ChannelNotOpenedError extends CustomError {
 
 /** The name the webhook's secret is sealed with: no field can be called like this. */
 export const WEBHOOK_SECRET = '$webhook'
+/** The same, for what it took the place of. */
+export const REPLACED = '$replaced'
 
 /** The fields of a kind that users give. */
-export function userFields(kind: IChannelKind): string[] {
+export function userFields(kind: IConnectableKind): string[] {
   const fixed = kind.fixed ?? {}
   return Object.keys(modelInfo(kind.config).properties).filter((name) => !(name in fixed))
 }

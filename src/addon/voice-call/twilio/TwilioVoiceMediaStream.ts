@@ -3,7 +3,8 @@ import { IVoiceMediaStream, VoiceAudioFormat } from '@/feature/voice-call'
 /** Minimal socket surface so this adapter can be unit-tested without `ws`. */
 export interface ITwilioMediaSocket {
   send(data: string): void
-  close(): void
+  /** `reason` is the one given to `hangup`; none if it is the caller who left. */
+  close(reason?: string): void
 }
 
 export interface ITwilioStreamStart {
@@ -87,8 +88,8 @@ export class TwilioVoiceMediaStream implements IVoiceMediaStream {
     this.outstandingMarks = 0
     this.socket.send(JSON.stringify({ event: 'clear', streamSid: this.streamSid }))
   }
-  hangup() {
-    this.close()
+  hangup(reason?: string) {
+    this.close(reason)
   }
 
   /**
@@ -172,11 +173,11 @@ export class TwilioVoiceMediaStream implements IVoiceMediaStream {
     this.close()
   }
 
-  private close() {
+  private close(reason?: string) {
     if (this.closed) return
     this.closed = true
     try {
-      this.socket.close()
+      this.socket.close(reason)
     } catch {
       // ignore
     }

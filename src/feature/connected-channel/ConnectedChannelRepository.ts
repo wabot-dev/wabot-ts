@@ -19,6 +19,11 @@ export class ConnectedChannelRepository extends CrudRepository<
     externalId: string,
   ) => Promise<ConnectedChannel | null>
 
+  @query() declare findByKindAndExternalIdIn: (
+    kind: string,
+    externalIds: string[],
+  ) => Promise<ConnectedChannel[]>
+
   @query() declare findByReceivesAt: (receivesAt: string) => Promise<ConnectedChannel[]>
 
   @queryExtension() declare findByMetadata: (

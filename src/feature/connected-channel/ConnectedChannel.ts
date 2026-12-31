@@ -21,6 +21,8 @@ export interface IConnectedChannelData extends IEntityData {
   secrets: Record<string, string>
   /** Sealed. */
   webhookSecret: string
+  /** What the number did before, to leave it so when the channel is removed. Sealed. */
+  replaced?: string
   status: ConnectedChannelStatus
   /** The app's address it was activated with, or `polling`. */
   receivesAt?: string
@@ -102,8 +104,9 @@ export class ConnectedChannel extends Entity<IConnectedChannelData> {
   }
 
   /** @internal */
-  sealed(): Pick<IConnectedChannelData, 'secrets' | 'webhookSecret'> {
-    return { secrets: this.data.secrets, webhookSecret: this.data.webhookSecret }
+  sealed(): Pick<IConnectedChannelData, 'secrets' | 'webhookSecret' | 'replaced'> {
+    const { secrets, webhookSecret, replaced } = this.data
+    return { secrets, webhookSecret, replaced }
   }
 
   /** @internal */

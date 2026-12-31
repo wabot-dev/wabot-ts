@@ -22,16 +22,24 @@ import {
   drainChatControllers,
   type IReceivedMessage,
 } from '@/feature/chat-controller'
+import { WebSocketRoutes } from '@/feature/http'
 import { TestChatRepository, useMemoryRepositories, waitUntil } from '@/testing'
 import { connectable } from './@connectable'
 import { ActiveChannels } from './ActiveChannels'
+import { CallReceiver } from './CallReceiver'
 import { ChannelReceiver } from './ChannelReceiver'
 import { ConnectableMetadataStore } from './ConnectableMetadataStore'
 import { ConnectedChannel } from './ConnectedChannel'
 import { ConnectedChannelRepository } from './ConnectedChannelRepository'
 import { ConnectedChannels } from './ConnectedChannels'
 import { CurrentChannel } from './CurrentChannel'
-import { ChannelRejectedError, IActiveChannel, IChannelKind, IInboundMessage } from './IChannelKind'
+import {
+  ChannelRejectedError,
+  IActiveChannel,
+  IChannelKind,
+  IInboundMessage,
+  IVoiceChannelKind,
+} from './IChannelKind'
 
 useMemoryRepositories()
 
@@ -150,7 +158,9 @@ function app(variables: Record<string, string> = {}) {
   const secrets = new Secrets(env)
   const locker = new InMemoryLocker()
   const active = new ActiveChannels(repository, secrets, locker)
-  const receiver = new ChannelReceiver(repository, connectables, active, env)
+  const routes = container.resolve(WebSocketRoutes)
+  const calls = new CallReceiver(repository, connectables, active, routes)
+  const receiver = new ChannelReceiver(repository, connectables, active, env, calls)
   return {
     receiver,
     channels: new ConnectedChannels(repository, connectables, active, receiver, secrets, locker),
@@ -578,6 +588,30 @@ test.describe('@connectable', () => {
       }
       return Other
     }, /'pigeon' is twice/)
+  })
+
+  test('refuses calls that would not work', () => {
+    const phone: IVoiceChannelKind = {
+      kind: 'owl-phone',
+      title: 'Owl phone',
+      config: PigeonConfig,
+      verify: async () => ({ externalId: '1', label: 'Owl' }),
+      answer: () => ({ contentType: 'text/plain', body: '' }),
+      decline: () => ({ contentType: 'text/plain', body: '' }),
+      connect: () => Promise.reject(new Error('no')),
+    }
+    const declare = (config: object) => () => {
+      class Other {
+        @connectable({ name: 'calls', channels: [phone], ...config })
+        async onCall() {}
+      }
+      return Other
+    }
+    const unavailable = { text: 'Later', language: 'spanish' }
+    assert.throws(declare({ channels: [phone, post.kind()] }), /need a method each/)
+    assert.throws(declare({ maxSeconds: 0 }), /maxSeconds must be more than 0/)
+    assert.throws(declare({ unavailable }), /'spanish' is no language with its region/)
+    assert.doesNotThrow(declare({ unavailable: { text: 'Later', language: 'es-419' } }))
   })
 
   test('refuses a secret inside another field, which could not be sealed', () => {

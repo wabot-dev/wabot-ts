@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { twilioVoiceChannel } from '@/addon/voice-call/twilio'
 import { kapsoChannel } from '@/addon/chat-controller/whatsapp/kapso'
 import { telegramChannel } from '@/addon/chat-controller/telegram'
 import { description } from '@/core/description'
@@ -10,6 +11,7 @@ import { chatController, type IReceivedMessage } from '@/feature/chat-controller
 import { connectable, CurrentChannel } from '@/feature/connected-channel'
 import { type IMindset, type IMindsetDescription, mindset } from '@/feature/mindset'
 import { tools } from '@/feature/tool'
+import { type IVoiceCall, VoiceBot, voiceBot, voiceController } from '@/feature/voice-call'
 import { createConnectedChannelsHarness } from './connectedChannelsHarness'
 
 @injectable()
@@ -37,7 +39,7 @@ class DeskMindset implements IMindset {
     }
   }
   async models() {
-    return { llm: [{ model: 'mock-model' }] }
+    return { llm: [{ model: 'mock-model' }], realtime: [{ model: 'mock-voice', keyId: 'k1' }] }
   }
 }
 
@@ -122,5 +124,60 @@ test.describe('ConnectedChannelsHarness', () => {
     const channel = await connect('paused')
     await harness.channels.pause(channel.id)
     assert.deepEqual((await harness.receive(channel, 'hello')).replies, [])
+  })
+})
+
+@voiceController()
+class LineController {
+  constructor(@voiceBot(DeskMindset) private bot: VoiceBot) {}
+
+  @connectable({ name: 'line', channels: [twilioVoiceChannel()] })
+  async onCall(call: IVoiceCall) {
+    if (call.connection.from === '+1666') throw new Error('not you')
+    await this.bot.answer(call, { greeting: 'Say hello' })
+  }
+}
+
+test.describe('ConnectedChannelsHarness, with calls', () => {
+  const account = { accountSid: `AC${'0'.repeat(32)}`, authToken: 'any' }
+  const line = (number: string, replaceCurrent = false) => ({
+    to: 'line',
+    kind: 'twilio',
+    name: 'Reception',
+    config: { ...account, number },
+    metadata: { desk: 'north' },
+    replaceCurrent,
+  })
+
+  test('offers numbers, and asks before replacing what one does', async () => {
+    const harness = createConnectedChannelsHarness({ controller: LineController })
+    const { channels } = harness
+    harness.offer([
+      { value: '+15550000001' },
+      { value: '+15550000002', label: 'Shop', inUse: 'the shop' },
+    ])
+    await channels.connect(line('+15550000001'))
+    assert.deepEqual(await channels.choices('line', 'twilio', account), [
+      { value: '+15550000001', label: '+15550000001', connected: true },
+      { value: '+15550000002', label: 'Shop', connected: false, inUse: 'the shop' },
+    ])
+    await assert.rejects(channels.connect(line('+15550000001')), /already connected/)
+    await assert.rejects(channels.connect(line('+15550000002')), /answers with the shop/)
+    assert.equal((await channels.connect(line('+15550000002', true))).status, 'active')
+  })
+
+  test('call says what the model is opened with', async () => {
+    const harness = createConnectedChannelsHarness({ controller: LineController })
+    const channel = await harness.channels.connect(line('+15550000003'))
+    const call = await harness.call(channel, { from: '+573001112233' })
+    assert.deepEqual([call?.session?.model, call?.session?.keyId], ['mock-voice', 'k1'])
+    assert.match(call!.session!.instructions, /Reception/)
+    assert.ok(call!.session!.tools.some(({ name }) => name === 'whichDesk'))
+    assert.equal(call?.greeting, 'Say hello')
+    await assert.rejects(harness.call(channel, { from: '+1666' }), /not you/)
+    await assert.rejects(harness.receive(channel, 'hello'), /is for calls: use call\(\)/)
+
+    await harness.channels.pause(channel.id)
+    assert.equal(await harness.call(channel), undefined)
   })
 })

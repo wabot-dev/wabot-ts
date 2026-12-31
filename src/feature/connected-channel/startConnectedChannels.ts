@@ -3,28 +3,35 @@ import { Logger } from '@/core/logger'
 import { Secrets } from '@/core/secrets'
 import { ControllerMetadataStore } from '@/feature/chat-controller'
 import { ExpressProvider } from '@/feature/express'
+import { VoiceControllerMetadataStore } from '@/feature/voice-call'
 import { POLLING } from './ActiveChannels'
 import { ChannelReceiver } from './ChannelReceiver'
 import { ConnectableMetadataStore } from './ConnectableMetadataStore'
 import { ConnectedChannelRepository } from './ConnectedChannelRepository'
+import { IConnectableKind, isVoiceKind } from './IChannelKind'
 
 const logger = new Logger('wabot:connected-channels')
 
 /**
- * Start receiving the messages of the channels that users connected. Returns
+ * Start receiving the messages and calls of the channels that users connected. Returns
  * how to stop, or `null` if the app has no `@connectable`. `run()` calls it.
  */
 export function startConnectedChannels(): (() => Promise<void>) | null {
   const connectables = container.resolve(ConnectableMetadataStore).getAll()
   if (connectables.length === 0) return null
 
-  const controllers = container.resolve(ControllerMetadataStore)
-  for (const { name, controllerConstructor } of connectables) {
-    if (!controllers.getChatControllerMetadata(controllerConstructor)) {
-      throw new Error(
-        `@connectable({ name: '${name}' }) is in ${controllerConstructor.name}, which has no @chatController()`,
-      )
-    }
+  const chat = container.resolve(ControllerMetadataStore)
+  const voice = container.resolve(VoiceControllerMetadataStore)
+  for (const { name, channels, controllerConstructor } of connectables) {
+    const calls = channels.some(isVoiceKind)
+    const metadata = calls
+      ? voice.getVoiceControllerMetadata(controllerConstructor)
+      : chat.getChatControllerMetadata(controllerConstructor)
+    if (metadata) continue
+    throw new Error(
+      `@connectable({ name: '${name}' }) is in ${controllerConstructor.name}, which has no ` +
+        (calls ? '@voiceController()' : '@chatController()'),
+    )
   }
   if (!container.resolve(Secrets).ready) {
     logger.warn(
@@ -73,14 +80,14 @@ async function resumeStored(receiver: ChannelReceiver): Promise<void> {
 
   for (const channel of await repository.findByReceivesAt(POLLING)) {
     const kind = connectables.getKind(channel.to, channel.kind)
-    if (!kind?.poll) continue
+    if (!kind || isVoiceKind(kind) || !kind.poll) continue
     await receiver.startPolling(channel, kind).catch((error) => {
       logger.error(`Could not start the channel ${channel.id}:`, error)
     })
   }
 }
 
-function originOf(receiver: ChannelReceiver, kind: Parameters<ChannelReceiver['origin']>[0]) {
+function originOf(receiver: ChannelReceiver, kind: IConnectableKind) {
   try {
     return receiver.origin(kind)
   } catch {

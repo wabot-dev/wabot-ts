@@ -1,6 +1,6 @@
 # Agente de voz que maneja un administrador — Diseño
 
-> Estado: **aprobado el 2026-12-31. Fase A construida** en `feat/provider-keys`; B, C y D sin empezar.
+> Estado: **aprobado el 2026-12-31. Fases A y B construidas** en `feat/provider-keys`, sin probar con cuentas reales; C y D sin empezar.
 > Se apoya en `connected-channels.md` (canales que conecta el usuario) y en la voz por web.
 > "Probado" es lo que se comprobó ejecutando el framework construido, con proveedores simulados.
 
@@ -122,7 +122,10 @@ export class PhoneController {
     name: 'phone',
     channels: [twilioVoiceChannel()],
     maxSeconds: 600,
-    unavailable: 'En este momento no podemos atender. Llame más tarde.',
+    unavailable: {
+      text: 'En este momento no podemos atender. Llame más tarde.',
+      language: 'es-MX',
+    },
   })
   async onCall(call: IVoiceCall) {
     await this.bot.answer(call)
@@ -229,9 +232,17 @@ TwiML y el audio entra por WebSocket.
   trunk de Twilio), `connect` responde 409 y dice cuál. Hay que confirmar con `replaceCurrent: true`.
   Lo anterior se guarda y **se restaura al quitar el canal**. Twilio ignora la URL del número si tiene
   aplicación o trunk, así que también hay que quitarlos.
-- **La firma se comprueba siempre**, con el token de ese canal. No se puede apagar.
-- **Sin versión publicada, o con la llave fallando,** quien llama oye el texto de `unavailable`. Sin
-  ese texto, Twilio usa la URL de respaldo del número.
+- **Quitar la aplicación de un número no está documentado por Twilio** (sí lo de un trunk). Por eso al
+  conectar se lee el número después de cambiarlo: si Twilio lo sigue mandando a otro lado, el canal
+  queda `failing` y dice qué quitar en la consola.
+- **La firma se comprueba siempre**, con el token de ese canal. No se puede apagar. Si no coincide, el
+  canal queda `failing` y lo dice: casi siempre es que cambiaron el token en Twilio. Vuelve a `active`
+  con la siguiente llamada bien firmada.
+- **Si nadie puede contestar, quien llama oye `unavailable`**: canal en pausa o fallando, sin versión
+  publicada, o la llave de OpenAI no sirve. En este último caso la llamada ya está contestada, y se le
+  pide a Twilio que la cambie por ese texto. Sin texto, un número en pausa suena ocupado (Twilio no lo
+  cobra) y un fallo pasa a la URL de respaldo del número.
+- **`unavailable` lleva el idioma**, porque lo lee una voz de Twilio, que por defecto es la de la cuenta.
 - **`maxSeconds`** cuelga las llamadas largas (600 por defecto): cada minuto lo paga el administrador.
 - **En desarrollo** Twilio exige una dirección pública (`WABOT_PUBLIC_URL`, por ejemplo con un túnel).
   Sin ella se trabaja con la llamada desde la página.
@@ -313,11 +324,12 @@ apagada o en una comprobación dentro de ella, no en una frase del prompt.
 | Fase | Contenido                                                                                                                               |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | A ✅ | Unir las ramas de voz, canales y herramientas. Llaves de proveedores: `keyId`, `openaiKey()`, `anthropicKey()`, skill `wabot-user-keys` |
-| B    | `twilioVoiceChannel()`, `choices()`, `behaviorId` en los canales                                                                        |
-| C    | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`                                                                        |
+| B ✅ | `twilioVoiceChannel()`, `choices()`, `replaceCurrent`, `maxSeconds`, `unavailable`                                                      |
+| C    | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`, y `behaviorId` en los canales                                         |
 | D    | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio                                   |
 
-Con A y B el administrador ya tiene su agente contestando; C agrega el control. Las herramientas HTTP
+Con A y B el administrador ya tiene su agente contestando; C agrega el control. `behaviorId` pasó de B a C: antes no
+hay a qué apuntar ni cómo comprobarlo, y mientras tanto el vínculo va en `metadata`. Las herramientas HTTP
 y los servidores MCP que conecta el usuario (fase 3b de `connected-channels.md`) van después.
 
 **Fuera de esta entrega:** transcripción de las llamadas reales, y convertir una que salió mal en un

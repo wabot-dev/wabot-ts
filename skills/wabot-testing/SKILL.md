@@ -99,6 +99,18 @@ harness.repository // ConnectedChannelRepository
 harness.refuse('Revoked') // the provider refuses the next request
 ```
 
+With a `@voiceController`, `call` runs its method and says what the model would be opened with. No model runs:
+
+```typescript
+harness.offer([{ value: '+15550000001' }, { value: '+15550000002', inUse: 'https://old.example' }])
+await harness.channels.choices('phone', 'twilio', { accountSid, authToken: 'any' }) // those two
+const call = await harness.call(channel, { from: '+573001112233' })
+call.session // { model, keyId, instructions, tools, voice }
+call.greeting
+```
+
+`accountSid` must look like one: `AC` and 32 hexadecimal characters.
+
 To test the app's own code that connects channels, give it the harness's service: `register: [[ConnectedChannels, harness.channels]]`.
 
 ## Keys that users bring — `ProviderKeysHarness`

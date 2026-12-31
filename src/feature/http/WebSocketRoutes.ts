@@ -28,7 +28,11 @@ export class WebSocketRoutes {
 
   constructor(private httpServerProvider: HttpServerProvider) {}
 
-  /** Serve a path. Throws if it is taken. Returns how to stop taking connections on it. */
+  /**
+   * Serve a path, or with a `/` at the end what is right under it (`/calls/`
+   * takes `/calls/1`). Throws if it is taken. Returns how to stop taking
+   * connections on it.
+   */
   add(
     path: string,
     options: IWebSocketRouteOptions,
@@ -54,7 +58,8 @@ export class WebSocketRoutes {
 
   private upgrade(httpServer: Server, req: IncomingMessage, socket: Duplex, head: Buffer): void {
     // Not `new URL()`: it throws on a target like `//`, and nothing catches it here.
-    const route = this.routes.get((req.url ?? '').split('?')[0])
+    const path = (req.url ?? '').split('?')[0]
+    const route = this.routes.get(path) ?? this.routes.get(path.slice(0, path.lastIndexOf('/') + 1))
     if (route) {
       route.server.handleUpgrade(req, socket, head, (ws) => route.onConnection(ws, req))
     } else if (httpServer.listenerCount('upgrade') === 1) {

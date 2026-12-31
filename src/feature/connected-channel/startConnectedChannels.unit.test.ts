@@ -10,7 +10,8 @@ import { connectable } from './@connectable'
 import { ConnectedChannel } from './ConnectedChannel'
 import { ConnectedChannelRepository } from './ConnectedChannelRepository'
 import { ChannelReceiver } from './ChannelReceiver'
-import { IChannelKind } from './IChannelKind'
+import { ConnectableMetadataStore } from './ConnectableMetadataStore'
+import { IChannelKind, IVoiceChannelKind } from './IChannelKind'
 import { startConnectedChannels } from './startConnectedChannels'
 
 useMemoryRepositories()
@@ -87,4 +88,19 @@ test('refuses a @connectable in a class that is no controller', () => {
   }
   assert.ok(Loose)
   assert.throws(() => startConnectedChannels(), /Loose, which has no @chatController\(\)/)
+})
+
+test('asks a @voiceController for the calls', () => {
+  const store = container.resolve(ConnectableMetadataStore)
+  const phone = { ...kind, answer: () => {}, decline: () => {}, connect: () => {} }
+  const others = store.getAll()
+  @chatController()
+  class Wrong {
+    @connectable({ name: 'wrong', channels: [phone as unknown as IVoiceChannelKind] })
+    async onCall() {}
+  }
+  const [wrong] = store.getAll().slice(others.length)
+  assert.equal(wrong.controllerConstructor, Wrong)
+  store.getAll = () => [wrong]
+  assert.throws(() => startConnectedChannels(), /Wrong, which has no @voiceController\(\)/)
 })

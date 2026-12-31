@@ -1,5 +1,4 @@
 import express from 'express'
-import type { WebSocket } from 'ws'
 import { isProduction } from '@/core/error/clientError'
 import { injectable } from '@/core/injection'
 import { Logger } from '@/core/logger'
@@ -9,21 +8,19 @@ import {
   IIncomingVoiceCall,
   IVoiceCallConnection,
   IVoiceChannel,
+  IVoiceSocket,
   OutboundCallIntents,
+  VoiceSocket,
 } from '@/feature/voice-call'
 import { TwilioAccountRegistry } from './TwilioAccountRegistry'
 import { TwilioVoiceConfig } from './TwilioVoiceConfig'
-import { ITwilioStreamStart, TwilioVoiceMediaStream } from './TwilioVoiceMediaStream'
+import { ITwilioStreamStart } from './TwilioVoiceMediaStream'
+import { MAX_TWILIO_MESSAGE, openTwilioStream } from './openTwilioStream'
 import { isValidTwilioSignature } from './twilioSignature'
 import { createStreamTicket, isValidStreamTicket } from './twilioStreamTicket'
 import { connectStreamTwiml } from './twiml'
 import { twilioVoiceChannelName } from './twilioVoiceChannelName'
 
-/** Twilio sends some 20 ms of audio in each message. */
-const MAX_MEDIA_MESSAGE = 64 * 1024
-/** How long a stream may stay without saying which call it is. */
-const START_TIMEOUT_MS = 10_000
-const CLOSE_TIMEOUT_MS = 1000
 /** WebSocket close code: the endpoint does not accept what it got. */
 const POLICY_VIOLATION = 1008
 
@@ -96,65 +93,43 @@ export class TwilioVoiceChannel implements IVoiceChannel {
     // 2. Bidirectional media stream (raw WebSocket) on the shared HTTP server.
     this.closeRoute = this.webSocketRoutes.add(
       this.config.mediaPath,
-      { maxPayload: MAX_MEDIA_MESSAGE },
-      (ws) => this.handleStream(ws, callback),
+      { maxPayload: MAX_TWILIO_MESSAGE },
+      (ws) => {
+        const socket = new VoiceSocket(ws)
+        this.handleStream(socket, callback).catch((error: Error) => {
+          this.logger.warn(`refused a media stream: ${error.message}`, {
+            path: this.config.mediaPath,
+          })
+          socket.close(POLICY_VIOLATION)
+        })
+      },
     )
   }
 
-  private handleStream(ws: WebSocket, callback: (call: IIncomingVoiceCall) => Promise<void>): void {
-    const close = (code?: number) => {
-      ws.close(code)
-      // One that does not answer to the close would hold the shutdown.
-      setTimeout(() => ws.terminate(), CLOSE_TIMEOUT_MS).unref?.()
+  private async handleStream(
+    socket: IVoiceSocket,
+    callback: (call: IIncomingVoiceCall) => Promise<void>,
+  ): Promise<void> {
+    const { start, media } = await openTwilioStream(socket)
+    if (this.config.verifySignature && !this.isOfSignedCall(start)) {
+      throw new Error('it is not of a call that Twilio announced')
     }
-    const media = new TwilioVoiceMediaStream({
-      send: (data) => ws.send(data),
-      close: () => close(),
-    })
-    const startTimer = setTimeout(() => close(POLICY_VIOLATION), START_TIMEOUT_MS)
-    startTimer.unref?.()
 
-    ws.on('message', (data) => media.handleMessage(data.toString()))
-    ws.on('close', () => {
-      clearTimeout(startTimer)
-      media.handleClose()
-    })
-    ws.on('error', (err) => this.logger.warn('media socket error', { message: err.message }))
-
-    let started = false
-    media.onStart((start) => {
-      if (started) return // one stream is one call
-      started = true
-      clearTimeout(startTimer)
-      if (this.config.verifySignature && !this.isOfSignedCall(start)) {
-        this.logger.warn('rejected a media stream that is not of a call Twilio announced', {
-          path: this.config.mediaPath,
-        })
-        close(POLICY_VIOLATION)
-        return
-      }
-
-      // Outbound calls dialed via TwilioCallService carry an intent token that
-      // holds the per-call greeting (e.g. the reminder message).
-      const intent = start.customParameters.intent
-        ? this.intents.take(start.customParameters.intent)
-        : undefined
-      const connection: IVoiceCallConnection = {
-        callId: start.callSid ?? start.streamSid,
-        from: start.customParameters.from ?? '',
-        to: start.customParameters.to ?? '',
-        direction: intent ? 'outbound' : 'inbound',
-        channelName: twilioVoiceChannelName,
-      }
-      // Voice precedence: per-call intent → this channel's configured default.
-      const voice = intent?.voice ?? this.config.voice
-      void callback({ connection, media, greeting: intent?.greeting, voice }).catch((err) =>
-        this.logger.error(
-          'voice call handler failed',
-          err instanceof Error ? { message: err.message } : { err },
-        ),
-      )
-    })
+    // Outbound calls dialed via TwilioCallService carry an intent token that
+    // holds the per-call greeting (e.g. the reminder message).
+    const intent = start.customParameters.intent
+      ? this.intents.take(start.customParameters.intent)
+      : undefined
+    const connection: IVoiceCallConnection = {
+      callId: start.callSid ?? start.streamSid,
+      from: start.customParameters.from ?? '',
+      to: start.customParameters.to ?? '',
+      direction: intent ? 'outbound' : 'inbound',
+      channelName: twilioVoiceChannelName,
+    }
+    // Voice precedence: per-call intent → this channel's configured default.
+    const voice = intent?.voice ?? this.config.voice
+    await callback({ connection, media, greeting: intent?.greeting, voice })
   }
 
   /**
