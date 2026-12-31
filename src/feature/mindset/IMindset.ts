@@ -52,6 +52,13 @@ export interface IMindset {
    * it, the class has one cached persona, shared by every chat.
    */
   cacheKey?(): string | Promise<string>
+  /**
+   * The optional tools and agents that are on, by name: the ones that the user
+   * chose, read from their record. Required with `@mindset({ optionalTools })`
+   * or `optionalAgents`. The rest are neither shown to the model nor run. Cached
+   * together with `describe()`. A name that is not offered is ignored.
+   */
+  enabledTools?(): string[] | Promise<string[]>
   /** Models the mindset may use, by kind. */
   models(): Promise<IMindsetModels>
 }

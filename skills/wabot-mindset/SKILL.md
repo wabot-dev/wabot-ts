@@ -100,6 +100,8 @@ A tool class is decorated with `@tools()`. Every method decorated with `@descrip
 
 > **Config key:** use `tools` on `@mindset`. The old key **`modules` is deprecated** (still works — both are merged if set together). The decorator `@mindsetModule` is likewise a deprecated alias of `@tools`. The same `@tools` class can be reused by a dev-facing agent (`wabot-agents`).
 
+> **Tools that each user turns on:** list them in `optionalTools` (agents in `optionalAgents`) and return the names that are on from `enabledTools()`. See `wabot-user-assistants`.
+
 > **Tool names must be unique** across a mindset's tools (and its `agents`). Two exposed functions with the same name — whether from two tool classes or an agent tool colliding with a `@tools` method — throw at first use (`DUPLICATE_TOOL_NAME`). Rename the method, or exclude one side (`allow`/`deny` on an agent binding, or a distinct agent `name`).
 
 ```typescript
@@ -151,7 +153,7 @@ Return types:
 `@toolOptions({ ... })` next to `@description` adds optional facts about one tool function:
 
 - `returns: Model` (or `[Model]`) — a validated class describing the return value. The value is checked against it and only the model's declared fields are sent; one that does not match becomes an error the LLM reads (`INVALID_TOOL_OUTPUT`) instead of bad data. MCP clients also get it as `outputSchema` / `structuredContent`. Return a DTO built with `mapper.map(entity, Model)` rather than the entity itself.
-- `title`, `readOnly`, `destructive`, `idempotent`, `openWorld`, `icons` — shown by MCP clients only (see `wabot-mcp`); a mindset ignores them.
+- `title`, `readOnly`, `destructive`, `idempotent`, `openWorld`, `icons` — for people: MCP clients show them (see `wabot-mcp`), and `ToolCatalog` gives all but `icons` for the app's own forms (`wabot-user-assistants`). The model of a mindset does not see them.
 
 `@tools({ language })` only affects how the language is announced to the LLM next to the tool. The config also accepts `exposeToMindsets?` (default `true`; set `false` for agent-only tools — see `wabot-agents`). There is no `name` or `description` on this config — the framework does **not** accept those.
 
@@ -169,7 +171,7 @@ A mindset can also call **agents** (`wabot-agents`) autonomously. List them unde
 })
 ```
 
-- A binding is the bare agent class or `{ agent, allow?, deny?, name?, description?, budget? }`.
+- A binding is the bare agent class or `{ agent, allow?, deny?, name?, description?, title?, budget? }`.
 - **`allow` / `deny`** gate which of the agent's own tools are reachable in this delegation (by tool class or function name) — the control point for "what can this agent do when my mindset calls it". `forMindset` exposure rules are always enforced (an `exposeToMindsets: false` tool stays hidden unless allow-listed).
 - **`name`** overrides the tool name (default `ask_<slug>`; must not collide with a `@tools` method name — that throws). **`description`** overrides `@agent({ description })` (one is required, or startup throws).
 - **`budget`** overrides the conservative default cap (`maxTokens: 4000, maxSteps: 8`). The agent gets **only** the task text — no chat history is forwarded.

@@ -57,7 +57,7 @@ Key harness surface:
 - `harness.adapter` (a `MockChatAdapter` by default): `.reply(text)`, `.callTool(name, args)`, `.enqueue(items | (req) => items)`, all chainable. Each queued response feeds **one** LLM call — after a `callTool()` turn the ChatBot calls the adapter again, so queue a follow-up `reply()` (or construct with `new MockChatAdapter({ fallbackReply: 'ok' })`). An empty queue without fallback throws.
 - `harness.adapter.lastRequest` / `.requests` — assert on what the bot sent to the model (`models`, `tools`, `systemPrompt`, `prevItems`).
 - `await harness.callTool(name, args)` — run a single mindset tool directly (real validation), returns the string the LLM would receive. Invalid args return `INVALID_ARGUMENTS ...` instead of throwing — assert with `assert.match(result, /INVALID_ARGUMENTS/)`.
-- `await harness.systemPrompt()` / `harness.tools()` — snapshot the real prompt and tool definitions the model sees.
+- `await harness.systemPrompt()` / `await harness.offeredTools()` — snapshot the real prompt and tool definitions the model sees. `harness.tools()` lists all of them, with the optional ones that are off (`wabot-user-assistants`).
 
 ## Chat controller tests — `ChatControllerHarness`
 

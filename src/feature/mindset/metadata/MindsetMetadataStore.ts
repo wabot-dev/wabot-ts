@@ -23,6 +23,11 @@ export class MindsetMetadataStore {
     this.mindsets.set(metadata.constructor, metadata)
   }
 
+  /** What `@mindset` declared for a class, or `undefined` if it is not a mindset. */
+  public findMindsetMetadata(mindsetCtor: Function): IMindsetMetadata | undefined {
+    return this.mindsets.get(mindsetCtor)
+  }
+
   public getModuleInfo(moduleCtor: IConstructor<any>) {
     return this.toolMetadataStore.getToolClassInfo(moduleCtor)
   }

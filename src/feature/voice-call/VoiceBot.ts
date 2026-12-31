@@ -27,7 +27,7 @@ export class VoiceBot {
 
   async answer(call: IVoiceCall, options: IVoiceAnswerOptions = {}): Promise<RealtimeVoiceSession> {
     const instructions = await this.mindset.systemPrompt()
-    const tools = this.mindset.tools()
+    const tools = await this.mindset.offeredTools()
     return RealtimeVoiceSession.start({
       media: call.media,
       engine: this.engine,

@@ -425,6 +425,10 @@ export class DailyCleanupHandler implements ICronHandler {
 }
 ```
 
+### Tools that users turn on
+
+`@mindset({ optionalTools, optionalAgents })` and `@agent({ optionalTools })` declare what is off until `enabledTools()` returns its name, read from a record of the app. `MindsetOperator.offeredTools()` is what the model is sent (`ChatBot` and `VoiceBot` use it) and `tools()` is everything; `callFunction` refuses what is off. `ToolCatalog` (`src/feature/agent`) lists the options for a form and checks names before they are stored. The shared rules are in `src/feature/tool/optionalTools.ts`. How an app uses it: skill `wabot-user-assistants`.
+
 ### Adding Mindset Tools (AI Functions)
 
 ```typescript
@@ -588,7 +592,7 @@ const turn = await harness.send('hola') // real ChatBot loop, real tool executio
 // turn.replies / turn.toolCalls / harness.history()
 await harness.callTool('saveEvent', {}) // run ONE tool directly (returns the LLM-visible string)
 await harness.systemPrompt()
-harness.tools()
+await harness.offeredTools() // what the model is sent; harness.tools() adds the optional ones that are off
 ```
 
 - `MockChatAdapter` — scriptable IChatAdapter (`reply`/`callTool`/`enqueue(fn)`), records `requests`. Throws if the queue is empty (a `callTool` turn triggers another adapter call).

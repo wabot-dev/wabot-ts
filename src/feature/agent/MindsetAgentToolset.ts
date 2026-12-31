@@ -31,6 +31,8 @@ export type IMindsetAgentBinding =
       name?: string
       /** Description shown to the model. Defaults to `@agent({ description })`. */
       description?: string
+      /** What people see as its name. Defaults to `@agent({ title })`. */
+      title?: string
       /** Token/step cap per call. Defaults to {@link DEFAULT_MINDSET_AGENT_BUDGET}. */
       budget?: IAgentBudget
     }
@@ -45,6 +47,7 @@ interface INormalizedBinding {
   agentCtor: IConstructor<IAgent>
   toolName: string
   description: string
+  title?: string
   allow?: IToolRef[]
   deny?: IToolRef[]
   budget: IAgentBudget
@@ -91,6 +94,7 @@ export class MindsetAgentToolset implements IMindsetAgentTools {
       language: 'english',
       name: b.toolName,
       description: b.description,
+      ...(b.title ? { title: b.title } : {}),
       parameters: [
         {
           name: 'input',
@@ -176,6 +180,7 @@ function normalize(raw: IMindsetAgentBinding, store: AgentMetadataStore): INorma
     agentCtor,
     toolName: opts.name ?? defaultToolName(agentCtor),
     description,
+    title: opts.title ?? config?.title,
     allow: opts.allow,
     deny: opts.deny,
     budget: opts.budget ?? DEFAULT_MINDSET_AGENT_BUDGET,

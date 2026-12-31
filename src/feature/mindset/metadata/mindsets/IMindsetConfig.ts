@@ -8,6 +8,12 @@ export interface IMindsetConfig {
   /** `@tools` classes the mindset can call directly. */
   tools?: IConstructor<any>[]
   /**
+   * `@tools` classes whose functions are off until {@link IMindset.enabledTools}
+   * names them: what each user may turn on in their own assistant. List them for
+   * a form with the injectable `ToolCatalog`.
+   */
+  optionalTools?: IConstructor<any>[]
+  /**
    * @deprecated Use {@link IMindsetConfig.tools} instead. Kept as an alias for
    * backwards compatibility; when both are set they are merged.
    */
@@ -19,6 +25,11 @@ export interface IMindsetConfig {
    * gate which of the agent's tools are reachable (`allow`/`deny`).
    */
   agents?: IMindsetAgentBinding[]
+  /**
+   * Agents that are off until {@link IMindset.enabledTools} names them, by the
+   * name of their tool: the binding's `name`, or `ask_<agent_slug>`.
+   */
+  optionalAgents?: IMindsetAgentBinding[]
   /**
    * Cache the mindset's `describe()` + `models()` so they are computed **once per
    * mindset class** and reused across every chat and message, instead of on every

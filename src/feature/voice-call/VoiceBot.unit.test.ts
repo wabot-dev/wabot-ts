@@ -52,7 +52,7 @@ const mindset = {
   async systemPrompt() {
     return 'PROMPT'
   },
-  tools() {
+  async offeredTools() {
     return []
   },
   async callFunction() {

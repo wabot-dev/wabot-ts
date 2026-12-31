@@ -84,6 +84,7 @@ Load the skill that matches the task:
 | Dev-facing agents, typed/yes-no answers, orders, tool sharing & gating, mindset→agent delegation | `wabot-agents`             |
 | Receive chat messages, configure channels (cmd, socket, telegram, whatsapp)                      | `wabot-chat`               |
 | Let the app's users connect their own channels (their bot, their number) at run time             | `wabot-connected-channels` |
+| Let the app's users create their own assistants and agents: instructions, tools                  | `wabot-user-assistants`    |
 | Expose REST endpoints                                                                            | `wabot-rest`               |
 | Expose tools, resources, prompts and widgets (MCP Apps) to MCP clients (Claude, ChatGPT, Cursor) | `wabot-mcp`                |
 | Let a team use the MCP servers from their own agents: invitations, passkeys, roles per server    | `wabot-mcp-teams`          |

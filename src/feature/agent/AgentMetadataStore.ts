@@ -11,6 +11,11 @@ export class AgentMetadataStore {
     this.agents.set(metadata.constructor, metadata)
   }
 
+  /** What `@agent` declared for a class, or `undefined` if it is not an agent. */
+  public findAgentMetadata(agentCtor: Function): IAgentMetadata | undefined {
+    return this.agents.get(agentCtor)
+  }
+
   public getAgentInfo(agentCtor: IConstructor<IAgent>) {
     const agent = this.agents.get(agentCtor)
     if (!agent) {

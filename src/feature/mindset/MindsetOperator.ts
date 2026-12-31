@@ -17,6 +17,8 @@ import {
 import { ILoadedMindset, MindsetCache } from './MindsetCache'
 import { DescriptionMetadataStore } from '@/core/description'
 import { IToolSchema, ToolInvoker, ToolMetadataStore } from '@/feature/tool'
+import { checkOptionalTools, toolsTurnedOff } from '@/feature/tool/optionalTools'
+import { toolNotAllowed } from '@/feature/tool/toolNotAllowed'
 import {
   IMindsetAgentTools,
   IMindsetAgentToolsProvider,
@@ -34,6 +36,8 @@ export class MindsetOperator {
   private toolInvoker: ToolInvoker
   /** Agents this mindset may call autonomously, exposed as tools (if any). */
   private agentToolset?: IMindsetAgentTools
+  /** The names of the tools and agents that `enabledTools()` turns on. */
+  private optional = new Set<string>()
   private cacheConfig?: IMindsetCacheConfig
   /** Per-operator memo: one `describe()`+`models()` per message, across round-trips. */
   private loaded?: Promise<ILoadedMindset>
@@ -48,21 +52,40 @@ export class MindsetOperator {
   ) {
     this.metadata = metadataStore.getMindsetInfo(this.mindset.constructor as any)
     this.cacheConfig = normalizeMindsetCache(this.metadata.config?.cache)
+
+    const toolClasses = mindsetToolClasses(this.metadata.config)
+    const { agents = [], optionalTools = [], optionalAgents = [] } = this.metadata.config ?? {}
+    checkOptionalTools(this.mindset, toolClasses, {
+      tools: optionalTools,
+      count: optionalTools.length + optionalAgents.length,
+    })
     this.toolInvoker = new ToolInvoker(
-      mindsetToolClasses(this.metadata.config),
+      [...toolClasses, ...optionalTools],
       container,
       toolMetadataStore,
       descriptionStore,
     )
 
-    const agents = this.metadata.config?.agents ?? []
-    if (agents.length > 0) {
+    if (agents.length + optionalAgents.length > 0) {
       // Reserve the module tool names so an agent tool can never shadow a real
       // `@tools` function. The provider is registered by the agent feature (which
       // is loaded, since declaring agents means importing agent classes).
       const reserved = new Set(this.toolInvoker.schema().map((t) => t.name))
       const provider = container.resolve<IMindsetAgentToolsProvider>(MINDSET_AGENT_TOOLS_PROVIDER)
-      this.agentToolset = provider.create(agents, container, reserved)
+      this.agentToolset = provider.create([...agents, ...optionalAgents], container, reserved)
+    }
+
+    if (optionalTools.length + optionalAgents.length > 0) {
+      // Throws if two tools have one name, on or off: otherwise it would happen
+      // the day a user turned the second one on, and stop their assistant.
+      this.tools()
+      const optionalToolFunctions = optionalTools.flatMap(
+        (ctor) => toolMetadataStore.getToolClassInfo(ctor).functions,
+      )
+      const agentTools = this.agentToolset?.schema() ?? [] // in the order given: optional ones last
+      this.optional = new Set(
+        [...optionalToolFunctions, ...agentTools.slice(agents.length)].map(({ name }) => name),
+      )
     }
   }
 
@@ -86,11 +109,12 @@ export class MindsetOperator {
       const cached = this.cache.get(cls, key)
       if (cached && !this.isStale(cached)) return cached
     }
-    const [description, models] = await Promise.all([
+    const [description, models, enabledTools] = await Promise.all([
       this.mindset.describe(),
       this.mindset.models(),
+      this.optional.size > 0 ? (this.mindset as IMindset).enabledTools?.() : undefined,
     ])
-    const loaded: ILoadedMindset = { description, models, generatedAt: Date.now() }
+    const loaded: ILoadedMindset = { description, models, enabledTools, generatedAt: Date.now() }
     if (this.cacheConfig) this.cache.set(cls, loaded, key)
     return loaded
   }
@@ -161,13 +185,31 @@ export class MindsetOperator {
     return systemPrompt
   }
 
+  /** Every tool of the mindset, the optional ones that are off included. */
   tools(): IToolSchema[] {
     const toolSchemas = this.toolInvoker.schema()
     if (!this.agentToolset) return toolSchemas
     return [...toolSchemas, ...this.agentToolset.schema()]
   }
 
-  callFunction(name: string, params: string): Promise<string> {
+  /** The tools to show to the model: {@link tools} without the ones that are off. */
+  async offeredTools(): Promise<IToolSchema[]> {
+    const off = await this.turnedOff()
+    return this.tools().filter((tool) => !off.has(tool.name))
+  }
+
+  private async turnedOff(): Promise<Set<string>> {
+    if (this.optional.size === 0) return this.optional
+    const { enabledTools } = await this.load()
+    return toolsTurnedOff(
+      this.mindset,
+      { all: this.tools(), optional: this.optional },
+      enabledTools,
+    )
+  }
+
+  async callFunction(name: string, params: string): Promise<string> {
+    if ((await this.turnedOff()).has(name)) return toolNotAllowed(name).text
     if (this.agentToolset?.has(name)) return this.agentToolset.call(name, params)
     return this.toolInvoker.call(name, params)
   }

@@ -56,7 +56,7 @@ export class SupportAgent implements IAgent {
 }
 ```
 
-`IAgent` has exactly `instructions()` and `models()`. Implement the interface — do **not** `extends Agent` (`Agent` is a throw-everything DI token, like `Mindset`). `models()` reuses `IMindsetModels` / the model kinds from `wabot-mindset` (agents use the `llm` kind). `@agent()` applies `@injectable()` for you — do not stack `@singleton()`. `@agent({ tools?, description? })`: `description` is the short blurb shown to a mindset's model when the agent is exposed via `@mindset({ agents })` (see below).
+`IAgent` has `instructions()` and `models()`, plus `enabledTools()` when it has `optionalTools` (see `wabot-user-assistants`). Implement the interface — do **not** `extends Agent` (`Agent` is a throw-everything DI token, like `Mindset`). `models()` reuses `IMindsetModels` / the model kinds from `wabot-mindset` (agents use the `llm` kind). `@agent()` applies `@injectable()` for you — do not stack `@singleton()`. `@agent({ tools?, optionalTools?, description?, title? })`: `description` is the short blurb shown to a mindset's model when the agent is exposed via `@mindset({ agents })` (see below); `title` is its name for people, in `ToolCatalog`.
 
 ## Use an agent — `AgentFactory` + `AgentSession`
 
@@ -197,7 +197,7 @@ export class EscalationTools {
 - **Token budget** — `withBudget({ maxTokens?, maxSteps? })`; exceeding it yields a `stopped` reply, it never throws into the mindset loop.
 - **Tool gating** — `allowTools` / `denyTools` (by tool class or function name) + `forMindset()` (honors `exposeToMindsets: false`). A blocked call returns `TOOL_NOT_ALLOWED` to the model; the tool is unreachable.
 
-The builder also has `.denyTools([...])` and `.withContext(str)` (same as passing context to `.session()`).
+The builder also has `.denyTools([...])`, `.withContext(str)` (same as passing context to `.session()`) and `.registerInstance(Token, instance)`, which the agent and its tools can inject in that session: the stored record, when one class serves many agents that users create (`wabot-user-assistants`).
 
 ## Run a tool from code — `ToolInvoker`
 

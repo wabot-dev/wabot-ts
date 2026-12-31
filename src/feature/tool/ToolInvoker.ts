@@ -11,6 +11,7 @@ import { IToolClassInfo, IToolFunctionInfo, ToolMetadataStore } from './ToolMeta
 import { buildModelSchema, buildPropertySchema, withDefault } from './buildParameterSchema'
 import { IToolParameterSchema } from './IToolSchema'
 import { ToolInterrupt } from './ToolInterrupt'
+import { toolNotAllowed } from './toolNotAllowed'
 import { ToolNote } from './withNote'
 
 /**
@@ -265,12 +266,7 @@ export class ToolInvoker {
 
     if (!this.isAllowed(entry.info, entry.fn)) {
       this.logger.warn(`Function '${name}' is not allowed in this context`)
-      const message = `Function '${name}' is not available in this context. Do not call it again.`
-      return {
-        isError: true,
-        text: JSON.stringify({ error: 'TOOL_NOT_ALLOWED', message }),
-        error: { code: 'TOOL_NOT_ALLOWED', message },
-      }
+      return toolNotAllowed(name)
     }
 
     let paramsObj: any

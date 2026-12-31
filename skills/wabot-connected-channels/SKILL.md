@@ -199,6 +199,7 @@ export class AssistantMindset implements IMindset {
 
 - `current.channel` is `undefined` for a message of a fixed channel; `current.require()` throws. Handle the first if the method also has `@cmd()`.
 - With `@mindset({ cache })`, return the record's id in `cacheKey()`: without it every customer gets the first one's persona (see `wabot-mindset`).
+- To let each customer also choose what their assistant can do, see `wabot-user-assistants`.
 - A tool that reads the app's data must filter by the channel's `metadata`, never by an id that the LLM passes.
 - Someone who writes to two channels has two conversations.
 

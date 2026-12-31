@@ -107,9 +107,14 @@ export class ChatBotHarness<A extends IChatAdapter = MockChatAdapter> {
     return await this.operator.systemPrompt()
   }
 
-  /** The real tool definitions derived from the mindset modules. */
+  /** Every tool definition of the mindset, the optional ones that are off included. */
   tools(): IMindsetTool[] {
     return this.operator.tools()
+  }
+
+  /** The tool definitions the model is sent: without the optional ones that are off. */
+  async offeredTools(): Promise<IMindsetTool[]> {
+    return await this.operator.offeredTools()
   }
 }
 

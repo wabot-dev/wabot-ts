@@ -44,7 +44,8 @@ export interface IAgentSessionDeps {
   instructions: () => Promise<string>
   resolveModels: (kind: IMindsetModelKind) => Promise<IMindsetModelRef[]>
   adapter: ChatAdapter
-  toolInvoker: ToolInvoker
+  /** The tools of one turn. */
+  toolInvoker: () => Promise<ToolInvoker>
   validationStore: ValidationMetadataStore
   descriptionStore: DescriptionMetadataStore
 }
@@ -125,7 +126,8 @@ export class AgentSession {
     this.transcript.push({ type: 'humanMessage', humanMessage: { text: input } })
 
     const systemPrompt = await this.buildSystemPrompt()
-    const baseTools = this.deps.toolInvoker.schema()
+    const toolInvoker = await this.deps.toolInvoker()
+    const baseTools = toolInvoker.schema()
 
     let answerInfo: IModelValidatorsInfo<T> | undefined
     let tools: IToolSchema[] = baseTools
@@ -169,10 +171,7 @@ export class AgentSession {
               fc.result = parsed.error
             }
           } else {
-            const outcome = await this.deps.toolInvoker.callWithOutcome(
-              fc.name,
-              fc.arguments ?? '{}',
-            )
+            const outcome = await toolInvoker.callWithOutcome(fc.name, fc.arguments ?? '{}')
             fc.result = outcome.text
             calls.push({
               tool: fc.name,

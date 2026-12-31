@@ -5,6 +5,8 @@ import { IMindsetDescription, IMindsetModels } from './IMindset'
 export interface ILoadedMindset {
   description: IMindsetDescription
   models: IMindsetModels
+  /** What `enabledTools()` returned, for a mindset with optional tools. */
+  enabledTools?: string[]
   generatedAt: number
 }
 

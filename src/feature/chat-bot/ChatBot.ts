@@ -79,7 +79,7 @@ export class ChatBot implements IChatBot {
     }
 
     const systemPrompt = await this.mindset.systemPrompt()
-    const tools = this.mindset.tools()
+    const tools = await this.mindset.offeredTools()
     const identity = await this.mindset.identity()
 
     const prevItemsData = prevItems.map((x) => x.getData())

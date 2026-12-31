@@ -4,8 +4,9 @@ import { DescriptionMetadataStore } from '@/core/description'
 import { ValidationMetadataStore } from '@/core/validation'
 import { ChatAdapter } from '@/feature/chat-bot'
 import { IMindsetModelKind, IMindsetModelRef, IMindsetModels } from '@/feature/mindset'
-import { IToolInvokerOptions, ToolInvoker, ToolMetadataStore } from '@/feature/tool'
-import { Agent } from './IAgent'
+import { IToolInvokerOptions, IToolSchema, ToolInvoker, ToolMetadataStore } from '@/feature/tool'
+import { checkOptionalTools, toolsTurnedOff } from '@/feature/tool/optionalTools'
+import { Agent, type IAgent } from './IAgent'
 import { AgentMetadataStore } from './AgentMetadataStore'
 import { AgentSession, IAgentBudget } from './AgentSession'
 
@@ -31,6 +32,8 @@ export interface IAgentSessionOptions {
 @injectable()
 export class AgentOperator {
   private toolClasses: IConstructor<any>[]
+  /** Set when there are tools that `enabledTools()` turns on. */
+  private optional?: { all: IToolSchema[]; optional: Set<string> }
 
   constructor(
     private agent: Agent,
@@ -42,7 +45,38 @@ export class AgentOperator {
     private adapter: ChatAdapter,
   ) {
     const meta = agentMetadataStore.getAgentInfo(this.agent.constructor as any)
-    this.toolClasses = meta.config?.tools ?? []
+    const { tools = [], optionalTools = [] } = meta.config ?? {}
+    checkOptionalTools(this.agent, tools, { tools: optionalTools, count: optionalTools.length })
+    this.toolClasses = [...tools, ...optionalTools]
+    if (optionalTools.length > 0) {
+      this.optional = {
+        // Throws if two tools have one name, on or off (see MindsetOperator).
+        all: this.toolInvoker(this.toolClasses).schema(),
+        optional: new Set(
+          this.toolInvoker(optionalTools)
+            .schema()
+            .map((tool) => tool.name),
+        ),
+      }
+    }
+  }
+
+  private toolInvoker(tools: IConstructor<any>[], options: IToolInvokerOptions = {}): ToolInvoker {
+    return new ToolInvoker(
+      tools,
+      this.container,
+      this.toolMetadataStore,
+      this.descriptionStore,
+      options,
+    )
+  }
+
+  /** The tools of one turn: what the policy lets through, without the ones that are off. */
+  private async offeredTools(policy: IToolInvokerOptions = {}): Promise<ToolInvoker> {
+    if (!this.optional) return this.toolInvoker(this.toolClasses, policy)
+    const enabled = await (this.agent as IAgent).enabledTools?.()
+    const off = toolsTurnedOff(this.agent, this.optional, enabled)
+    return this.toolInvoker(this.toolClasses, { ...policy, deny: [...(policy.deny ?? []), ...off] })
   }
 
   instructions(): Promise<string> {
@@ -66,19 +100,12 @@ export class AgentOperator {
   }
 
   session(options: IAgentSessionOptions = {}): AgentSession {
-    const toolInvoker = new ToolInvoker(
-      this.toolClasses,
-      this.container,
-      this.toolMetadataStore,
-      this.descriptionStore,
-      options.toolPolicy ?? {},
-    )
     return new AgentSession(
       {
         instructions: () => this.instructions(),
         resolveModels: (kind) => this.resolveModels(kind),
         adapter: this.adapter,
-        toolInvoker,
+        toolInvoker: () => this.offeredTools(options.toolPolicy),
         validationStore: this.validationStore,
         descriptionStore: this.descriptionStore,
       },

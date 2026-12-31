@@ -1,7 +1,7 @@
 # Canales conectables — Diseño
 
-> Estado: **fase 0 en `fix/channel-foundations`; fase 1 construida en `feat/connected-channels`; falta probarla con Telegram y Kapso reales.** Fecha: 2026-12-30.
-> Cómo se usa: skill `wabot-connected-channels`. Aquí queda el porqué.
+> Estado: **fase 0 en `fix/channel-foundations`; fase 1 construida en `feat/connected-channels`; falta probarla con Telegram y Kapso reales; fase 3a (herramientas elegibles) en `feat/selectable-tools`.** Fecha: 2026-12-31.
+> Cómo se usa: skills `wabot-connected-channels` y `wabot-user-assistants`. Aquí queda el porqué.
 > Base: `4ddb1bc` (2.1.0). Lo marcado "probado" se comprobó ejecutando el framework construido.
 
 ## 1. Objetivo
@@ -230,7 +230,28 @@ memoria entre ambos (probado).
 | Llaves de LLM     | Qué proveedores acepta                     | Su llave               | Repositorio del framework          |
 | Horarios          | Qué comandos se pueden programar           | Cuándo y con qué datos | `wabot.cron_job` (ya existe)       |
 
-Cada una tendrá su propio diseño. Aquí solo se fija la regla.
+Cada una tendrá su propio diseño. Aquí solo se fija la regla. El de mindsets y agentes está en §9.1.
+
+### 9.1 Mindsets y agentes que crean los usuarios
+
+Una clase `@mindset` o `@agent` sirve a muchos registros: `describe()` ya leía de la base, y faltaba
+que el registro eligiera también las herramientas.
+
+- **`optionalTools` y `optionalAgents` están apagados** hasta que `enabledTools()` da su nombre. Lo que
+  va en `tools` y `agents` sigue siempre encendido: ninguna app actual cambia.
+- **El usuario elige por nombre de función**, no por clase: el nombre ya es el identificador estable de
+  la herramienta, y el de una clase puede cambiar al empaquetar.
+- **Apagado es que no corre**, no solo que el modelo no lo ve: `callFunction` lo rechaza.
+- **Un nombre que ya no existe se ignora** con un aviso: quitar una herramienta no puede dejar mudos a
+  los asistentes que la usaban.
+- **Los nombres repetidos fallan al crear el mindset**, aunque estén apagados. Si no, el error saldría
+  el día que un usuario enciende la segunda.
+- **Tener `enabledTools()` sin nada opcional es un error**, y al revés también: lo primero dejaría
+  encendido lo que el usuario cree apagado.
+- **El registro es de la app**, a diferencia de los canales: su forma (textos, idioma, plan) es del
+  producto, y no guarda secretos que el framework deba sellar.
+- **Un agente creado por un usuario** se arma con `AgentFactory.for(X).registerInstance(Registro, r)`.
+  No va en `agents`, que se fija en el código: el asistente lo consulta con una herramienta.
 
 ## 10. Fases
 
@@ -239,7 +260,8 @@ Cada una tendrá su propio diseño. Aquí solo se fija la regla.
 | 0    | Arreglos que sirven aun sin esto: ver abajo                                                                                                                                            |
 | 1    | `@connectable`, `ConnectedChannels`, el repositorio, `CurrentChannel`, `@isSecret`; Telegram y Kapso; `createConnectedChannelsHarness` en `/testing`; skill `wabot-connected-channels` |
 | 2    | Wasender, HubSpot, WhatsApp Cloud API, Slack y chat web. Varios piden que el usuario copie la URL y el secreto del webhook: hay que poder mostrárselos                                 |
-| 3    | Herramientas elegibles por mindset y agente, y herramientas HTTP y MCP                                                                                                                 |
+| 3a   | Herramientas y agentes elegibles por mindset y agente; `ToolCatalog`; skill `wabot-user-assistants` (§9.1)                                                                             |
+| 3b   | Herramientas HTTP y servidores MCP que conecta el usuario. Falta su diseño                                                                                                             |
 | 4    | Llaves de LLM por conexión; horarios creados por usuarios                                                                                                                              |
 
 Fase 0:
