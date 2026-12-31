@@ -1,5 +1,6 @@
 import { Container, injectable } from '@/core/injection'
 import {
+  type IMindset,
   type IMindsetIdentity,
   IMindsetModelKind,
   IMindsetModelRef,
@@ -69,7 +70,8 @@ export class MindsetOperator {
    * Load the mindset's persona + models. Memoized per operator (so a message's
    * many model round-trips run `describe()`/`models()` once), and — when the
    * mindset opts in via `@mindset({ cache })` — reused process-globally per
-   * mindset class through {@link MindsetCache}, honoring `revalidate`.
+   * mindset class (and `cacheKey()`) through {@link MindsetCache}, honoring
+   * `revalidate`.
    */
   private load(): Promise<ILoadedMindset> {
     if (this.loaded) return this.loaded
@@ -79,8 +81,9 @@ export class MindsetOperator {
 
   private async doLoad(): Promise<ILoadedMindset> {
     const cls = this.mindset.constructor
+    const key = this.cacheConfig && (await (this.mindset as IMindset).cacheKey?.())
     if (this.cacheConfig) {
-      const cached = this.cache.get(cls)
+      const cached = this.cache.get(cls, key)
       if (cached && !this.isStale(cached)) return cached
     }
     const [description, models] = await Promise.all([
@@ -88,7 +91,7 @@ export class MindsetOperator {
       this.mindset.models(),
     ])
     const loaded: ILoadedMindset = { description, models, generatedAt: Date.now() }
-    if (this.cacheConfig) this.cache.set(cls, loaded)
+    if (this.cacheConfig) this.cache.set(cls, loaded, key)
     return loaded
   }
 

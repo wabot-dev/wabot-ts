@@ -45,6 +45,13 @@ export interface IMindsetDescription {
 export interface IMindset {
   /** The persona/instructions of the mindset (identity + prompt sections). */
   describe(): Promise<IMindsetDescription>
+  /**
+   * Optional: which persona this is, for a mindset that builds several from
+   * stored records and uses `@mindset({ cache })`: each key is cached apart.
+   * Runs on every message, so it must be cheap (an id already at hand). Without
+   * it, the class has one cached persona, shared by every chat.
+   */
+  cacheKey?(): string | Promise<string>
   /** Models the mindset may use, by kind. */
   models(): Promise<IMindsetModels>
 }

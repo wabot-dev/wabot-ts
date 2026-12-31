@@ -8,8 +8,12 @@ export interface ILoadedMindset {
   generatedAt: number
 }
 
+/** Personas kept per mindset class; past it, the oldest one is dropped. */
+const MAX_KEYS_PER_CLASS = 1000
+
 /**
- * Process-global cache of loaded mindsets, keyed by mindset class. Used by
+ * Process-global cache of loaded mindsets, keyed by mindset class and, when the
+ * mindset has one, by its `cacheKey()`. Used by
  * `MindsetOperator` when a mindset opts in via `@mindset({ cache })` so its
  * `describe()` + `models()` run once and are reused across chats/messages
  * instead of on every model round-trip.
@@ -23,19 +27,32 @@ export interface ILoadedMindset {
  */
 @singleton()
 export class MindsetCache {
-  private readonly entries = new Map<Function, ILoadedMindset>()
+  private readonly entries = new Map<Function, Map<string, ILoadedMindset>>()
 
-  get(mindsetClass: Function): ILoadedMindset | undefined {
-    return this.entries.get(mindsetClass)
+  get(mindsetClass: Function, key = ''): ILoadedMindset | undefined {
+    return this.entries.get(mindsetClass)?.get(key)
   }
 
-  set(mindsetClass: Function, loaded: ILoadedMindset): void {
-    this.entries.set(mindsetClass, loaded)
+  set(mindsetClass: Function, loaded: ILoadedMindset, key = ''): void {
+    let byKey = this.entries.get(mindsetClass)
+    if (!byKey) this.entries.set(mindsetClass, (byKey = new Map()))
+    byKey.delete(key) // set again at the end: the first entry is the oldest
+    byKey.set(key, loaded)
+    if (byKey.size > MAX_KEYS_PER_CLASS) byKey.delete(byKey.keys().next().value!)
   }
 
-  /** Drop the cached description for one mindset class; next use recomputes. */
-  invalidate(mindsetClass: Function): void {
-    this.entries.delete(mindsetClass)
+  /**
+   * Drop what is cached for one mindset class, or only for one `cacheKey()` of
+   * it; next use recomputes.
+   */
+  invalidate(mindsetClass: Function, key?: string): void {
+    if (key === undefined) {
+      this.entries.delete(mindsetClass)
+      return
+    }
+    const byKey = this.entries.get(mindsetClass)
+    byKey?.delete(key)
+    if (byKey?.size === 0) this.entries.delete(mindsetClass)
   }
 
   /** Drop every cached mindset description. */

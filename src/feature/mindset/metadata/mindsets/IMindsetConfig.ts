@@ -1,4 +1,5 @@
 import { type IConstructor } from '@/core/generics'
+import type { IMindset } from '../../IMindset'
 // Type-only import: keeps this a compile-time reference so there is no runtime
 // module cycle between the mindset and agent features.
 import type { IMindsetAgentBinding } from '@/feature/agent/MindsetAgentToolset'
@@ -22,7 +23,8 @@ export interface IMindsetConfig {
    * Cache the mindset's `describe()` + `models()` so they are computed **once per
    * mindset class** and reused across every chat and message, instead of on every
    * model round-trip. Opt-in — only enable it when the persona is static (does
-   * NOT read per-chat state such as `ChatOperator`).
+   * NOT read per-chat state such as `ChatOperator`), or when the mindset says
+   * which persona it is with {@link IMindset.cacheKey}.
    *
    * - `true` — cached for the process lifetime (until restart or manual invalidation).
    * - `{ revalidate: N }` — cached, then recomputed on the next use after N seconds.

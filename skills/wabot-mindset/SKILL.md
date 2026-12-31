@@ -60,6 +60,21 @@ By default `describe()` + `models()` run once per message (memoized across a mes
 @mindset({ tools: [...], cache: { revalidate: 300 } }) // recompute after 300s
 ```
 
+If one class builds **several personas** from stored records (an assistant each user configures), add `cacheKey()`: each key is cached apart. It runs on every message, so return an id you already have. Without it, the first persona loaded answers for all.
+
+```typescript
+@mindset({ tools: [...], cache: { revalidate: 300 } })
+export class AssistantMindset implements IMindset {
+  constructor(private assistant: Assistant) {} // your record, registered per chat
+
+  cacheKey = () => this.assistant.id
+  describe = async () => this.assistant.toDescription()
+  models = async () => ({ ... })
+}
+```
+
+When a record changes, call `mindsets.invalidate(AssistantMindset, assistant.id)`. The cache belongs to each process: with several instances also set `revalidate`, which is what refreshes the others.
+
 Invalidate on demand with the injectable **`MindsetCache`**: `mindsets.invalidate(PixelMindset)` / `mindsets.invalidateAll()`. Do **not** cache a mindset whose `describe()` reads per-chat state (`ChatOperator`) — the cache is per class, so it would leak across chats.
 
 ## Models
