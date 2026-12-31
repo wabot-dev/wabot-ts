@@ -73,6 +73,7 @@ describe('ConnectedChannelPgQueries', { skip: !url && 'DATABASE_URL is not set' 
     assert.deepEqual(ids(await repo.findByMetadata({ team })), [channel.id])
     assert.deepEqual(ids(await repo.findByMetadata({ team, desk: 'north' })), [channel.id])
     assert.deepEqual(ids(await repo.findByMetadata({ team, desk: 'south' })), [])
+    assert.deepEqual(ids(await repo.findByMetadata({ team: undefined! })), [], 'not everybody')
 
     assert.equal((await repo.findOneByKey(channel.key))?.id, channel.id)
     assert.equal(

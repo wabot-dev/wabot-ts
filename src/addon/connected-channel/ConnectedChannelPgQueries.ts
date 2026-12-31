@@ -14,6 +14,8 @@ export class ConnectedChannelPgQueries
   implements IConnectedChannelQueries
 {
   async findByMetadata(metadata: Record<string, string>): Promise<ConnectedChannel[]> {
+    // JSON drops it, and the filter would match everybody's.
+    if (Object.values(metadata).includes(undefined!)) return []
     const sql = `
       SELECT ${this.columns}
         FROM ${this.table}
