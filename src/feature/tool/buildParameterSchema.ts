@@ -19,6 +19,7 @@ import { container } from '@/core/injection'
 import { validateIsIn } from '@/core/validation/validators/is-in/validateIsIn'
 import { validateIsNotEmpty } from '@/core/validation/validators/is-not-empty/validateIsNotEmpty'
 import { validateIsNumber } from '@/core/validation/validators/is-number/validateIsNumber'
+import { validateIsSecret } from '@/core/validation/validators/is-secret/validateIsSecret'
 import { validateIsRecord } from '@/core/validation/validators/is-record/validateIsRecord'
 import { validateIsString } from '@/core/validation/validators/is-string/validateIsString'
 import { validateMax } from '@/core/validation/validators/max/validateMax'
@@ -62,6 +63,10 @@ export function buildPropertySchema(
     } else if (validator === validateIsUrl) {
       schema.type = 'string'
       schema.format = 'uri'
+      typeAssigned = true
+    } else if (validator === validateIsSecret) {
+      schema.type = 'string'
+      schema.format = 'password'
       typeAssigned = true
     } else if (validator === validateMatches) {
       schema.type = 'string'
