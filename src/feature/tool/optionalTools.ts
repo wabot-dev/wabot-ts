@@ -21,11 +21,16 @@ interface IToolChooser {
 export function checkOptionalTools(
   owner: object,
   tools: IConstructor<any>[],
-  optional: { tools?: IConstructor<any>[]; count: number },
+  optional: { tools?: IConstructor<any>[]; count: number; inBehavior?: boolean },
 ): void {
   const { name } = owner.constructor
   const chooses = typeof (owner as IToolChooser).enabledTools === 'function'
-  if (optional.count > 0 && !chooses) {
+  if (optional.inBehavior && chooses) {
+    throw new Error(
+      `${name} has a behavior and enabledTools(): each version of the behavior says which are on`,
+    )
+  }
+  if (optional.count > 0 && !chooses && !optional.inBehavior) {
     throw new Error(
       `${name} has optional tools but no enabledTools(): return in it the names of those that are on`,
     )

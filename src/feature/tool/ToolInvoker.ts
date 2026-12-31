@@ -12,6 +12,7 @@ import { buildModelSchema, buildPropertySchema, withDefault } from './buildParam
 import { IToolParameterSchema } from './IToolSchema'
 import { ToolInterrupt } from './ToolInterrupt'
 import { toolNotAllowed } from './toolNotAllowed'
+import { ToolSimulations } from './ToolSimulations'
 import { ToolNote } from './withNote'
 
 /**
@@ -318,9 +319,7 @@ export class ToolInvoker {
     }
 
     try {
-      const module = this.container.resolve<any>(fnMetadata.moduleConstructor as any)
-
-      const returned = await module[name](paramsObj)
+      const returned = await this.run(fnMetadata, paramsObj)
       if (!(returned instanceof ToolNote)) return await this.result(fnMetadata, returned)
       // `withNote(this.toDto(x), …)` with an async toDto: the value is awaited too.
       const result = await this.result(fnMetadata, await returned.value)
@@ -338,6 +337,14 @@ export class ToolInvoker {
       }
       return { isError: true, text: aiResponse, error: callError(error, aiResponse) }
     }
+  }
+
+  private run({ moduleConstructor, name }: IToolFunctionInfo, params: unknown): unknown {
+    if (this.container.isRegistered(ToolSimulations, true)) {
+      const simulations = this.container.resolve(ToolSimulations)
+      return simulations.run(this.container, moduleConstructor, name, params)
+    }
+    return this.container.resolve<any>(moduleConstructor)[name](params)
   }
 
   private async result(fnMetadata: IToolFunctionInfo, response: unknown): Promise<IToolInvocation> {

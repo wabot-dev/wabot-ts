@@ -2,6 +2,7 @@ import { type IConstructor } from '@/core/generics'
 import type { IMindset } from '../../IMindset'
 // Type-only import: keeps this a compile-time reference so there is no runtime
 // module cycle between the mindset and agent features.
+import type { IBehaviorConfig } from '@/feature/behavior'
 import type { IProviderKeyKind } from '@/feature/provider-key'
 import type { IMindsetAgentBinding } from '@/feature/agent/MindsetAgentToolset'
 
@@ -36,6 +37,13 @@ export interface IMindsetConfig {
    * `anthropicKey()`. `models()` says which key each model uses, with `keyId`.
    */
   userKeys?: IProviderKeyKind[]
+  /**
+   * What users may change of how it answers its calls, and the tests that each
+   * change must pass, with `Behaviors`. The mindset reads it with
+   * `CurrentBehavior`. It says which `optionalTools` are on, so there is no
+   * `enabledTools()`.
+   */
+  behavior?: IBehaviorConfig
   /**
    * Cache the mindset's `describe()` + `models()` so they are computed **once per
    * mindset class** and reused across every chat and message, instead of on every

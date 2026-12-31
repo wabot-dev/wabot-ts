@@ -115,6 +115,39 @@ call.record // { keepDays, metadata }, if it would be recorded
 
 To test the app's own code that connects channels, give it the harness's service: `register: [[ConnectedChannels, harness.channels]]`.
 
+## Behaviors that users change — `BehaviorTestHarness`
+
+For a `@mindset({ behavior })` (see `wabot-user-assistants`). With the real models it runs the mandatory cases, as they run in the app. Do it in your CI: the app does not notice that you changed the fixed text of `describe()`.
+
+```typescript
+import { OpenaiRealtimeVoiceEngine } from '@wabot-dev/framework'
+import { OpenaiChatAdapter } from '@wabot-dev/framework/openai' // npm install -D openai
+import { createBehaviorTestHarness } from '@wabot-dev/framework/testing'
+
+const harness = createBehaviorTestHarness({
+  mindset: ReceptionMindset,
+  engine: new OpenaiRealtimeVoiceEngine(), // answers, by text
+  adapter: new OpenaiChatAdapter(), // plays the caller, and judges
+})
+await harness.assertPasses({
+  values: { name: 'Lola', tone: 'friendly', knowledge: 'Open from 8 to 17.' },
+  tools: ['createAppointment'],
+}) // throws with the conversations that went wrong
+```
+
+Without `engine` and `adapter` no model runs and every case passes: it is for testing the code of your page.
+
+```typescript
+const harness = createBehaviorTestHarness({ mindset: ReceptionMindset })
+harness.behaviors // the real service: register: [[Behaviors, harness.behaviors]]
+const { id } = await harness.publish({ values }) // tested and published, for a channel
+harness.fail('Gives no diagnosis', 'It said that it was the flu') // from now on
+```
+
+With it, `createConnectedChannelsHarness` answers as in the app: `connect({ ..., behaviorId: id })`, and `call.session.instructions` has what that version says.
+
+A unit test of the mindset alone gets its values by hand: `new ReceptionMindset(CurrentBehavior.of({ values, metadata }))`.
+
 ## Keys that users bring — `ProviderKeysHarness`
 
 `createProviderKeysHarness()` gives the real `ProviderKeys` service (`harness.keys`) without the providers: every key is accepted, and `harness.refuse('Revoked')` refuses the next one. See `wabot-user-keys`.

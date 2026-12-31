@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
 
 import { Env } from '@/core/env'
+import type { IConstructor } from '@/core/generics'
 import { container, injectable } from '@/core/injection'
 import { Secrets } from '@/core/secrets'
+import { BEHAVIOR_CALL_LINKS, type IBehaviorCallLinks } from '@/feature/behavior'
+import { testCallInstances } from '@/feature/behavior/testCallInstances'
 import {
   ConnectableMetadataStore,
   ConnectedChannel,
@@ -10,8 +13,9 @@ import {
   IConnectableMetadata,
   isVoiceKind,
 } from '@/feature/connected-channel'
+import { channelInstances } from '@/feature/connected-channel/channelInstances'
 import { publicUrl } from '@/feature/http'
-import { VoiceControllerMetadataStore } from '@/feature/voice-call'
+import { VoiceBotMetadataStore, VoiceControllerMetadataStore } from '@/feature/voice-call'
 import { WebVoiceConfig } from './WebVoiceConfig'
 import { WEB_VOICE_LINK_PARAMETER, WebVoiceRefusal } from './webVoiceProtocol'
 
@@ -57,6 +61,8 @@ export interface IWebVoiceGrant {
   auth?: object
   metadata?: Record<string, string>
   channelId?: string
+  /** A version to try, instead of what a channel answers with. */
+  behavior?: { id: string; version: number }
   maxSeconds: number
   expiresAt: number
 }
@@ -88,7 +94,7 @@ export class WebVoiceLinkError extends Error {
  * what it says.
  */
 @injectable()
-export class WebVoiceCalls {
+export class WebVoiceCalls implements IBehaviorCallLinks {
   constructor(
     private secrets: Secrets,
     private env: Env,
@@ -99,18 +105,44 @@ export class WebVoiceCalls {
     if (!options.caller) throw new Error('WebVoiceCalls.create: caller is required')
     const { channelId } = options
     const answers = channelId === undefined ? undefined : await this.answererOf(channelId)
+    return this.link(
+      { ...options, behavior: undefined }, // options may come from a request
+      answers && { ...answers, controllers: [answers.controllerConstructor] },
+    )
+  }
+
+  /** @internal For `Behaviors.testCall`. */
+  async createTest({
+    mindset,
+    caller = 'test',
+    ...options
+  }: Parameters<IBehaviorCallLinks['createTest']>[0]): Promise<IWebVoiceCallLink> {
+    const controllers = container
+      .resolve(VoiceBotMetadataStore)
+      .getVoiceBotsMetadata()
+      .filter(({ mindsetConstructor }) => mindsetConstructor === mindset)
+      .map((bot) => bot.constructor as IConstructor<any>)
+    return this.link({ ...options, caller }, { controllers })
+  }
+
+  private link(
+    options: ICreateWebVoiceCallOptions & Pick<IWebVoiceGrant, 'behavior'>,
+    answers?: IAnswerer,
+  ): IWebVoiceCallLink {
     const maxSeconds = positive(
       'maxSeconds',
       options.maxSeconds ?? answers?.maxSeconds ?? DEFAULT_MAX_SECONDS,
     )
     const ttlSeconds = positive('ttlSeconds', options.ttlSeconds ?? DEFAULT_TTL_SECONDS)
     const path = this.pathOf(options.path, answers)
+    const { caller, auth, metadata, channelId, behavior } = options
     const grant: IWebVoiceGrant = {
       id: randomUUID(),
-      caller: options.caller,
-      auth: options.auth,
-      metadata: options.metadata,
+      caller,
+      auth,
+      metadata,
       channelId,
+      behavior,
       maxSeconds,
       expiresAt: Date.now() + ttlSeconds * 1000,
     }
@@ -145,8 +177,17 @@ export class WebVoiceCalls {
     return container.resolve(ConnectedChannelRepository).findOrThrow(channelId)
   }
 
+  /** @internal What a call has to inject, for its channel or the version to try. */
+  async instancesOf(
+    { behavior }: IWebVoiceGrant,
+    channel: ConnectedChannel | undefined,
+  ): Promise<[unknown, unknown][]> {
+    if (behavior) return testCallInstances(behavior)
+    return channel ? channelInstances(channel) : []
+  }
+
   /** The method that answers the calls of a connected channel. */
-  private async answererOf(channelId: string): Promise<IAnswerer> {
+  private async answererOf(channelId: string): Promise<IConnectableMetadata> {
     const channel = await container.resolve(ConnectedChannelRepository).findOrThrow(channelId)
     const connectables = container.resolve(ConnectableMetadataStore)
     const connectable = connectables.get(channel.to)
@@ -154,23 +195,26 @@ export class WebVoiceCalls {
     if (!connectable || !kind || !isVoiceKind(kind)) {
       throw new Error(`WebVoiceCalls.create: the channel ${channelId} is not for calls`)
     }
+    await channelInstances(channel) // refuses one that nobody answers yet
     return connectable
   }
 
   private pathOf(asked?: string, answers?: IAnswerer): string {
     const paths: string[] = []
     for (const controller of this.store.getAllVoiceControllerConstructors()) {
-      if (answers && answers.controllerConstructor !== controller) continue
+      if (answers && !answers.controllers.includes(controller as IConstructor<any>)) continue
       const metadata = this.store.getVoiceControllerMetadata(controller)
       for (const { channelConfig, functionName } of metadata?.channels ?? []) {
-        if (answers && answers.functionName !== functionName) continue
+        if (answers?.functionName && answers.functionName !== functionName) continue
         if (channelConfig instanceof WebVoiceConfig) paths.push(channelConfig.path)
       }
     }
     if (answers && paths.length === 0) {
+      const { controllers, functionName } = answers
+      const where = controllers.map(({ name }) => name).join(', ') || 'a @voiceController'
       throw new Error(
-        `WebVoiceCalls.create: add @webVoice() to ${answers.controllerConstructor.name}.` +
-          `${answers.functionName}, the method that answers this channel`,
+        `Calls from a page: add @webVoice() to ${where}${functionName ? `.${functionName}` : ''}, ` +
+          'the method that answers them',
       )
     }
     const declared = paths.length ? `Declared: ${paths.join(', ')}` : 'None is declared'
@@ -187,7 +231,15 @@ export class WebVoiceCalls {
   }
 }
 
-type IAnswerer = Pick<IConnectableMetadata, 'controllerConstructor' | 'functionName' | 'maxSeconds'>
+/** Where a call must be answered. */
+interface IAnswerer {
+  controllers: IConstructor<any>[]
+  /** Any of its methods, without it. */
+  functionName?: string
+  maxSeconds?: number
+}
+
+container.register(BEHAVIOR_CALL_LINKS, { useToken: WebVoiceCalls })
 
 /** A link for one channel does not work in another. */
 function contextOf(path: string): string {

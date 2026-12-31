@@ -1,6 +1,6 @@
 ---
 name: wabot-connected-channels
-description: Use when the users of a Wabot app connect their own channels at run time — their Telegram bot, their WhatsApp number, their Twilio phone number — instead of the channels being fixed in the code with @telegram / @kapso / @twilioVoice. Covers @connectable, telegramChannel(), kapsoChannel() and twilioVoiceChannel() (calls: choosing a number, unavailable, maxSeconds, replaceCurrent, trying the bot from a panel with @webVoice and channelId), the ConnectedChannels service (options, choices, connect, configure, pause, resume, remove, send), ConnectedChannelRepository and metadata, CurrentChannel in a mindset or tool, writing your own IChannelKind or IVoiceChannelKind, createConnectedChannelsHarness, and what production needs (WABOT_PUBLIC_URL, WABOT_SECRETS_KEY).
+description: Use when the users of a Wabot app connect their own channels at run time — their Telegram bot, their WhatsApp number, their Twilio phone number — instead of the channels being fixed in the code with @telegram / @kapso / @twilioVoice. Covers @connectable, telegramChannel(), kapsoChannel() and twilioVoiceChannel() (calls: choosing a number, unavailable, maxSeconds, replaceCurrent, behaviorId, trying the bot from a panel with @webVoice and channelId), the ConnectedChannels service (options, choices, connect, configure, pause, resume, remove, send), ConnectedChannelRepository and metadata, CurrentChannel in a mindset or tool, writing your own IChannelKind or IVoiceChannelKind, createConnectedChannelsHarness, and what production needs (WABOT_PUBLIC_URL, WABOT_SECRETS_KEY).
 ---
 
 # Channels that users connect
@@ -162,6 +162,8 @@ They are `CustomError`s with a message for the user, so a REST controller answer
 | `CHANNEL_IN_USE`            | 409  | That number already answers something else; `info.inUse` says what       |
 | `CHANNEL_ACCOUNT_CHANGED`   | 409  | `configure` got the token of another bot                                 |
 | `CHANNEL_PAUSED`            | 409  | `send` by a paused channel                                               |
+| `BEHAVIOR_MISSING`          | 400  | The mindset has a `behavior`, and no `behaviorId` was given              |
+| `BEHAVIOR_NOT_OFFERED`      | 400  | That behavior does not exist, or is of another mindset                   |
 | `CHANNEL_NOT_OPENED`        | 503  | The stored credentials do not open (the key was lost): `configure` again |
 | `SECRETS_KEY_MISSING`       | 503  | `WABOT_SECRETS_KEY` is not set                                           |
 | `PUBLIC_URL_MISSING`        | 503  | `WABOT_PUBLIC_URL` is not an https address                               |
@@ -291,6 +293,26 @@ export class PhonesController {
 - In development Twilio needs a public address: open a tunnel and set `WABOT_PUBLIC_URL`.
 - To record the calls of the numbers whose user wants it: `answer(call, { record })`, see `wabot-voice`.
 
+### Which behavior answers — `behaviorId`
+
+When the mindset of the `@voiceBot` has a `behavior` (its users change it, and each version must pass tests: see `wabot-user-assistants`), say which one answers this number:
+
+```typescript
+await this.channels.connect({
+  to: 'phone',
+  kind: 'twilio',
+  name,
+  config,
+  behaviorId: agent.id, // check before that it is of the same team
+  metadata: { teamId },
+})
+await this.channels.setBehavior(channel.id, other.id) // another one, from the next call on
+```
+
+- Each call takes the version that is published when it starts.
+- A number can be connected before there is one. Until then callers hear `unavailable`, and the channel stays `active`.
+- `channel.behaviorId` says which one it is. It is only for calls: a channel of messages refuses it.
+
 ### Try it from the panel, without calling
 
 Add `@webVoice()` to the method of the `@connectable`, and make the link of the call with the id of the channel:
@@ -317,6 +339,7 @@ async testCall({ id }: ChannelRequest) {
 The page gives the link to `startVoiceCall`, with the button of `wabot-voice` ("Calls from a web page"). The same bot answers as if someone had called that number: `CurrentChannel` is that channel, with its name, its `metadata` and its keys.
 
 - It works with a **paused** number too: connect it, pause it, try it, and `resume` it when it answers well.
+- With a `behavior`, it answers with the published version (409 `BEHAVIOR_NOT_PUBLISHED` if there is none). To talk to a draft, with no real tool, use `behaviors.testCall(id, version)`.
 - **The tools run for real**, and the call is charged to the same keys. A tool that should not book or charge in a test checks `CurrentCall`: `connection.channelName === webVoiceChannelName`.
 - The page hears more than a phone does. Before publishing a number, call it once.
 

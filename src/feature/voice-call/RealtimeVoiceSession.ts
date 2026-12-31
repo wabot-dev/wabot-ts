@@ -338,7 +338,8 @@ function isBenignCancelRace(error: unknown): boolean {
   )
 }
 
-function withEndCallTool(tools: IToolSchema[], enabled: boolean): IToolSchema[] {
+/** @internal */
+export function withEndCallTool(tools: IToolSchema[], enabled: boolean): IToolSchema[] {
   if (!enabled) return tools
   if (tools.some((tool) => tool.name === END_CALL_TOOL_NAME)) return tools
   return [...tools, END_CALL_TOOL]

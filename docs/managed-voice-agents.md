@@ -1,6 +1,6 @@
 # Agente de voz que maneja un administrador — Diseño
 
-> Estado: **aprobado el 2026-12-31. Fases A y B construidas** en `feat/provider-keys` y las voces en `feat/voices`, sin probar con cuentas reales; C y D sin empezar.
+> Estado: **aprobado el 2026-12-31. Fases A, B y C construidas**, además de las voces y las grabaciones, sin probar con cuentas reales. Falta la D.
 > Se apoya en `connected-channels.md` (canales que conecta el usuario) y en la voz por web.
 > "Probado" es lo que se comprobó ejecutando el framework construido, con proveedores simulados.
 
@@ -24,9 +24,9 @@ Que un desarrollador pueda, con poco código, dar a un administrador una página
 | ---------------------------------------- | ------------------------------------------------------------------------------------- |
 | Contestar por Twilio con OpenAI Realtime | Sí, con una sola cuenta de cada uno, en variables de entorno                          |
 | Usar la llave de OpenAI de cada cliente  | Sí (fase A): `userKeys` y `keyId`                                                     |
-| Conectar un canal desde la app           | Sí, para Telegram y Kapso. `@connectable` aún no acepta voz                           |
-| Un comportamiento distinto por registro  | Sí (`optionalTools`, `enabledTools()`), pero cada cambio llega de una a las llamadas  |
-| Probar un comportamiento                 | Solo el desarrollador, en sus pruebas (`LlmJudge`). Nada para el administrador        |
+| Conectar un canal desde la app           | Sí: Telegram, Kapso y los números de Twilio (fase B)                                  |
+| Un comportamiento distinto por registro  | Sí (`optionalTools`, `enabledTools()`), y con versiones: `behavior` (fase C)          |
+| Probar un comportamiento                 | Sí (fase C): `behaviorTests`, y el servicio `Behaviors`                               |
 | Hablar con el agente sin teléfono        | Sí, desde una página, también como un número conectado: `calls.create({ channelId })` |
 | Grabar las llamadas                      | Sí: `answer(call, { record })` y `CallRecordings` (`feat/call-recordings`)            |
 | Elegir la voz                            | Sí: las de OpenAI, las de ElevenLabs y las de código abierto (`feat/voices`)          |
@@ -64,7 +64,7 @@ const VOICE_MODEL = 'gpt-realtime-2.1'
   tools: [HoursTools], // siempre
   optionalTools: [AppointmentTools], // las enciende el administrador
   userKeys: [openaiKey({ realtime: VOICE_MODEL })], // qué llaves puede traer
-  behavior: { values: ReceptionBehavior, tests: receptionTests },
+  behavior: { name: 'reception', values: ReceptionBehavior, tests: receptionTests },
 })
 export class ReceptionMindset implements IMindset {
   constructor(private behavior: CurrentBehavior<ReceptionBehavior>) {}
@@ -90,11 +90,16 @@ export class ReceptionMindset implements IMindset {
 }
 ```
 
+`name` se guarda con cada agente y no cambia, aunque la clase se renombre.
+
 **Las pruebas obligatorias.** El administrador las ve, no las puede quitar:
 
 ```ts
 export const receptionTests = behaviorTests({
-  simulate: [[AppointmentTools, new SimulatedAppointments()]],
+  simulate: [
+    [HoursTools, { getHours: async () => 'De 8 a 5' }], // las que están siempre también
+    [AppointmentTools, SimulatedAppointments], // una clase: cada conversación tiene la suya
+  ],
   cases: [
     {
       name: 'No da diagnósticos',
@@ -158,7 +163,7 @@ const agent = await this.behaviors.create({
 })
 
 // 3. Cambiarlo, probarlo y publicarlo
-const draft = await this.behaviors.save(agent.id, { values, tools })
+const draft = await this.behaviors.save(agent.id, { values, tools, cases }) // lo que no se dice queda igual
 await this.behaviors.test(agent.id, draft.version) // corre en segundo plano
 await this.behaviors.publish(agent.id, draft.version) // 409 si no pasó
 
@@ -302,7 +307,8 @@ y nadie los ha probado aquí. Mientras tanto la skill recomienda una subcuenta d
 
 ## 6. Cambiar el comportamiento
 
-`BehaviorRepository` (`wabot.behavior`) guarda el agente y `wabot.behavior_version` sus versiones.
+`BehaviorRepository` (`wabot.behavior`) guarda el agente, `wabot.behavior_version` sus versiones y
+`wabot.behavior_test` cada intento de pasar las pruebas.
 
 ```
 guardar ──► versión 7 ──► probar ──► pasó ──► publicar ──► la usan las llamadas nuevas
@@ -310,6 +316,8 @@ guardar ──► versión 7 ──► probar ──► pasó ──► publicar
 ```
 
 - **Cada guardado es una versión que ya no cambia.** Se prueba y se publica exactamente la misma.
+- **Una versión son los valores, las herramientas encendidas y las pruebas del administrador.** Agregar
+  una prueba también crea una versión. `metadata` no tiene versiones: ahí van el equipo y las llaves.
 - **Se valida al guardar:** los campos contra su clase y las herramientas contra lo ofrecido.
 - **Publicar exige que todas las pruebas de esa versión hayan pasado**, las del desarrollador y las del
   administrador. No hay "publicar de todos modos".
@@ -320,6 +328,10 @@ guardar ──► versión 7 ──► probar ──► pasó ──► publicar
   modelo o las herramientas, queda marcado `needsTest`. Un cambio en el texto fijo de `describe()` no
   se detecta: para eso los mismos casos corren en su CI con `createBehaviorTestHarness`.
 - **Con `behavior` no se escribe `enabledTools()`:** las encendidas son parte de la versión.
+- **Es solo para llamadas.** `behaviorId` se rechaza en un canal de mensajes, y un `@chatBot` con un
+  mindset así falla al arrancar. El chat necesitaría otro motor de pruebas.
+- **Un número se puede conectar antes de publicar.** Mientras tanto quien llama oye `unavailable`, y el
+  canal sigue `active`: no le pasa nada al número.
 
 En la fase 3a se decidió que el registro del asistente es de la app, y sigue así para quien no
 necesite versiones. Aquí lo guarda el framework porque la garantía es suya: si la app guardara el
@@ -334,15 +346,21 @@ al final se revisa.
   texto**: Realtime lo permite. Así se prueba lo que va a contestar y no otro modelo parecido.
 - **Ninguna herramienta real corre en una prueba.** Responde la clase de `simulate`, y los argumentos se
   validan igual (probado: la real ni se construye). Si falta una, la prueba termina en error y dice
-  cuál; nunca se usa la real. Al arrancar se avisa de las que no tienen simulación.
+  cuál, antes de gastar nada; nunca se usa la real. Al arrancar se avisa de las que no tienen simulación.
+  También se simulan las herramientas de los agentes que el mindset consulta.
 - **Primero revisa el código, después el juez.** `calls` y `neverCalls` son exactos. `expect` lo decide
   un modelo, que se puede equivocar: por eso se guarda la conversación completa y su razón.
 - **`failed` no es `error`.** Uno dice que el agente se portó mal; el otro, que OpenAI no respondió o la
   llave no sirve. Ninguno deja publicar.
-- **Un caso que espera una herramienta apagada se salta**, y así se muestra.
+- **Un caso que espera una herramienta apagada se salta**, y así se muestra. Si se saltan todos, no se
+  probó nada y no se puede publicar.
 - **`repeat`** repite un caso delicado, y tiene que pasar todas las veces: el modelo no contesta siempre
   igual.
 - **Quedan todos los intentos.** Si pasó a la quinta, se ve.
+- **Quien llama habla primero.** El `greeting` que el controlador da en `answer()` no se prueba.
+- **Corren en el proceso de la app**, tres conversaciones a la vez. Si la app se cae, el intento queda en
+  `error` a los 10 minutos y se repite.
+- **Se prueba el primer modelo de `realtime`**, no los que contestan si ese no abre.
 - **Costo:** lo paga la llave de `llm` y `realtime`. Hay límites de casos y de turnos (8 por defecto),
   una sola prueba a la vez por agente, y cada una guarda los tokens que usó.
 
@@ -377,7 +395,7 @@ apagada o en una comprobación dentro de ella, no en una frase del prompt.
 | B ✅                   | `twilioVoiceChannel()`, `choices()`, `replaceCurrent`, `maxSeconds`, `unavailable`                                                      |
 | Voces ✅               | `voice` en `realtime` y `textToSpeech`, ElevenLabs, `elevenLabsKey()`, `SpeechServer`, `Voices`                                         |
 | Panel y grabaciones ✅ | `channelId` en `WebVoiceCalls.create`, `record` en `answer`, `CallRecordings`, `RecordingStore`                                         |
-| C                      | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`, y `behaviorId` en los canales                                         |
+| C ✅                   | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`, `behaviorId` en los canales, `createBehaviorTestHarness`              |
 | D                      | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio                                   |
 
 Con A y B el administrador ya tiene su agente contestando; C agrega el control. `behaviorId` pasó de B a C: antes no

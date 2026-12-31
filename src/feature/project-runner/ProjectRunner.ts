@@ -26,6 +26,7 @@ import {
   stopChatControllers,
 } from '@/feature/chat-controller'
 import { startConnectedChannels } from '@/feature/connected-channel'
+import { checkBehaviors } from '@/feature/behavior'
 import { ProviderKeyKindStore } from '@/feature/provider-key'
 import { SocketServerProvider } from '@/feature/socket'
 import { JobExecutor } from '@/feature/async/JobExecutor'
@@ -561,6 +562,7 @@ export class ProjectRunner {
         'WABOT_SECRETS_KEY is not set, so nobody can bring a key with userKeys: they are stored sealed (openssl rand -base64 32)',
       )
     }
+    const stopBehaviorTests = await checkBehaviors()
     const chatAdapters = this.chatAdapters ?? (await this.resolveDefaultChatAdapters())
     if (chatAdapters.length > 0) {
       runChatAdapters(chatAdapters)
@@ -661,6 +663,7 @@ export class ProjectRunner {
       components,
       chatChannels,
       stopConnectedChannels,
+      stopBehaviorTests,
       voiceChannels,
       httpServerProvider,
     )
@@ -677,6 +680,7 @@ export class ProjectRunner {
     components: DiscoveredComponents,
     chatChannels: IChatChannel[],
     stopConnectedChannels: (() => Promise<void>) | null,
+    stopBehaviorTests: (() => Promise<void>) | null,
     voiceChannels: IVoiceChannel[],
     httpServerProvider: HttpServerProvider,
   ): void {
@@ -696,6 +700,9 @@ export class ProjectRunner {
         phase: 'intake',
         run: stopConnectedChannels,
       })
+    }
+    if (stopBehaviorTests) {
+      shutdown.register({ name: 'behavior-tests', phase: 'drain', run: stopBehaviorTests })
     }
     if (voiceChannels.length > 0) {
       shutdown.register({

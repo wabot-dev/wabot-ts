@@ -184,6 +184,8 @@ export class VoiceController {
 
 Con `@webVoice()` en el mismo método, tu panel de control habla con **el mismo bot sin llamar**. Con `answer(call, { record: { keepDays: 90 } })` la llamada **queda grabada**, y `CallRecordings` la lista, la reproduce y la borra.
 
+**Un agente que cambia tu cliente, sin sorpresas:** con `@mindset({ behavior })` dices qué puede cambiar y qué pruebas son obligatorias. Cada cambio es una versión que un modelo llama como lo haría una persona; si no pasa, no llega a las llamadas. `Behaviors` guarda, prueba, publica y devuelve a la versión anterior.
+
 ---
 
 ## ⏱️ Async: commands, crons y transacciones

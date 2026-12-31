@@ -15,6 +15,7 @@ import {
   normalizeMindsetCache,
 } from './metadata/mindsets/IMindsetConfig'
 import { ILoadedMindset, MindsetCache } from './MindsetCache'
+import { CurrentBehavior } from '@/feature/behavior/CurrentBehavior'
 import { DescriptionMetadataStore } from '@/core/description'
 import { IToolSchema, ToolInvoker, ToolMetadataStore } from '@/feature/tool'
 import { checkOptionalTools, toolsTurnedOff } from '@/feature/tool/optionalTools'
@@ -39,6 +40,8 @@ export class MindsetOperator {
   /** The names of the tools and agents that `enabledTools()` turns on. */
   private optional = new Set<string>()
   private cacheConfig?: IMindsetCacheConfig
+  /** With `@mindset({ behavior })`: what a user chose, the tools that are on included. */
+  private behavior?: CurrentBehavior<object>
   /** Per-operator memo: one `describe()`+`models()` per message, across round-trips. */
   private loaded?: Promise<ILoadedMindset>
 
@@ -52,12 +55,14 @@ export class MindsetOperator {
   ) {
     this.metadata = metadataStore.getMindsetInfo(this.mindset.constructor as any)
     this.cacheConfig = normalizeMindsetCache(this.metadata.config?.cache)
+    if (this.metadata.config?.behavior) this.behavior = container.resolve(CurrentBehavior)
 
     const toolClasses = mindsetToolClasses(this.metadata.config)
     const { agents = [], optionalTools = [], optionalAgents = [] } = this.metadata.config ?? {}
     checkOptionalTools(this.mindset, toolClasses, {
       tools: optionalTools,
       count: optionalTools.length + optionalAgents.length,
+      inBehavior: this.behavior !== undefined,
     })
     this.toolInvoker = new ToolInvoker(
       [...toolClasses, ...optionalTools],
@@ -104,7 +109,7 @@ export class MindsetOperator {
 
   private async doLoad(): Promise<ILoadedMindset> {
     const cls = this.mindset.constructor
-    const key = this.cacheConfig && (await (this.mindset as IMindset).cacheKey?.())
+    const key = this.cacheConfig && (await this.cacheKey())
     if (this.cacheConfig) {
       const cached = this.cache.get(cls, key)
       if (cached && !this.isStale(cached)) return cached
@@ -112,11 +117,24 @@ export class MindsetOperator {
     const [description, models, enabledTools] = await Promise.all([
       this.mindset.describe(),
       this.mindset.models(),
-      this.optional.size > 0 ? (this.mindset as IMindset).enabledTools?.() : undefined,
+      this.optional.size > 0 ? this.enabledTools() : undefined,
     ])
     const loaded: ILoadedMindset = { description, models, enabledTools, generatedAt: Date.now() }
     if (this.cacheConfig) this.cache.set(cls, loaded, key)
     return loaded
+  }
+
+  private async cacheKey(): Promise<string | undefined> {
+    const key = await (this.mindset as IMindset).cacheKey?.()
+    if (!this.behavior) return key
+    // Without it, everybody would get the behavior that was read first.
+    return JSON.stringify([this.behavior.cacheKey(), key])
+  }
+
+  /** Async, so that one that throws does not leave the promises next to it with nobody waiting. */
+  private async enabledTools(): Promise<string[] | undefined> {
+    if (this.behavior) return this.behavior.enabledTools()
+    return (this.mindset as IMindset).enabledTools?.()
   }
 
   private isStale(loaded: ILoadedMindset): boolean {

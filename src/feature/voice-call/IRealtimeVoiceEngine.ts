@@ -1,4 +1,5 @@
 import { Secret } from '@/core/secrets'
+import type { ILanguageModelUsage } from '@/feature/chat-bot'
 import { IToolSchema } from '@/feature/tool'
 import { VoiceAudioFormat } from './IVoiceMediaStream'
 
@@ -82,6 +83,8 @@ export interface IRealtimeVoiceEngineSession {
    * surface it may omit it.
    */
   onResponseDone?(listener: () => void): void
+  /** The tokens of each response. Optional: for providers that say them. */
+  onUsage?(listener: (usage: ILanguageModelUsage) => void): void
   /** The model wants to call a tool. */
   onFunctionCall(listener: (call: IRealtimeFunctionCall) => void): void
   onClose(listener: () => void): void

@@ -6,8 +6,10 @@ import { Locker } from '@/core/lock'
 import { Logger } from '@/core/logger'
 import { Secrets } from '@/core/secrets'
 import { modelInfo } from '@/core/validation'
+import { BehaviorMetadataStore, BehaviorRepository } from '@/feature/behavior'
 import { IChatConnection, IChatMessage } from '@/feature/chat-bot'
 import { buildModelSchema, IToolParameterSchema } from '@/feature/tool'
+import { VoiceBotMetadataStore } from '@/feature/voice-call'
 import {
   ActiveChannels,
   CONNECTED_CHANNELS_ROUTE,
@@ -53,6 +55,11 @@ export interface IConnectChannelReq {
   /** What the user calls it. */
   name: string
   config: object
+  /**
+   * How its calls are answered (`Behaviors`), when the mindset of the
+   * `@connectable` has a `behavior`. Check that it is of the same user.
+   */
+  behaviorId?: string
   /** Links to the app's own data. Find the channels by it with `ConnectedChannelRepository`. */
   metadata?: Record<string, string>
   /** Connect it even if it already serves something else, which comes back when it is removed. */
@@ -136,6 +143,7 @@ export class ConnectedChannels {
     this.secrets.assertReady()
     const origin = this.receiver.origin(kind)
     this.refuseFixed(kind, req.config)
+    await this.checkBehavior(req.to, kind, req.behaviorId)
     const config = this.active.validate(kind, req.config)
     const account = await this.ask(kind, () => kind.verify(config))
     const { externalId, label } = account
@@ -158,6 +166,7 @@ export class ConnectedChannels {
       status: 'failing',
       lastError: 'It was not set up',
       failingSince: Date.now(),
+      behaviorId: req.behaviorId,
       metadata: req.metadata ?? {},
     })
     await this.locker.withKey(`connected-channel:${kind.kind}:${externalId}`).run(async () => {
@@ -216,6 +225,13 @@ export class ConnectedChannels {
       stored.setConfig({ ...sealed, label, webhookSecret })
     })
     return updated.status === 'paused' ? updated : this.activate(updated, kind)
+  }
+
+  /** Answer its calls with another behavior, from the next one on. */
+  async setBehavior(id: string, behaviorId: string): Promise<ConnectedChannel> {
+    const channel = await this.repository.findOrThrow(id)
+    await this.checkBehavior(channel.to, this.offered(channel.to, channel.kind), behaviorId)
+    return this.active.update(id, (stored) => stored.setBehavior(behaviorId))
   }
 
   /** Stop answering. What arrives meanwhile is ignored, also after `resume`. */
@@ -282,6 +298,40 @@ export class ConnectedChannels {
       })
     }
     return kind
+  }
+
+  /** Refuse one that would leave the calls without an answer. */
+  private async checkBehavior(
+    to: string,
+    kind: IConnectableKind,
+    behaviorId: string | undefined,
+  ): Promise<void> {
+    const refuse = (code: string, message: string) =>
+      new CustomError({ httpCode: 400, code, message })
+    const offered = isVoiceKind(kind) ? this.behaviorsOf(to) : []
+    if (!behaviorId) {
+      if (offered.length === 0 || offered.includes(undefined)) return
+      throw refuse('BEHAVIOR_MISSING', `Say with which behavior '${to}' answers: behaviorId`)
+    }
+    const behavior = await container.resolve(BehaviorRepository).find(behaviorId)
+    if (behavior && offered.includes(behavior.of)) return
+    throw refuse(
+      'BEHAVIOR_NOT_OFFERED',
+      behavior
+        ? `A behavior of '${behavior.of}' cannot answer in '${to}'`
+        : `There is no behavior ${behaviorId}`,
+    )
+  }
+
+  /** The names of the behaviors that the bots of a controller have; `undefined` for one without. */
+  private behaviorsOf(to: string): (string | undefined)[] {
+    const { controllerConstructor } = this.connectables.get(to)!
+    const behaviors = container.resolve(BehaviorMetadataStore)
+    return container
+      .resolve(VoiceBotMetadataStore)
+      .getVoiceBotsMetadata()
+      .filter((bot) => bot.constructor === controllerConstructor)
+      .map(({ mindsetConstructor }) => behaviors.of(mindsetConstructor)?.name)
   }
 
   private refuseFixed(kind: IConnectableKind, given: object): void {

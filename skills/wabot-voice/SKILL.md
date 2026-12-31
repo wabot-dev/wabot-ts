@@ -339,6 +339,8 @@ export default island(CallButton)
 
 **To try the phone bot without calling**, put `@webVoice()` on the same method as `@twilioVoice` or `@connectable`: the same mindset, tools and voice answer. The tools run for real; `connection.channelName === webVoiceChannelName` says that it comes from a page.
 
+**When the users of the app change how the bot behaves**, let each change be a version that must pass tests before it answers: `@mindset({ behavior })`, in `wabot-user-assistants`. `behaviors.testCall(id, version)` gives the link to talk to a draft, and there no real tool runs.
+
 ## Recording the calls — `CallRecordings`
 
 `record` keeps the audio of a call, by phone or from a page and with any voice:

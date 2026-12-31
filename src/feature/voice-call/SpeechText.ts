@@ -60,7 +60,7 @@ export class SpeechText {
  * Some realtime models leak their control tokens (`<|audio_text|>`) when they
  * answer in text, and a voice would read them aloud.
  */
-function withoutTokens(text: string): string {
+export function withoutTokens(text: string): string {
   return text.replace(/<\|[^<>]*?\|>/g, '')
 }
 

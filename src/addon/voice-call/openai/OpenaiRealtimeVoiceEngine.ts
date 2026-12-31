@@ -1,5 +1,6 @@
 import { singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
+import type { ILanguageModelUsage } from '@/feature/chat-bot'
 import { IToolSchema } from '@/feature/tool'
 import {
   IRealtimeFunctionCall,
@@ -137,6 +138,7 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   private textListener?: (delta: string) => void
   private speechStartedListener?: () => void
   private responseDoneListener?: () => void
+  private usageListener?: (usage: ILanguageModelUsage) => void
   private functionCallListener?: (call: IRealtimeFunctionCall) => void
   private closeListener?: () => void
   private errorListener?: (error: unknown) => void
@@ -238,6 +240,9 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   onResponseDone(listener: () => void) {
     this.responseDoneListener = listener
   }
+  onUsage(listener: (usage: ILanguageModelUsage) => void) {
+    this.usageListener = listener
+  }
   onFunctionCall(listener: (call: IRealtimeFunctionCall) => void) {
     this.functionCallListener = listener
   }
@@ -246,6 +251,16 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   }
   onError(listener: (error: unknown) => void) {
     this.errorListener = listener
+  }
+
+  private usageOf(usage: Record<string, any>): ILanguageModelUsage {
+    return {
+      inputTokens: usage.input_tokens ?? 0,
+      outputTokens: usage.output_tokens ?? 0,
+      cacheReadTokens: usage.input_token_details?.cached_tokens || undefined,
+      provider: 'openai',
+      model: this.config.model,
+    }
   }
 
   private sendQueuedResponse() {
@@ -292,6 +307,7 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
       case 'response.done':
         this.responseActive = false
         this.cancelling = false
+        if (msg.response?.usage) this.usageListener?.(this.usageOf(msg.response.usage))
         // Without this, a bot that says nothing (no credit left) leaves no trace.
         if (msg.response?.status === 'failed') {
           this.errorListener?.(

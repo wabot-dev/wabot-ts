@@ -5,7 +5,6 @@ import { Auth } from '@/core/auth'
 import { Idempotency } from '@/core/idempotency'
 import { injectable } from '@/core/injection'
 import { Logger } from '@/core/logger'
-import { CurrentChannel } from '@/feature/connected-channel'
 import { ExpressProvider } from '@/feature/express'
 import { WebSocketRoutes } from '@/feature/http'
 import { IIncomingVoiceCall, IVoiceChannel } from '@/feature/voice-call'
@@ -103,6 +102,7 @@ export class WebVoiceChannel implements IVoiceChannel {
       return
     }
     const channel = await this.calls.channelOf(grant)
+    const instances = await this.calls.instancesOf(grant, channel)
     if (media.isClosed) return
 
     limit = setTimeout(() => media.hangup('time-limit'), grant.maxSeconds * 1000)
@@ -123,7 +123,7 @@ export class WebVoiceChannel implements IVoiceChannel {
       voice: this.config.voice,
       injectInstances: [
         ...(grant.auth ? [[Auth, authOf(grant.auth)] as [any, any]] : []),
-        ...(channel ? [[CurrentChannel, CurrentChannel.of(channel)] as [any, any]] : []),
+        ...instances,
       ],
     })
   }

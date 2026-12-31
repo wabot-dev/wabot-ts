@@ -28,6 +28,7 @@ export interface IConnectedChannelData extends IEntityData {
   receivesAt?: string
   lastError?: string
   failingSince?: number
+  behaviorId?: string
   metadata?: Record<string, string>
 }
 
@@ -83,6 +84,11 @@ export class ConnectedChannel extends Entity<IConnectedChannelData> {
     return this.data.failingSince ? new Date(this.data.failingSince) : undefined
   }
 
+  /** The behavior that its calls are answered with: see `Behaviors`. */
+  get behaviorId(): string | undefined {
+    return this.data.behaviorId
+  }
+
   /** The app's links to its own data (a team, an assistant). */
   get metadata(): Record<string, string> {
     return this.data.metadata ?? {}
@@ -94,6 +100,11 @@ export class ConnectedChannel extends Entity<IConnectedChannelData> {
 
   setMetadata(metadata: Record<string, string>): void {
     this.data.metadata = metadata
+  }
+
+  /** @internal */
+  setBehavior(behaviorId: string): void {
+    this.data.behaviorId = behaviorId
   }
 
   /** @internal */

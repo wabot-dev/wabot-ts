@@ -236,6 +236,7 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
   /**
    * A person calls a connected channel. It says what the model that would talk
    * to them is opened with: no model runs. `undefined` if the channel is paused.
+   * Rejects if it has a behavior without a published version.
    */
   async call(
     channel: ConnectedChannel | string,
@@ -252,7 +253,7 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
       record: undefined,
     }
     const closed: (() => void)[] = []
-    const [target, incoming] = this.calls.prepare(stored, {
+    const [target, incoming] = await this.calls.prepare(stored, {
       connection: {
         callId: randomUUID(),
         from: options.from ?? '+15550000001',

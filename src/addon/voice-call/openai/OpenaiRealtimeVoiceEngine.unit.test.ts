@@ -410,6 +410,30 @@ test.describe('OpenaiRealtimeVoiceEngine', () => {
     assert.equal(done, 2)
   })
 
+  test('says the tokens of each response', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    const seen: unknown[] = []
+    session.onUsage((usage) => seen.push(usage))
+    const usage = {
+      total_tokens: 120,
+      input_tokens: 100,
+      output_tokens: 20,
+      input_token_details: { cached_tokens: 64, text_tokens: 100, audio_tokens: 0 },
+    }
+    socket.emitMessage({ type: 'response.done', response: { status: 'completed', usage } })
+    socket.emitMessage({ type: 'response.done', response: { status: 'cancelled' } })
+    assert.deepEqual(seen, [
+      {
+        inputTokens: 100,
+        outputTokens: 20,
+        cacheReadTokens: 64,
+        provider: 'openai',
+        model: 'gpt-realtime-2.1',
+      },
+    ])
+  })
+
   test('response.done fires onResponseDone (ends the greeting window)', () => {
     const socket = new FakeSocket()
     const session = new OpenaiRealtimeVoiceEngineSession(socket, config())

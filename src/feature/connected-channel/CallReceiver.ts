@@ -1,6 +1,7 @@
 import { CustomError } from '@/core/error'
 import { container, DependencyContainer, singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
+import { BehaviorNotPublishedError } from '@/feature/behavior'
 import { WebSocketRoutes } from '@/feature/http'
 import {
   IIncomingVoiceCall,
@@ -10,10 +11,10 @@ import {
   VoiceSocket,
 } from '@/feature/voice-call'
 import { ActiveChannels, CONNECTED_CHANNELS_ROUTE } from './ActiveChannels'
+import { channelInstances } from './channelInstances'
 import { ConnectableMetadataStore } from './ConnectableMetadataStore'
 import { ConnectedChannel } from './ConnectedChannel'
 import { ConnectedChannelRepository } from './ConnectedChannelRepository'
-import { CurrentChannel } from './CurrentChannel'
 import {
   IActiveVoiceChannel,
   IChannelAnswer,
@@ -74,10 +75,15 @@ export class CallReceiver {
       if (this.stopped) {
         throw new CustomError({ httpCode: 503, message: 'The app is shutting down' })
       }
+      await channelInstances(channel)
       const answer = await kind.answer(this.open(channel, kind), request)
       await this.active.noteWorking(channel)
       return answer
     } catch (error) {
+      if (error instanceof BehaviorNotPublishedError) {
+        logger.warn(`The channel ${channel.id} cannot take calls yet: ${error.message}`)
+        return kind.decline(this.unavailable(channel))
+      }
       await this.active.noteFailure(channel.id, error)
       const unavailable = this.unavailable(channel)
       // An error lets the provider do what it has for them, like another URL.
@@ -96,7 +102,7 @@ export class CallReceiver {
         throw new Error('no channel is connected here')
       }
       const call = await kind.connect(this.open(channel, kind), socket)
-      await runVoiceCall(...this.prepare(channel, call))
+      await runVoiceCall(...(await this.prepare(channel, call)))
     } catch (error) {
       logger.warn(`Refused the audio of a call: ${error instanceof Error ? error.message : error}`)
       socket.close(POLICY_VIOLATION)
@@ -104,10 +110,11 @@ export class CallReceiver {
   }
 
   /** A call as `runVoiceCall` takes it, with the time it may last already running. */
-  prepare(
+  async prepare(
     channel: ConnectedChannel,
     call: IIncomingVoiceCall,
-  ): [IVoiceCallTarget, IIncomingVoiceCall] {
+  ): Promise<[IVoiceCallTarget, IIncomingVoiceCall]> {
+    const instances = await channelInstances(channel)
     const connectable = this.connectables.get(channel.to)!
     const { controllerConstructor, functionName, maxSeconds = DEFAULT_MAX_SECONDS } = connectable
     const limit = setTimeout(() => call.media.hangup('time-limit'), maxSeconds * 1000)
@@ -117,10 +124,7 @@ export class CallReceiver {
       {
         ...call,
         connection: { ...call.connection, channelId: channel.id, metadata: channel.metadata },
-        injectInstances: [
-          ...(call.injectInstances ?? []),
-          [CurrentChannel, CurrentChannel.of(channel)],
-        ],
+        injectInstances: [...(call.injectInstances ?? []), ...instances],
       },
     ]
   }
