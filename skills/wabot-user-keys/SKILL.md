@@ -207,7 +207,11 @@ Let the errors of the provider out with their HTTP `status` (or as the `cause` o
 import { createProviderKeysHarness } from '@wabot-dev/framework/testing'
 
 const harness = createProviderKeysHarness()
-const key = await harness.keys.connect({ to: ReceptionMindset, provider: 'openai', key: 'any-key' })
+const key = await harness.keys.connect({
+  to: ReceptionMindset,
+  provider: 'openai',
+  key: 'sk-for-tests',
+})
 harness.repository // ProviderKeyRepository
 harness.refuse('It was revoked') // the provider refuses the next key
 ```
