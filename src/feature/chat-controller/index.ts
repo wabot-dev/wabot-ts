@@ -1,5 +1,6 @@
 export * from './metadata'
 export * from './ChatResolver'
+export { drainChatControllers } from './chatTurns'
 export * from './IChannelMessage'
 export * from './IChatChannel'
 export * from './IMessageContext'

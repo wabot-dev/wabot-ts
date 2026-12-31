@@ -172,11 +172,13 @@ export class TelegramChannel implements IChatChannel {
     }
   }
 
-  connect(): void {
-    this.bot.start()
+  // Polls until disconnect(). Rejects when Telegram refuses the token, or when
+  // another process is polling with it.
+  connect(): Promise<void> {
+    return this.bot.start()
   }
 
-  disconnect(): void {
-    this.bot.stop()
+  disconnect(): Promise<void> {
+    return this.bot.stop()
   }
 }

@@ -13,7 +13,12 @@ import { AuditLog } from '@/core/audit'
 import { setupCrashHandlers, ShutdownManager } from '@/core/lifecycle'
 import { buildPgPoolConfig, trackPgPool } from '@/feature/pg'
 import { IChatAdapter, runAudioAdapters, runChatAdapters } from '@/feature/chat-bot'
-import { IChatChannel, runChatControllers, stopChatControllers } from '@/feature/chat-controller'
+import {
+  drainChatControllers,
+  IChatChannel,
+  runChatControllers,
+  stopChatControllers,
+} from '@/feature/chat-controller'
 import { SocketServerProvider } from '@/feature/socket'
 import { JobExecutor } from '@/feature/async/JobExecutor'
 import {
@@ -664,6 +669,9 @@ export class ProjectRunner {
     }
 
     // drain — let in-flight work finish
+    if (chatChannels.length > 0) {
+      shutdown.register({ name: 'chat-turns', phase: 'drain', run: () => drainChatControllers() })
+    }
     if (components.commandHandlers.length > 0) {
       const drainMs =
         container.resolve(Env).requireNumber('WABOT_SHUTDOWN_TIMEOUT_SECONDS', { default: 30 }) *

@@ -16,6 +16,7 @@ export function wasender(config?: IWasenderChannelConfig) {
       functionName: propertyKey.toString(),
       controllerConstructor: target.constructor as IConstructor<any>,
       channelConfig: new WasenderChannelConfig(resolvedConfig),
+      channelId: resolvedConfig.channelId,
     })
   }
 }

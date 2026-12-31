@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Api } from 'grammy'
 import type { Message } from 'grammy/types'
+import { waitUntil } from '@/testing'
 import { TelegramChannel } from './TelegramChannel'
 import { TelegramChannelConfig } from './TelegramChannelConfig'
 
@@ -154,5 +155,33 @@ test.describe('TelegramChannel.extractMedia', () => {
   test('returns empty arrays when there is no media', async () => {
     const result = await extractMedia(makeChannel(), makeApi([]), { text: 'just text' })
     assert.deepEqual(result, { images: [], documents: [], audios: [] })
+  })
+})
+
+test.describe('TelegramChannel.connect', () => {
+  test('rejects when Telegram refuses, and can be connected again', async () => {
+    const channel = makeChannel()
+    channel.listen(async () => {})
+    const calls: string[] = []
+    let conflict = true
+    ;(channel as any).bot.api.config.use(async (_: unknown, method: string) => {
+      calls.push(method)
+      if (method === 'getMe') {
+        return { ok: true, result: { id: 1, is_bot: true, first_name: 'B', username: 'b_bot' } }
+      }
+      if (method !== 'getUpdates') return { ok: true, result: true }
+      if (conflict) return { ok: false, error_code: 409, description: 'Conflict' }
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return { ok: true, result: [] }
+    })
+
+    await assert.rejects(channel.connect(), /409/)
+
+    conflict = false
+    calls.length = 0
+    const connected = channel.connect()
+    await waitUntil(async () => calls.includes('getUpdates')) // polling again
+    await channel.disconnect()
+    await connected
   })
 })

@@ -7,7 +7,13 @@ import { IHubSpotAttachment } from './IHubSpotWebhookEvent'
 type FetchCall = { url: string; init?: RequestInit }
 
 function stubFetch(
-  responses: Array<{ ok: boolean; status?: number; body?: ArrayBuffer; statusText?: string }>,
+  responses: Array<{
+    ok: boolean
+    status?: number
+    body?: ArrayBuffer
+    statusText?: string
+    contentType?: string
+  }>,
 ): { calls: FetchCall[]; restore: () => void } {
   const calls: FetchCall[] = []
   const originalFetch = globalThis.fetch
@@ -19,6 +25,7 @@ function stubFetch(
       ok: spec.ok,
       status: spec.status ?? (spec.ok ? 200 : 500),
       statusText: spec.statusText ?? '',
+      headers: new Headers(spec.contentType ? { 'content-type': spec.contentType } : {}),
       async arrayBuffer() {
         return spec.body ?? new ArrayBuffer(0)
       },
@@ -52,12 +59,10 @@ test.describe('downloadHubSpotAttachments', () => {
 
   test('downloads an attachment and encodes its bytes as a base64 data-URI', async () => {
     const body = bufferToArrayBuffer(Buffer.from('hello'))
-    const fetchStub = stubFetch([{ ok: true, body }])
+    const fetchStub = stubFetch([{ ok: true, body, contentType: 'image/png;charset=UTF-8' }])
     try {
       const attachment: IHubSpotAttachment = {
-        id: 'att-1',
         name: 'a.png',
-        mimeType: 'image/png',
         url: 'https://files.hubspot.com/a.png',
         fileId: 'f-1',
       }
@@ -85,7 +90,7 @@ test.describe('downloadHubSpotAttachments', () => {
     const warnings: string[] = []
     const logger = { warn: (m: string) => warnings.push(m) } as any
     try {
-      const files = await downloadHubSpotAttachments([{ id: 'att-2' }], {
+      const files = await downloadHubSpotAttachments([{ fileId: 'att-2' }], {
         accessToken: 'tok',
         logger,
       })
@@ -108,8 +113,8 @@ test.describe('downloadHubSpotAttachments', () => {
     try {
       const files = await downloadHubSpotAttachments(
         [
-          { id: 'bad', url: 'https://files.hubspot.com/missing' },
-          { id: 'good', mimeType: 'image/jpeg', url: 'https://files.hubspot.com/ok.jpg' },
+          { fileId: 'bad', url: 'https://files.hubspot.com/missing' },
+          { fileId: 'good', url: 'https://files.hubspot.com/ok.jpg' },
         ],
         { accessToken: 'tok', logger },
       )
@@ -122,12 +127,12 @@ test.describe('downloadHubSpotAttachments', () => {
     }
   })
 
-  test('falls back to application/octet-stream when mimeType is missing', async () => {
+  test('falls back to application/octet-stream when HubSpot does not say the type', async () => {
     const body = bufferToArrayBuffer(Buffer.from('x'))
     const fetchStub = stubFetch([{ ok: true, body }])
     try {
       const files = await downloadHubSpotAttachments(
-        [{ id: 'att', url: 'https://files.hubspot.com/x' }],
+        [{ fileId: 'att', url: 'https://files.hubspot.com/x' }],
         { accessToken: 'tok' },
       )
       assert.equal(files[0].mimeType, 'application/octet-stream')

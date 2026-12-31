@@ -27,11 +27,12 @@ export class KapsoChannel implements IChatChannel {
     this.receiver = new KapsoReceiver({
       webhookSecret,
       webhookPath: config.webhookPath,
+      phoneNumberId: this.phoneNumberId,
     })
   }
 
   listen(callback: (message: IKapsoChannelMessage) => Promise<void>): void {
-    this.receiver.listenMessage(async (message, from) => {
+    this.receiver.listenMessage(async (message, from, idempotencyKey) => {
       try {
         await callback({
           channel: kapsoChannelName,
@@ -40,6 +41,7 @@ export class KapsoChannel implements IChatChannel {
             channelName: KapsoChannel.channelName,
             id: from,
           },
+          idempotencyKey,
           message,
           reply: async (replyMessage: IChatMessage) => {
             await this.sender.sendMessage({

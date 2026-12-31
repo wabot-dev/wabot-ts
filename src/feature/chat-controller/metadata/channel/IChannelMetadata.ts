@@ -6,4 +6,6 @@ export interface IChannelMetadata {
   functionName: string
   channelConstructor: IConstructor<IChatChannel>
   channelConfig?: object
+  /** Keeps the chats of this channel apart, see `IChatConnection.channelId`. */
+  channelId?: string
 }

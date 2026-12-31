@@ -228,14 +228,12 @@ export class SlackChannel implements IChatChannel {
     return userId
   }
 
-  connect(): void {
-    void (async () => {
-      await this.app.init()
-      await this.app.start()
-    })()
+  async connect(): Promise<void> {
+    await this.app.init()
+    await this.app.start()
   }
 
-  disconnect(): void {
-    void this.app.stop()
+  async disconnect(): Promise<void> {
+    await this.app.stop()
   }
 }

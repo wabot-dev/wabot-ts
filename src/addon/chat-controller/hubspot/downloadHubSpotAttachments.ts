@@ -29,9 +29,8 @@ async function downloadOne(
   attachment: IHubSpotAttachment,
   options: IDownloadHubSpotAttachmentsOptions,
 ): Promise<IChatMessageFile | null> {
-  const id = attachment.fileId ?? attachment.id
   const name = attachment.name
-  const mimeType = attachment.mimeType ?? 'application/octet-stream'
+  const id = attachment.fileId ?? name ?? 'unknown'
   if (!attachment.url) {
     options.logger?.warn(`HubSpot attachment '${id}' has no url; skipping`)
     return null
@@ -44,6 +43,9 @@ async function downloadOne(
     if (!response.ok) {
       throw new Error(`${response.status} ${response.statusText}`)
     }
+    // HubSpot does not say the type of the file in the message.
+    const contentType = response.headers.get('content-type')?.split(';')[0].trim()
+    const mimeType = contentType || 'application/octet-stream'
     const arrayBuffer = await response.arrayBuffer()
     const base64 = Buffer.from(arrayBuffer).toString('base64')
     return {

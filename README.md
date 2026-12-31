@@ -91,7 +91,7 @@ export class PixelChatController {
 
   @cmd()
   @telegram({ botToken: process.env.TELEGRAM_BOT_TOKEN! })
-  @whatsApp({ number: '+1555…', accessToken: '…', businessNumberId: '…' })
+  @whatsApp('+1555…') // credenciales en las variables WHATSAPP_*
   async onMessage(ctx: IReceivedMessage) {
     await this.pixel.sendMessage(ctx.message, async (reply) => ctx.reply(reply))
   }

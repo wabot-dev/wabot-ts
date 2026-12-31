@@ -1,122 +1,173 @@
+import express, { type Request, type Response } from 'express'
+import { container } from '@/core/injection'
 import { Logger } from '@/core/logger'
-import type { IChatConnection } from '@/feature/chat-bot'
-import { whatsAppChannelName } from './whatsAppChannelName'
+import type { IChannelMessage } from '@/feature/chat-controller'
+import { handleAfterAnswering } from '@/feature/chat-controller/chatTurns'
+import { ExpressProvider } from '@/feature/express'
+import { joinWebhookPath } from '../../webhook/joinWebhookPath'
 import type {
   IWhatsAppCloudContact,
   IWhatsAppCloudMessage,
-  IWhatsAppCloudMessageMetadata,
   IWhatsAppCloudWebhookPayload,
 } from './IWhatsAppCloudWebhookPayload'
+import { verifyMetaSignature } from './verifyMetaSignature'
+import { whatsAppChannelName } from './whatsAppChannelName'
 
-import { ExpressProvider } from '@/feature/express'
-import { json, type Express, type Request, type Response } from 'express'
-import {
-  IListenWhatsAppMessageRequest,
-  IWhatsAppMessageListener,
-  WhatsAppApiReceiver,
-} from './WhatsAppApiReceiver'
+export type IWhatsAppMessageListener = (message: Omit<IChannelMessage, 'reply'>) => Promise<void>
 
-export class WhatsAppReceiverByCloudApi extends WhatsAppApiReceiver {
-  private listeners: Map<string, IWhatsAppMessageListener> = new Map()
-  private expressApp: Express
-  private logger = new Logger('wabot:whatsapp-receiver-by-webhook')
+export interface IWhatsAppReceiverConfig {
+  webhookPath: string
+  /** The phone number id whose messages it takes. */
+  businessNumberId: string
+  /** What Meta must send back when the webhook is registered. */
+  verifyToken: string
+  /** The Meta app's secret, which signs every delivery. */
+  appSecret: string
+}
 
-  private webhookPath: string = '/whatsapp/web-hook/:slug'
+/** Meta delivers up to 3 MB in one request. */
+const MAX_BODY = '4mb'
 
-  constructor(private expressProvider: ExpressProvider) {
-    super()
-    this.expressApp = this.expressProvider.getExpress()
+const logger = new Logger('wabot:whatsapp-webhook')
+
+/**
+ * Receives the messages of one WhatsApp number through the Cloud API webhook.
+ * Meta has one webhook per app, whatever the numbers, so several receivers may
+ * share a path: each takes the messages sent to its number, and only from
+ * deliveries signed with its app secret.
+ */
+export class WhatsAppReceiverByCloudApi {
+  private listener: IWhatsAppMessageListener | null = null
+  private leave: (() => void) | null = null
+
+  constructor(private config: IWhatsAppReceiverConfig) {}
+
+  listenMessage(listener: IWhatsAppMessageListener): void {
+    this.listener = listener
   }
 
-  async connect(): Promise<void> {
-    this.expressApp.get(this.webhookPath, json(), async (req: Request, res: Response) => {
-      try {
-        let mode = req.query['hub.mode']
-        let token = req.query['hub.verify_token']
-        let challenge = req.query['hub.challenge']
+  connect(): void {
+    if (this.leave) return
+    const { webhookPath } = this.config
+    this.leave = joinWebhookPath<WhatsAppReceiverByCloudApi>(
+      'whatsapp',
+      webhookPath,
+      this,
+      (receivers) => {
+        const expressProvider = container.resolve(ExpressProvider)
+        const app = expressProvider.getExpress()
+        app.get(webhookPath, (req, res) => verifyWebhook(receivers, req, res))
+        app.post(webhookPath, express.raw({ type: () => true, limit: MAX_BODY }), (req, res) =>
+          receiveWebhook(receivers, req, res),
+        )
+        expressProvider.listen()
+      },
+    )
+  }
 
-        if (!mode || !token || !challenge) {
-          res.sendStatus(400)
-          return
-        }
+  disconnect(): void {
+    this.leave?.()
+    this.leave = null
+  }
 
-        const whatsApp = 5 as any // TODO: await this.whatsAppRepository.findBySlug(req.params.slug)
+  hasVerifyToken(token: unknown): boolean {
+    return token === this.config.verifyToken
+  }
 
-        if (!whatsApp || mode !== 'subscribe' || token !== whatsApp.getVerifyToken()) {
-          res.sendStatus(403)
-          return
-        }
+  isSigned(rawBody: Buffer, signature: string | undefined): boolean {
+    return verifyMetaSignature(rawBody, signature, this.config.appSecret)
+  }
 
-        res.status(200).send(challenge)
-      } catch (e) {
-        this.logger.error('WhatsApp webhook verification failed', e)
-        res.sendStatus(500)
-        return
+  /** Handle what a verified delivery brings for this number, in order. */
+  async receive(payload: IWhatsAppCloudWebhookPayload): Promise<void> {
+    for (const { field, value } of payload.entry.flatMap((entry) => entry.changes)) {
+      if (field !== 'messages' || !value.messages) continue
+      if (value.metadata.phone_number_id !== this.config.businessNumberId) continue
+      for (const message of value.messages) {
+        await this.receiveMessage(message, value.contacts ?? [])
       }
-    })
-
-    this.expressApp.post(this.webhookPath, json(), (req: Request, res: Response) => {
-      const payload = req.body
-      this.handlePayload(payload)
-      res.sendStatus(200)
-    })
-
-    this.expressProvider.listen()
-  }
-
-  listenMessage(request: IListenWhatsAppMessageRequest): void {
-    this.listeners.set(request.to, request.listener)
-  }
-
-  protected async handlePayload(payload: IWhatsAppCloudWebhookPayload) {
-    try {
-      for (const entry of payload.entry) {
-        for (const change of entry.changes) {
-          if (change.field !== 'messages' || !change.value.messages || !change.value.contacts) {
-            continue
-          }
-          for (const message of change.value.messages) {
-            const contact = change.value.contacts.find((x) => x.wa_id === message.from)
-            if (!contact) {
-              continue
-            }
-            await this.emmitMessage(change.value.metadata, message, contact)
-          }
-        }
-      }
-    } catch (err) {
-      this.logger.error('Failed to handle WhatsApp webhook payload', err)
     }
   }
 
-  private async emmitMessage(
-    metadata: IWhatsAppCloudMessageMetadata,
+  private async receiveMessage(
     message: IWhatsAppCloudMessage,
-    contact: IWhatsAppCloudContact,
-  ) {
-    const listener = this.listeners.get(metadata.display_phone_number)
-    if (!listener) {
-      return
-    }
+    contacts: IWhatsAppCloudContact[],
+  ): Promise<void> {
     if (message.type !== 'text') {
-      this.logger.warn(`Message type '${message.type}' is not supported yet`)
+      logger.warn(`message type '${message.type}' is not supported yet`)
       return
     }
+    const contact = contacts.find((item) => item.wa_id === message.from)
 
-    const chatConnection: IChatConnection = {
-      id: contact.wa_id,
-      chatType: 'PRIVATE',
-      channelName: whatsAppChannelName,
-    }
-
-    await listener({
-      chatConnection,
-      // WhatsApp Cloud retries webhooks; the message id dedups repeat deliveries.
+    await this.listener?.({
+      chatConnection: {
+        id: message.from,
+        chatType: 'PRIVATE',
+        channelName: whatsAppChannelName,
+      },
+      // Meta delivers again what it believes lost; the message id tells.
       idempotencyKey: message.id,
       message: {
-        senderName: contact.profile.name,
+        senderId: message.from,
+        senderName: contact?.profile.name ?? message.from,
         text: message.text.body,
       },
+    })
+  }
+}
+
+/** The request Meta makes when the webhook is registered in the app's dashboard. */
+function verifyWebhook(
+  receivers: ReadonlySet<WhatsAppReceiverByCloudApi>,
+  req: Request,
+  res: Response,
+): void {
+  const challenge = req.query['hub.challenge']
+  const token = req.query['hub.verify_token']
+  const valid =
+    req.query['hub.mode'] === 'subscribe' &&
+    typeof challenge === 'string' &&
+    [...receivers].some((receiver) => receiver.hasVerifyToken(token))
+  if (!valid) {
+    logger.warn('rejected webhook verification: the verify token does not match')
+    res.sendStatus(403)
+    return
+  }
+  res.status(200).type('text/plain').send(challenge)
+}
+
+function receiveWebhook(
+  receivers: ReadonlySet<WhatsAppReceiverByCloudApi>,
+  req: Request,
+  res: Response,
+): void {
+  if (receivers.size === 0) {
+    // Disconnected, or shutting down: not a 200, so Meta delivers it again.
+    res.sendStatus(503)
+    return
+  }
+  const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
+  const signature = req.header('x-hub-signature-256')
+  const trusted = [...receivers].filter((receiver) => receiver.isSigned(rawBody, signature))
+  if (trusted.length === 0) {
+    logger.warn('rejected webhook with invalid signature')
+    res.sendStatus(401)
+    return
+  }
+
+  let payload: IWhatsAppCloudWebhookPayload
+  try {
+    payload = JSON.parse(rawBody.toString('utf8'))
+  } catch {
+    res.sendStatus(400)
+    return
+  }
+
+  // Answer before the bot does: a turn may last longer than Meta waits.
+  res.sendStatus(200)
+  for (const receiver of trusted) {
+    handleAfterAnswering(() => receiver.receive(payload)).catch((err) => {
+      logger.error('Failed to handle WhatsApp webhook payload', err)
     })
   }
 }

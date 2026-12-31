@@ -39,10 +39,9 @@ const basePayload: IHubSpotMessagePayload = {
   messageId: 'm-1',
   senderId: 'visitor-1',
   senderName: 'Alice',
-  channel: 'EMAIL',
   text: 'hola wabot',
   files: [],
-  metadata: { subscriptionType: 'conversation.creation' },
+  metadata: { subscriptionType: 'conversation.newMessage', appId: '4' },
 }
 
 test.describe('HubSpotChannel', () => {
@@ -65,7 +64,8 @@ test.describe('HubSpotChannel', () => {
     assert.equal(msg.message.senderId, 'visitor-1')
     assert.equal(msg.message.senderName, 'Alice')
     assert.equal(msg.message.text, 'hola wabot')
-    assert.equal(msg.message.metadata?.subscriptionType, 'conversation.creation')
+    assert.equal(msg.message.metadata?.subscriptionType, 'conversation.newMessage')
+    assert.equal(msg.idempotencyKey, 'hubspot:4:m-1')
   })
 
   test('reply forwards the text and threadId to the sender', async () => {
@@ -126,7 +126,22 @@ test.describe('HubSpotChannel', () => {
     assert.equal(recorder.calls[0].richText, undefined)
   })
 
-  test('disconnect is a safe no-op', () => {
+  test('images and other files reach the bot apart', async () => {
+    const channel = makeChannel()
+    let received: IHubSpotChannelMessage | null = null
+    channel.listen(async (msg) => {
+      received = msg
+    })
+    const image = { id: 'f1', mimeType: 'image/png', base64Url: 'data:image/png;base64,eA==' }
+    const pdf = { id: 'f2', mimeType: 'application/pdf', base64Url: 'data:application/pdf;base64,' }
+    await getReceiverListener(channel)({ ...basePayload, files: [image, pdf] })
+
+    const { message } = received as unknown as IHubSpotChannelMessage
+    assert.deepEqual(message.images, [image])
+    assert.deepEqual(message.documents, [pdf])
+  })
+
+  test('disconnect before connect is a safe no-op', () => {
     const channel = makeChannel()
     assert.doesNotThrow(() => channel.disconnect())
   })

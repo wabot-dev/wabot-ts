@@ -1,54 +1,43 @@
 import { restController } from '@/feature/rest-controller/metadata'
 import { runRestControllers } from '@/feature/rest-controller'
-import { createWasender, type Wasender } from 'wasenderapi'
+import { joinWebhookPath } from '../../webhook/joinWebhookPath'
 import {
   WasenderWebhookController,
   type IWasenderChannelMessageListener,
+  type IWasenderWebhookReceiver,
 } from './WasenderWebhookController'
 
 export { type IWasenderChannelMessageListener } from './WasenderWebhookController'
 
 export class WasenderReceiver {
-  private wasender: Wasender
   private listener: IWasenderChannelMessageListener | null = null
+  private leave: (() => void) | null = null
 
-  constructor(
-    private config: {
-      apiKey: string
-      webhookSecret: string
-      webhookPath: string
-      retryOptions?: { enabled: boolean; maxRetries: number }
-    },
-  ) {
-    this.wasender = createWasender(
-      config.apiKey,
-      undefined,
-      undefined,
-      undefined,
-      config.retryOptions,
-      config.webhookSecret,
-    )
-  }
+  constructor(private config: { webhookSecret: string; webhookPath: string }) {}
 
   listenMessage(listener: IWasenderChannelMessageListener): void {
     this.listener = listener
   }
 
   connect(): void {
-    const wasender = this.wasender
-    const listener = this.listener!
+    if (this.leave) return
+    const { webhookPath, webhookSecret } = this.config
+    const receiver: IWasenderWebhookReceiver = { webhookSecret, listener: this.listener! }
 
-    @restController(this.config.webhookPath)
-    class UniqueController extends WasenderWebhookController {
-      constructor() {
-        super(wasender, listener)
+    this.leave = joinWebhookPath('wasender', webhookPath, receiver, (receivers) => {
+      @restController(webhookPath)
+      class UniqueController extends WasenderWebhookController {
+        constructor() {
+          super(receivers)
+        }
       }
-    }
 
-    runRestControllers([UniqueController])
+      runRestControllers([UniqueController])
+    })
   }
 
   disconnect(): void {
-    // Nothing to disconnect
+    this.leave?.()
+    this.leave = null
   }
 }

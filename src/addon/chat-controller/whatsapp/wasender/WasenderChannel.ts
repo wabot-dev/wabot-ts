@@ -24,16 +24,11 @@ export class WasenderChannel implements IChatChannel {
     this.phoneNumber = config.phoneNumber ?? env.requireString('WASENDER_PHONE_NUMBER')
 
     this.sender = new WasenderSender(apiKey, config.retryOptions)
-    this.receiver = new WasenderReceiver({
-      apiKey,
-      webhookSecret,
-      webhookPath: config.webhookPath,
-      retryOptions: config.retryOptions,
-    })
+    this.receiver = new WasenderReceiver({ webhookSecret, webhookPath: config.webhookPath })
   }
 
   listen(callback: (message: IWasenderChannelMessage) => Promise<void>): void {
-    this.receiver.listenMessage(async (message, from) => {
+    this.receiver.listenMessage(async (message, from, messageKey) => {
       try {
         await callback({
           channel: wasenderChannelName,
@@ -42,6 +37,8 @@ export class WasenderChannel implements IChatChannel {
             channelName: WasenderChannel.channelName,
             id: from,
           },
+          // Two sessions may get the same message (a group's), with the same id.
+          idempotencyKey: `wasender:${this.phoneNumber}:${messageKey}`,
           message,
           reply: async (replyMessage: IChatMessage) => {
             await this.sender.sendMessage({

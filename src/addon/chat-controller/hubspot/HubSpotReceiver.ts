@@ -1,11 +1,17 @@
 import { restController } from '@/feature/rest-controller/metadata'
 import { runRestControllers } from '@/feature/rest-controller'
 
+import { joinWebhookPath } from '../webhook/joinWebhookPath'
 import { HubSpotChannelConfig } from './HubSpotChannelConfig'
-import { HubSpotWebhookController, IHubSpotMessageListener } from './HubSpotWebhookController'
+import {
+  HubSpotWebhookController,
+  IHubSpotMessageListener,
+  IHubSpotWebhookReceiver,
+} from './HubSpotWebhookController'
 
 export class HubSpotReceiver {
   private listener: IHubSpotMessageListener | null = null
+  private leave: (() => void) | null = null
 
   constructor(private config: HubSpotChannelConfig) {}
 
@@ -14,26 +20,28 @@ export class HubSpotReceiver {
   }
 
   connect(): void {
+    if (this.leave) return
     const listener = this.listener
     if (!listener) {
       throw new Error('HubSpotReceiver.connect() called before listenMessage()')
     }
-    const webhookPath = this.config.webhookPath
-    const webhookSecret = this.config.webhookSecret
-    const accessToken = this.config.accessToken
-    const channelName = this.config.channelName
+    const { webhookPath, webhookSecret, accessToken, channelName } = this.config
+    const receiver: IHubSpotWebhookReceiver = { webhookSecret, accessToken, listener, channelName }
 
-    @restController(webhookPath)
-    class UniqueController extends HubSpotWebhookController {
-      constructor() {
-        super({ webhookSecret, accessToken, listener: listener!, channelName })
+    this.leave = joinWebhookPath('hubspot', webhookPath, receiver, (receivers) => {
+      @restController(webhookPath)
+      class UniqueController extends HubSpotWebhookController {
+        constructor() {
+          super(receivers)
+        }
       }
-    }
 
-    runRestControllers([UniqueController])
+      runRestControllers([UniqueController])
+    })
   }
 
   disconnect(): void {
-    // No-op: the webhook is registered with Express and lives until the app shuts down.
+    this.leave?.()
+    this.leave = null
   }
 }

@@ -55,6 +55,7 @@ export class ChatResolver {
   }
 
   private buildLockKey(connection: IChatConnection): string {
-    return `chat-resolver:${connection.channelName}:${connection.id}`
+    const { channelName, channelId, id } = connection
+    return ['chat-resolver', channelName, ...(channelId ? [channelId] : []), id].join(':')
   }
 }

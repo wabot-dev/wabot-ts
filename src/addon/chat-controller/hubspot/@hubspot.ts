@@ -22,6 +22,7 @@ export function hubspot(config: IHubSpotChannelConfig) {
         appId: resolved.appId,
         senderActorId: resolved.senderActorId,
       }),
+      channelId: resolved.channelId,
     })
   }
 }

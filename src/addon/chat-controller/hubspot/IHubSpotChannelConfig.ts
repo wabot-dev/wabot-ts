@@ -6,4 +6,6 @@ export interface IHubSpotChannelConfig {
   webhookPath?: string
   appId?: string
   senderActorId?: string | ConfigReference<string>
+  /** Keeps the chats of this channel apart from those of other `@hubspot` channels. */
+  channelId?: string
 }
