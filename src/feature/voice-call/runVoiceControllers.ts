@@ -2,6 +2,7 @@ import { container, Container, DependencyContainer } from '@/core/injection'
 import { IConstructor } from '@/core/generics'
 import { Logger } from '@/core/logger'
 import { Mindset } from '@/feature/mindset'
+import { CurrentCall } from './CurrentCall'
 import { IIncomingVoiceCall } from './IIncomingVoiceCall'
 import { IVoiceChannel } from './IVoiceChannel'
 import { IVoiceMediaStream } from './IVoiceMediaStream'
@@ -17,9 +18,13 @@ const callsInProgress = new Set<IVoiceMediaStream>()
  * Mindset) under each `@voiceBot` injection token — the voice analogue of
  * `prepareChatContainer`.
  */
-function prepareVoiceContainer(parent: DependencyContainer): DependencyContainer {
+function prepareVoiceContainer(
+  parent: DependencyContainer,
+  call: IIncomingVoiceCall,
+): DependencyContainer {
   const callContainer = parent.createChildContainer()
   callContainer.register(Container, { useValue: callContainer })
+  callContainer.registerInstance(CurrentCall, CurrentCall.of(call.connection))
 
   const voiceBots = container.resolve(VoiceBotMetadataStore).getVoiceBotsMetadata()
   for (const metadata of voiceBots) {
@@ -61,7 +66,7 @@ export function runVoiceControllers(controllers?: IConstructor<any>[]): IVoiceCh
         callsInProgress.add(call.media)
         call.media.onClose(() => callsInProgress.delete(call.media))
         try {
-          const callContainer = prepareVoiceContainer(channelContainer)
+          const callContainer = prepareVoiceContainer(channelContainer, call)
           if (call.injectInstances) {
             for (const [token, instance] of call.injectInstances) {
               callContainer.registerInstance(token as any, instance)
@@ -75,7 +80,7 @@ export function runVoiceControllers(controllers?: IConstructor<any>[]): IVoiceCh
             error,
           )
           // Nobody is going to answer: do not leave the person listening to nothing.
-          call.media.hangup()
+          call.media.hangup('failed')
         }
       })
 
@@ -109,5 +114,5 @@ export async function drainVoiceCalls(graceMs: number): Promise<void> {
   clearTimeout(timer)
   if (callsInProgress.size === 0) return
   logger.warn(`Hanging up ${callsInProgress.size} call(s) in progress to shut down`)
-  for (const media of [...callsInProgress]) media.hangup()
+  for (const media of [...callsInProgress]) media.hangup('shutdown')
 }

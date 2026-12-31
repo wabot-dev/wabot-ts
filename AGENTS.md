@@ -553,7 +553,7 @@ The root entry (`@wabot-dev/framework`) must never load a third-party SDK an app
 
 Every peer and every piece of app tooling is also a `devDependency` here, so this repo builds and tests with everything installed.
 
-**Integration entry points.** An addon that needs an SDK is published as its own subpath (`@wabot-dev/framework/telegram`, `/slack`, `/hubspot`, `/wasender`, `/openai`, `/anthropic`, `/google`, `/openrouter`, `/deepseek`, `/xai`) and is never re-exported from `src/index.ts`. Adding one touches:
+**Integration entry points.** An addon that needs an SDK is published as its own subpath (`@wabot-dev/framework/telegram`, `/slack`, `/hubspot`, `/wasender`, `/openai`, `/anthropic`, `/google`, `/openrouter`, `/deepseek`, `/xai`) and is never re-exported from `src/index.ts`. The browser half of the web voice channel follows the same steps without an SDK: `/voice-client` loads nothing else, so any frontend can use it. Adding one touches:
 
 1. `package.json` — the `exports` subpath (`types` → `./dist/src/<name>.d.ts`, `import` → the addon's `index.js`), the SDK as an optional peer (`peerDependenciesMeta`) and as a devDependency.
 2. `rollup.config.ts` — `integrationEntries`.

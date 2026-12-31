@@ -23,8 +23,11 @@ export interface IVoiceMediaStream {
   play(audioBase64: string): void
   /** Flush queued outbound audio — used for barge-in when the caller speaks. */
   clear(): void
-  /** End the call. */
-  hangup(): void
+  /**
+   * End the call. `reason` reaches the caller's side where there is one to read
+   * it (a web page): `bot-ended`, `failed`, `time-limit`, `shutdown` or your own.
+   */
+  hangup(reason?: string): void
 
   /**
    * Resolve once the provider confirms all queued outbound audio has finished
