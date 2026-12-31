@@ -25,6 +25,8 @@ class DeskTools {
   }
 }
 
+const VOICE = { provider: 'elevenlabs', model: 'flash', voice: 'lucia' }
+
 @injectable()
 @mindset({ tools: [DeskTools] })
 class DeskMindset implements IMindset {
@@ -39,7 +41,10 @@ class DeskMindset implements IMindset {
     }
   }
   async models() {
-    return { llm: [{ model: 'mock-model' }], realtime: [{ model: 'mock-voice', keyId: 'k1' }] }
+    return {
+      llm: [{ model: 'mock-model' }],
+      realtime: [{ model: 'mock-voice', keyId: 'k1', voice: VOICE }],
+    }
   }
 }
 
@@ -171,6 +176,7 @@ test.describe('ConnectedChannelsHarness, with calls', () => {
     const channel = await harness.channels.connect(line('+15550000003'))
     const call = await harness.call(channel, { from: '+573001112233' })
     assert.deepEqual([call?.session?.model, call?.session?.keyId], ['mock-voice', 'k1'])
+    assert.deepEqual(call?.voice, VOICE)
     assert.match(call!.session!.instructions, /Reception/)
     assert.ok(call!.session!.tools.some(({ name }) => name === 'whichDesk'))
     assert.equal(call?.greeting, 'Say hello')

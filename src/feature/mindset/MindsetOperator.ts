@@ -132,16 +132,13 @@ export class MindsetOperator {
     return (await this.load()).models
   }
 
-  async resolveModels(kind: IMindsetModelKind): Promise<IMindsetModelRef[]> {
-    const models = await this.models()
-    const direct = models[kind]
-    if (direct && direct.length > 0) return direct
+  async resolveModels<K extends IMindsetModelKind>(
+    kind: K,
+  ): Promise<NonNullable<IMindsetModels[K]>> {
+    const models: Partial<Record<IMindsetModelKind, IMindsetModelRef[]>> = await this.models()
     const fallbackKind = MODEL_KIND_FALLBACK[kind]
-    if (fallbackKind) {
-      const fallback = models[fallbackKind]
-      if (fallback && fallback.length > 0) return fallback
-    }
-    return []
+    const declared = models[kind]?.length ? models[kind] : fallbackKind && models[fallbackKind]
+    return (declared ?? []) as NonNullable<IMindsetModels[K]>
   }
 
   async systemPrompt(): Promise<string> {

@@ -1,11 +1,11 @@
 ---
 name: wabot-user-keys
-description: Use when the users of a Wabot app bring their own OpenAI or Anthropic API key (BYOK), so that their chats, agents, calls and voice notes are paid by their account and not by the app's. Covers userKeys in @mindset / @agent, openaiKey() and anthropicKey(), the ProviderKeys service (options, connect, replace, remove), ProviderKeyRepository and metadata, keyId in models(), what happens when a key fails, writing your own IProviderKeyKind, acceptsApiKey in an adapter, and createProviderKeysHarness.
+description: Use when the users of a Wabot app bring their own OpenAI, Anthropic or ElevenLabs API key (BYOK), so that their chats, agents, calls and voice notes are paid by their account and not by the app's. Covers userKeys in @mindset / @agent, openaiKey(), anthropicKey() and elevenLabsKey(), the ProviderKeys service (options, connect, replace, remove), ProviderKeyRepository and metadata, keyId in models(), what happens when a key fails, writing your own IProviderKeyKind, acceptsApiKey in an adapter, and createProviderKeysHarness.
 ---
 
 # Keys that users bring
 
-By default every model is used with the app's key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`). Use `userKeys` when **each customer brings their own**. You declare which providers, and say in `models()` which key each model uses. The framework checks the key with the provider, stores it sealed, uses it, and keeps its status. The page and who may use it are the app's.
+By default every model is used with the app's key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`). Use `userKeys` when **each customer brings their own**. You declare which providers, and say in `models()` which key each model uses. The framework checks the key with the provider, stores it sealed, uses it, and keeps its status. The page and who may use it are the app's.
 
 ## 1. Declare which keys, and use them — `userKeys`, `keyId`
 
@@ -32,15 +32,18 @@ export class ReceptionMindset implements IMindset {
 - `keyId` is the id that `connect` gave: store it in your own record. The provider is the one of the key, so `provider` is not needed.
 - **Without `keyId` the app's key is used, and the app pays.** If a team must bring its key, do not leave it `undefined`: throw an error that says so, or do not let the team turn the bot on until it has one.
 - It works for everything that goes through `models()`: `llm`, `visionLlm`, `realtime`, `speechToText` and `textToSpeech`, in mindsets and in agents (`@agent({ userKeys })`).
+- The voice of a call has its own: `realtime: [{ model, keyId: openaiKeyId, voice: { model: 'eleven_flash_v2_5', voice, keyId: elevenLabsKeyId } }]` (`wabot-voice`).
 - With `@mindset({ cache })`, `keyId` is cached with the rest: `mindsets.invalidate(ReceptionMindset, key)` when it changes. `replace` keeps the id, so it needs nothing.
 
-| Kind                      | Its models                           | How the key is checked                                                    |
-| ------------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
-| `openaiKey({ realtime })` | Calls, chats, agents and voice notes | Opens a session with that model and closes it: the key **and** its access |
-| `openaiKey()`             | The same                             | Lists the models: only that the key is valid                              |
-| `anthropicKey()`          | Chats and agents                     | Lists the models                                                          |
+| Kind                       | Its models                           | How the key is checked                                                    |
+| -------------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
+| `openaiKey({ realtime })`  | Calls, chats, agents and voice notes | Opens a session with that model and closes it: the key **and** its access |
+| `openaiKey()`              | The same                             | Lists the models: only that the key is valid                              |
+| `anthropicKey()`           | Chats and agents                     | Lists the models                                                          |
+| `elevenLabsKey({ model })` | The voice of calls and voice notes   | Lists its voices and says a word with that model: it costs 3 characters   |
+| `elevenLabsKey()`          | The same                             | Lists its voices                                                          |
 
-Neither check generates anything. A **restricted** OpenAI key needs permission for what the check uses: Realtime, or listing models.
+The other checks generate nothing. A **restricted** key needs permission for what the check uses: Realtime or listing models in OpenAI, reading voices and text to speech in ElevenLabs.
 
 `run()` loads the adapter of each provider in `userKeys`, also when the app has no key of its own. Install its package as usual (`npm install openai @anthropic-ai/sdk`).
 

@@ -34,8 +34,13 @@ export interface IRealtimeVoiceSessionConfig {
   tools: IToolSchema[]
   /** Audio codec used on the wire; matches the media stream. */
   audioFormat: VoiceAudioFormat
-  /** Provider voice id (e.g. 'alloy'). */
+  /** Provider voice id (e.g. 'marin'). Without it, the one the provider chooses. */
   voice?: string
+  /**
+   * `'text'`: another provider says what the model answers, so it gives text
+   * (`onText`) and no audio. By default, `'audio'`.
+   */
+  output?: 'audio' | 'text'
   /** Selects the registered engine; defaults to the first registered. */
   provider?: string
   /** The key of a user (`ProviderKeys`) to use, from `models().realtime`. */
@@ -63,6 +68,12 @@ export interface IRealtimeVoiceEngineSession {
 
   /** Model speech to play back to the caller (base64 in `audioFormat`). */
   onAudio(listener: (audioBase64: string) => void): void
+  /**
+   * What the model answers, piece by piece, with `output: 'text'`: nothing more
+   * of an answer after `cancelResponse()`. Without it (and `onResponseDone`), the
+   * voice of another provider cannot be used with this engine.
+   */
+  onText?(listener: (delta: string) => void): void
   /** The model detected the caller started speaking (drive barge-in). */
   onSpeechStarted(listener: () => void): void
   /**

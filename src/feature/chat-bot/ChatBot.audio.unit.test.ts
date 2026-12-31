@@ -27,7 +27,7 @@ class AudioMindset implements IMindset {
     return {
       llm: [{ provider: 'mock', model: 'm' }],
       speechToText: [{ provider: 'openai', model: 'whisper-1' }],
-      textToSpeech: [{ provider: 'openai', model: 'tts-1' }],
+      textToSpeech: [{ provider: 'openai', model: 'tts-1', voice: 'nova' }],
     }
   }
 }
@@ -84,6 +84,7 @@ test.describe('ChatBot audio (mindset-driven)', () => {
 
     // TTS synthesized the reply with the mindset's model, delivered on the reply.
     assert.equal(tts[0].model, 'tts-1')
+    assert.equal(tts[0].voice, 'nova')
     assert.equal(tts[0].text, 'Claro, con gusto.')
     assert.match(turn.replies[0].audios?.[0]?.base64Url ?? '', /^data:audio\/mpeg;base64,/)
   })

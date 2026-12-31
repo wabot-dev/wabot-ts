@@ -1,6 +1,6 @@
 ---
 name: wabot-voice
-description: Use when building real-time voice bots for Wabot — phone calls over Twilio (inbound and outbound) and calls from a web page, bridged to an OpenAI Realtime model, with the same Mindset as the brain. Covers @voiceController, @voiceBot, @webVoice + WebVoiceCalls (one-time call links) + startVoiceCall in the browser (@wabot-dev/framework/voice-client), CurrentCall (who is calling), @twilioVoice (webhook/media routes + X-Twilio-Signature verification), VoiceBot.answer, IVoiceCall, TwilioCalls.initiate (channel picked by `from`) + TwilioAccountRegistry (multiple numbers/accounts), InitiateCallTools, the @realtimeVoiceEngine provider model, and how run() auto-boots it. Also the speechToText/textToSpeech chat voice notes.
+description: Use when building real-time voice bots for Wabot — phone calls over Twilio (inbound and outbound) and calls from a web page, bridged to an OpenAI Realtime model, with the same Mindset as the brain. Covers @voiceController, @voiceBot, @webVoice + WebVoiceCalls (one-time call links) + startVoiceCall in the browser (@wabot-dev/framework/voice-client), CurrentCall (who is calling), @twilioVoice (webhook/media routes + X-Twilio-Signature verification), VoiceBot.answer, IVoiceCall, the voice of the bot (OpenAI's own, ElevenLabs with ELEVENLABS_API_KEY, or an open source one such as Kokoro or Qwen3-TTS with SpeechServer) and the Voices list to choose from, TwilioCalls.initiate (channel picked by `from`) + TwilioAccountRegistry (multiple numbers/accounts), InitiateCallTools, the @realtimeVoiceEngine provider model, and how run() auto-boots it. Also the speechToText/textToSpeech chat voice notes.
 ---
 
 # Voice controllers, channels, and the realtime engine
@@ -45,7 +45,7 @@ Inbound needs **no wiring**: `run()` auto-loads the realtime engine (with `OPENA
 `VoiceBot.answer(call, options?)`:
 
 - Opens a `RealtimeVoiceSession` bridging `call.media` ⇄ the realtime engine, using the mindset's system prompt, tools and `models().realtime`.
-- `options: { greeting?: string; voice?: string }` — `greeting` is the instruction for the bot's opening line; `voice` is the provider voice name. Each falls back to `call.greeting` / `call.voice` (the channel default or outbound-intent value) when omitted, so a thin `answer(call)` still uses the configured voice.
+- `options: { greeting?: string; voice?: string }` — `greeting` is the instruction for the bot's opening line; without it, `call.greeting`. `voice` is another voice of whoever speaks (see [The voice](#the-voice--voice-in-modelsrealtime)); usually you leave it to the mindset.
 - Returns the `RealtimeVoiceSession` (usually you just `await` it).
 
 ## The model — `models().realtime`
@@ -79,6 +79,84 @@ The candidates are tried in order when the call connects: one that OpenAI refuse
 - `gpt-live-*` models use another API and do not work here.
 - With the key of each customer instead of `OPENAI_API_KEY`: `{ model: 'gpt-realtime-2.1', keyId }`. See `wabot-user-keys`.
 
+## The voice — `voice` in `models().realtime`
+
+Each candidate also says whose voice is heard. Leave it out and OpenAI chooses.
+
+```typescript
+async models() {
+  return {
+    realtime: [
+      {
+        model: 'gpt-realtime-2.1', // listens, thinks and uses the tools
+        voice: { provider: 'elevenlabs', model: 'eleven_flash_v2_5', voice: 'JBFqnCBsd6RMkjVDRZzb' },
+      },
+      { model: 'gpt-realtime-2.1', voice: 'marin' }, // if ElevenLabs does not answer
+    ],
+  }
+}
+```
+
+- **A text** is a voice of the model itself: `'marin'` and `'cedar'` are the ones OpenAI recommends.
+- **`{ provider, model, voice, keyId? }`** is a voice of another provider. The realtime model answers in text and that voice says it, sentence by sentence as it is written. Interrupting, tools and `end_call` work the same.
+- It wins over the voice of the channel (`@twilioVoice({ voice })`, `@webVoice({ voice })`) and of `initiate({ voice })`, which are used by the candidates without one. `answer(call, { voice })` wins over all, and names a voice of whoever speaks.
+
+Before answering, the other voice is asked for one word that nobody hears. If it fails (no credit, a voice that does not exist, 5 seconds without audio) the next candidate answers, so **end the list with a voice of OpenAI**. If it is lost in the middle of a call, the call is hung up instead of going on in silence.
+
+What to know before you choose one:
+
+- **It answers a little later** than OpenAI's own voice: the first sentence has to be written before it is said. Try it on a real call.
+- **It loses the tone of the model**, which writes without hearing itself. Say in the mindset that it speaks on the phone: short sentences, numbers and dates as they are said, no lists or symbols. `*`, `#` and backticks are not read aloud.
+- **What the bot says is sent to that provider too.** Say so in your privacy notice.
+- **Answering in text is the less travelled mode of the realtime models.** With `gpt-realtime-1.5` there are [reports](https://community.openai.com/t/gpt-realtime-1-5-text-output-mode-broken-when-tools-are-enabled/1375106) of it writing `{}`, or control tokens such as `<|audio_text|>`. The framework removes the tokens; for the rest, test your prompt and tools with the model you will use.
+
+### ElevenLabs
+
+Set `ELEVENLABS_API_KEY`; there is no package to install. With the key of each customer, `keyId` inside `voice` and `elevenLabsKey()` in `userKeys` (`wabot-user-keys`).
+
+Use `eleven_flash_v2_5`, the fast one of the models that work here; `eleven_v4_turbo` only works with another API of ElevenLabs. Each plan generates [a limited number of sentences at once](https://elevenlabs.io/docs/overview/models#concurrency-and-priority): look at yours before you take many calls.
+
+### Open source voices — `SpeechServer`
+
+They run on a server with the speech API of OpenAI (`/v1/audio/speech`), on your machine or rented. Declare it once, in any file that `run()` scans, and use its `provider`:
+
+```typescript
+import { audioSpeechSynthesizer, Env, singleton, SpeechServer } from '@wabot-dev/framework'
+
+@audioSpeechSynthesizer({ provider: 'kokoro' })
+@singleton()
+export class KokoroVoices extends SpeechServer {
+  constructor(env: Env) {
+    super({ url: env.requireString('KOKORO_URL') }) // http://localhost:8880/v1
+  }
+}
+```
+
+`voice: { provider: 'kokoro', model: 'kokoro', voice: 'ef_dora' }`. `apiKey` is optional, for a server that asks for one.
+
+| Model                                                           | License    | Spanish                                                                 | Needs                                                                               |
+| --------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)         | Apache-2.0 | 3 voices: `ef_dora`, `em_alex`, `em_santa`                              | Little: [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) also runs on CPU |
+| [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) (0.6B or 1.7B) | Apache-2.0 | Yes, with 9 voices, none native in Spanish; the `Base` ones clone yours | A GPU, with [vLLM-Omni](https://docs.vllm.ai/projects/vllm-omni/)                   |
+
+- It must give PCM at 24 kHz with one channel, as those two do. For the phone it is converted to 8 kHz.
+- The server has to be near and awake: one that takes seconds to load the model makes the first call fall to the next candidate.
+- Clone a voice only with the written permission of its owner.
+
+### Let a person choose — `Voices`
+
+```typescript
+constructor(private voices: Voices) {}
+
+// [{ voice, name, description?, languages?, previewUrl? }]
+await this.voices.list({ provider: 'elevenlabs', keyId }) // of the account of that key
+await this.voices.list({ provider: 'kokoro' })
+```
+
+Check that what they send back is in the list, store it, and return it from `models()`. OpenAI has no such list: offer the ones you choose.
+
+Any other provider: a class with `@audioSpeechSynthesizer({ provider })` that implements `IAudioSpeechSynthesizer`, with `stream()` for calls.
+
 ## `IVoiceCall`
 
 ```typescript
@@ -86,7 +164,7 @@ interface IVoiceCall {
   connection: IVoiceCallConnection
   media: IVoiceMediaStream
   greeting?: string // opening line from an outbound initiate() intent
-  voice?: string //    voice from initiate({ voice }) or @twilioVoice({ voice })
+  voice?: string //    from initiate({ voice }) or @twilioVoice({ voice }), if the mindset says none
 }
 
 interface IVoiceCallConnection {
@@ -315,7 +393,7 @@ Add `InitiateCallTools` to a mindset's `tools` to let the bot place a call mid-c
 
 ## The realtime engine (providers)
 
-Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`), which opens the model it is given in `IRealtimeVoiceSessionConfig.model`, bridging Twilio Media Streams (G.711 μ-law 8 kHz) and web calls (PCM 24 kHz) end to end.
+Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. One that answers in text (`output: 'text'`, `onText`) can be heard with the voice of another provider. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`), which opens the model it is given in `IRealtimeVoiceSessionConfig.model`, bridging Twilio Media Streams (G.711 μ-law 8 kHz) and web calls (PCM 24 kHz) end to end.
 
 `run()` selects it automatically when `OPENAI_API_KEY` is set, or users bring their key (`wabot-user-keys`). To wire manually (outside the runner):
 
@@ -333,7 +411,7 @@ runVoiceControllers([VoiceController])
 
 ## Chat voice notes (unrelated to Twilio)
 
-A **chat** mindset that declares `speechToText` / `textToSpeech` in `models()` will transcribe inbound audio messages and reply with synthesized voice — handled by `ChatBot`, with the audio adapters auto-loaded by the runner. This is separate from the phone-call channel above. See `wabot-chat` / `wabot-mindset`.
+A **chat** mindset that declares `speechToText` / `textToSpeech` in `models()` will transcribe inbound audio messages and reply with synthesized voice — handled by `ChatBot`, with the audio adapters auto-loaded by the runner. The voice is `voice` in `textToSpeech`: `[{ provider: 'elevenlabs', model: 'eleven_flash_v2_5', voice }]`, or any other of the providers above. This is separate from the phone-call channel above. See `wabot-chat` / `wabot-mindset`.
 
 ## Rules
 

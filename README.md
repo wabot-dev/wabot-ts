@@ -110,7 +110,7 @@ Las integraciones que dependen de un SDK externo tienen su propio punto de entra
 import { telegram } from '@wabot-dev/framework/telegram' // npm install grammy
 ```
 
-Para los proveedores de IA basta con instalar el SDK y definir su API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …): el runner registra el adapter solo.
+Para los proveedores de IA basta con instalar el SDK y definir su API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …): el runner registra el adapter solo. Las voces de ElevenLabs (`ELEVENLABS_API_KEY`) y las de código abierto no necesitan ningún paquete.
 
 ---
 

@@ -9,6 +9,9 @@ import { singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
 import { OpenaiClients } from './OpenaiClients'
 
+/** OpenAI does not say a text without one. */
+const DEFAULT_VOICE = 'alloy'
+
 @audioSpeechSynthesizer({ provider: 'openai' })
 @singleton()
 export class OpenaiAudioSpeechSynthesizer implements IAudioSpeechSynthesizer {
@@ -30,7 +33,7 @@ export class OpenaiAudioSpeechSynthesizer implements IAudioSpeechSynthesizer {
     try {
       const response = await this.clients.get(req.apiKey).audio.speech.create({
         model: req.model,
-        voice: req.voice,
+        voice: req.voice ?? DEFAULT_VOICE,
         input: req.text,
         response_format: format,
         speed: req.speed,

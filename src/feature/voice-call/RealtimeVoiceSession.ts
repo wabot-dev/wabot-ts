@@ -1,18 +1,24 @@
 import { Logger } from '@/core/logger'
-import { IMindsetModelRef } from '@/feature/mindset'
+import { container } from '@/core/injection'
+import { ICallVoiceRef, IRealtimeModelRef } from '@/feature/mindset'
 import { IToolSchema } from '@/feature/tool'
+import { CallVoices } from './CallVoices'
 import {
   IRealtimeFunctionCall,
   IRealtimeVoiceEngine,
   IRealtimeVoiceEngineSession,
+  IRealtimeVoiceSessionConfig,
   ITurnDetectionConfig,
 } from './IRealtimeVoiceEngine'
 import { IVoiceCallConnection } from './IVoiceCallConnection'
 import { IVoiceMediaStream } from './IVoiceMediaStream'
+import { SpokenVoiceEngineSession } from './SpokenVoiceEngineSession'
 
 export interface IRealtimeVoiceSessionOptions {
   media: IVoiceMediaStream
   engine: IRealtimeVoiceEngine
+  /** Who prepares the voices of other providers. By default, those registered in the app. */
+  voices?: Pick<CallVoices, 'open'>
   connection: IVoiceCallConnection
   /** System instructions (typically the Mindset system prompt). */
   instructions: string
@@ -20,8 +26,11 @@ export interface IRealtimeVoiceSessionOptions {
   /** Runs a tool the model invoked; returns the result string for the model. */
   callFunction?: (name: string, args: string) => Promise<string>
   /** The models that may answer, best first: the next one is tried if one does not open. */
-  models: IMindsetModelRef[]
+  models: IRealtimeModelRef[]
+  /** Instead of the voice of the model: another one of whoever says it. */
   voice?: string
+  /** For the models that do not say one. */
+  defaultVoice?: string
   /** If set, the bot speaks first with this instruction when the call connects. */
   greeting?: string
   /** Tune how long the bot waits for the caller to finish before it replies. */
@@ -267,18 +276,24 @@ async function openFirst(
   options: IRealtimeVoiceSessionOptions,
 ): Promise<IRealtimeVoiceEngineSession> {
   let lastError: unknown = new Error('No realtime model was given to answer the call')
-  for (const { provider, model, keyId } of options.models) {
+  for (const { provider, model, keyId, voice } of options.models) {
+    const config: IRealtimeVoiceSessionConfig = {
+      provider,
+      model,
+      keyId,
+      instructions: options.instructions,
+      tools: withEndCallTool(options.tools ?? [], options.endCall !== false),
+      audioFormat: options.media.format,
+      turnDetection: options.turnDetection,
+    }
     try {
-      return await options.engine.open({
-        provider,
-        model,
-        keyId,
-        instructions: options.instructions,
-        tools: withEndCallTool(options.tools ?? [], options.endCall !== false),
-        audioFormat: options.media.format,
-        voice: options.voice,
-        turnDetection: options.turnDetection,
-      })
+      if (typeof voice !== 'object') {
+        return await options.engine.open({
+          ...config,
+          voice: options.voice ?? voice ?? options.defaultVoice,
+        })
+      }
+      return await openSpoken(options, config, { ...voice, voice: options.voice ?? voice.voice })
     } catch (error) {
       new Logger('wabot:realtime-voice-session').warn(
         `The realtime model '${model}' did not open`,
@@ -288,6 +303,29 @@ async function openFirst(
     }
   }
   throw lastError
+}
+
+/** The model answers in text, and the voice of another provider says it. */
+async function openSpoken(
+  { engine, voices = container.resolve(CallVoices) }: IRealtimeVoiceSessionOptions,
+  config: IRealtimeVoiceSessionConfig,
+  voice: ICallVoiceRef,
+): Promise<IRealtimeVoiceEngineSession> {
+  const opening = engine.open({ ...config, output: 'text' })
+  try {
+    // At once: somebody is waiting.
+    const [session, callVoice] = await Promise.all([
+      opening,
+      voices.open(voice, config.audioFormat),
+    ])
+    return new SpokenVoiceEngineSession(session, callVoice)
+  } catch (error) {
+    void opening.then(
+      (session) => session.close(),
+      () => {},
+    )
+    throw error
+  }
 }
 
 /** True for the API's "no active response to cancel" error, which barge-in can

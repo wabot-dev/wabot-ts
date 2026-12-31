@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { IMindsetModelRef, MindsetOperator } from '@/feature/mindset'
+import { ICallVoiceRef, IRealtimeModelRef, MindsetOperator } from '@/feature/mindset'
+import { CallVoices } from './CallVoices'
 import { VoiceBot } from './VoiceBot'
 import { IVoiceCall } from './IIncomingVoiceCall'
 import { IVoiceMediaStream, VoiceAudioFormat } from './IVoiceMediaStream'
@@ -32,6 +33,7 @@ class FakeSession implements IRealtimeVoiceEngineSession {
   sendUserText() {}
   close() {}
   onAudio() {}
+  onText() {}
   onSpeechStarted() {}
   onResponseDone() {}
   onFunctionCall() {}
@@ -48,7 +50,7 @@ class FakeEngine implements IRealtimeVoiceEngine {
   }
 }
 
-const mindsetWith = (realtime: IMindsetModelRef[]) =>
+const mindsetWith = (realtime: IRealtimeModelRef[]) =>
   ({
     async resolveModels(kind: string) {
       return kind === 'realtime' ? realtime : []
@@ -66,7 +68,7 @@ const mindsetWith = (realtime: IMindsetModelRef[]) =>
 
 const makeBot = (
   engine: IRealtimeVoiceEngine,
-  realtime = [{ provider: 'fake', model: 'voice-1' }],
+  realtime: IRealtimeModelRef[] = [{ provider: 'fake', model: 'voice-1' }],
 ) => new VoiceBot(mindsetWith(realtime), engine as unknown as RealtimeVoiceEngine)
 
 const makeCall = (over: Partial<IVoiceCall> = {}): IVoiceCall => ({
@@ -123,6 +125,57 @@ test.describe('VoiceBot.answer', () => {
     const engine = new FakeEngine()
     await makeBot(engine).answer(makeCall({ voice: 'marin' }), { voice: 'verse' })
     assert.equal(engine.lastConfig?.voice, 'verse')
+  })
+
+  test('the voice of the mindset is heard whatever the call comes through', async () => {
+    const engine = new FakeEngine()
+    const bot = makeBot(engine, [{ provider: 'fake', model: 'voice-1', voice: 'cedar' }])
+    await bot.answer(makeCall({ voice: 'marin' }))
+    assert.equal(engine.lastConfig?.voice, 'cedar')
+    await bot.answer(makeCall({ voice: 'marin' }), { voice: 'verse' })
+    assert.equal(engine.lastConfig?.voice, 'verse')
+  })
+
+  test('with the voice of another provider, the model answers in text', async () => {
+    const engine = new FakeEngine()
+    const asked: ICallVoiceRef[] = []
+    const voices = {
+      open: async (ref: ICallVoiceRef, format: string) => {
+        asked.push(ref)
+        assert.equal(format, 'g711_ulaw')
+        return { async *say() {} }
+      },
+    }
+    const voice = { provider: 'elevenlabs', model: 'flash', voice: 'lucia', keyId: 'k1' }
+    const models = [{ provider: 'fake', model: 'voice-1', voice }]
+    const bot = new VoiceBot(
+      mindsetWith(models),
+      engine as unknown as RealtimeVoiceEngine,
+      voices as unknown as CallVoices,
+    )
+    await bot.answer(makeCall({ voice: 'marin' }))
+    assert.equal(engine.lastConfig?.output, 'text')
+    assert.equal(engine.lastConfig?.voice, undefined)
+    await bot.answer(makeCall(), { voice: 'mateo' })
+    assert.deepEqual(asked, [voice, { ...voice, voice: 'mateo' }])
+  })
+
+  test('if that voice does not open, the next model answers and the first is closed', async () => {
+    const engine = new FakeEngine()
+    let closed = 0
+    engine.session.close = () => void closed++
+    const voices = { open: () => Promise.reject(new Error('no credit')) }
+    const bot = new VoiceBot(
+      mindsetWith([
+        { provider: 'fake', model: 'voice-1', voice: { model: 'flash', voice: 'lucia' } },
+        { provider: 'fake', model: 'voice-1', voice: 'marin' },
+      ]),
+      engine as unknown as RealtimeVoiceEngine,
+      voices as unknown as CallVoices,
+    )
+    await bot.answer(makeCall())
+    assert.deepEqual([engine.lastConfig?.voice, engine.lastConfig?.output], ['marin', undefined])
+    assert.equal(closed, 1)
   })
 
   test('greeting also falls back to the call greeting', async () => {

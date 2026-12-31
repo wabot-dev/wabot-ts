@@ -100,6 +100,8 @@ Fallback rules:
 - `realtime` answers the calls of a `@voiceBot` and is required for them: it never falls back to `llm`. See `wabot-voice`.
 - Everything else fails fast if you request a kind you didn't configure.
 
+`realtime` and `textToSpeech` also take `voice`, the voice that is heard: one of OpenAI, of ElevenLabs or an open source one. See `wabot-voice`.
+
 `provider` is matched against registered chat adapters (`openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `wabot`). If you omit it, the registry's default provider is used.
 
 ## Tools — tool functions

@@ -1,5 +1,6 @@
 import { injectable } from '@/core/injection'
 import { MindsetOperator } from '@/feature/mindset'
+import { CallVoices } from './CallVoices'
 import { IVoiceCall } from './IIncomingVoiceCall'
 import { ITurnDetectionConfig } from './IRealtimeVoiceEngine'
 import { RealtimeVoiceEngine } from './RealtimeVoiceEngine'
@@ -8,6 +9,7 @@ import { RealtimeVoiceSession } from './RealtimeVoiceSession'
 export interface IVoiceAnswerOptions {
   /** Instruction for the bot's opening line when the call connects. */
   greeting?: string
+  /** Another voice of whoever speaks, instead of the one in `models().realtime`. */
   voice?: string
   /** Tune how long the bot waits for the caller to finish before it replies. */
   turnDetection?: ITurnDetectionConfig
@@ -23,6 +25,7 @@ export class VoiceBot {
   constructor(
     private mindset: MindsetOperator,
     private engine: RealtimeVoiceEngine,
+    private voices?: CallVoices,
   ) {}
 
   async answer(call: IVoiceCall, options: IVoiceAnswerOptions = {}): Promise<RealtimeVoiceSession> {
@@ -38,14 +41,16 @@ export class VoiceBot {
     return RealtimeVoiceSession.start({
       media: call.media,
       engine: this.engine,
+      voices: this.voices,
       connection: call.connection,
       models,
       instructions,
       tools,
       callFunction: (name, args) => this.mindset.callFunction(name, args),
-      // Explicit option wins; otherwise use the voice the channel/intent set on
-      // the call (`@twilioVoice({ voice })` or an outbound `initiate({ voice })`).
-      voice: options.voice ?? call.voice,
+      voice: options.voice,
+      // The one of the channel or of an outbound `initiate({ voice })`: a mindset
+      // that chooses its voice keeps it whatever the call comes through.
+      defaultVoice: call.voice,
       greeting: options.greeting ?? call.greeting,
       turnDetection: options.turnDetection,
     })

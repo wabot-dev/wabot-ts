@@ -34,7 +34,9 @@ import { CallReceiver } from '@/feature/connected-channel/CallReceiver'
 import { ChannelReceiver } from '@/feature/connected-channel/ChannelReceiver'
 import { WebSocketRoutes } from '@/feature/http'
 import { RepositoryAdapterRegistry } from '@/feature/repository'
+import { ICallVoiceRef } from '@/feature/mindset'
 import {
+  CallVoices,
   handleVoiceCall,
   IRealtimeVoiceEngine,
   IRealtimeVoiceSessionConfig,
@@ -60,6 +62,8 @@ export interface IConnectedChannelsHarnessOptions<A extends IChatAdapter> {
 export interface ITestCall {
   /** What the model was opened with: its instructions, tools and voice. `undefined` if none was. */
   session: IRealtimeVoiceSessionConfig | undefined
+  /** The voice of another provider that would say its answers, if the mindset asks for one. */
+  voice: ICallVoiceRef | undefined
   /** What the bot was asked to say first. */
   greeting: string | undefined
 }
@@ -237,7 +241,7 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
     const stored = await this.repository.findOrThrow(id)
     if (stored.status === 'paused') return undefined
 
-    const call: ITestCall = { session: undefined, greeting: undefined }
+    const call: ITestCall = { session: undefined, voice: undefined, greeting: undefined }
     const closed: (() => void)[] = []
     const [target, incoming] = this.calls.prepare(stored, {
       connection: {
@@ -262,6 +266,7 @@ export class ConnectedChannelsHarness<A extends IChatAdapter = MockChatAdapter> 
       RealtimeVoiceEngine,
       silentEngine(call) as RealtimeVoiceEngine,
     )
+    target.container.registerInstance(CallVoices, silentVoices(call) as CallVoices)
     try {
       await handleVoiceCall(target, incoming)
     } finally {
@@ -353,11 +358,23 @@ function silentEngine(call: ITestCall): IRealtimeVoiceEngine {
         sendUserText: () => {},
         close: () => {},
         onAudio: () => {},
+        onText: () => {},
+        onResponseDone: () => {},
         onSpeechStarted: () => {},
         onFunctionCall: () => {},
         onClose: () => {},
         onError: () => {},
       }
+    },
+  }
+}
+
+/** Notes the voice that is asked for, and never says anything. */
+function silentVoices(call: ITestCall): Pick<CallVoices, 'open'> {
+  return {
+    open: async (voice) => {
+      call.voice = voice
+      return { async *say() {} }
     },
   }
 }

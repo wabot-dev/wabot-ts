@@ -32,14 +32,35 @@ export type IMindsetModelKind =
   | 'imageGen'
   | 'embedding'
 
+/** A model that says a text, and with which of its voices. */
+export interface ISpeechModelRef extends IMindsetModelRef {
+  /** The id the provider gives it. */
+  voice?: string
+}
+
+/** Another provider that says what a realtime model writes. */
+export interface ICallVoiceRef extends ISpeechModelRef {
+  voice: string
+}
+
+export interface IRealtimeModelRef extends IMindsetModelRef {
+  /**
+   * Whose voice is heard in the call. A text is a voice of the model itself
+   * (`'marin'`). With `{ provider, model, voice }` this model listens, thinks and
+   * uses the tools, and what it writes is said by that other one.
+   */
+  voice?: string | ICallVoiceRef
+}
+
 export interface IMindsetModels {
   llm?: IMindsetModelRef[]
   visionLlm?: IMindsetModelRef[]
   audioLlm?: IMindsetModelRef[]
   /** Speech to speech: what answers the calls of a `@voiceBot`. Required for one. */
-  realtime?: IMindsetModelRef[]
+  realtime?: IRealtimeModelRef[]
   speechToText?: IMindsetModelRef[]
-  textToSpeech?: IMindsetModelRef[]
+  /** What says the replies to voice notes. For the voice of a call, see `realtime`. */
+  textToSpeech?: ISpeechModelRef[]
   imageGen?: IMindsetModelRef[]
   embedding?: IMindsetModelRef[]
 }

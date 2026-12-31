@@ -12,6 +12,10 @@ export class AudioAdapterMetadataStore {
     this.adapters.set(metadata.constructor, metadata)
   }
 
+  list(): IAudioAdapterMetadata[] {
+    return [...this.adapters.values()]
+  }
+
   get(
     ctor: IConstructor<IAudioTranscriber | IAudioSpeechSynthesizer>,
   ): IAudioAdapterMetadata | undefined {

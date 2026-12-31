@@ -41,4 +41,42 @@ test.describe('OpenaiRealtimeVoiceEngine (live)', { skip }, () => {
       session.close()
     }
   })
+
+  test('answers in text, and uses the tools, for the voice of another provider', async () => {
+    const session = await container.resolve(OpenaiRealtimeVoiceEngine).open({
+      model: 'gpt-realtime-2.1',
+      instructions:
+        'Atiendes el teléfono de una clínica, en español y con frases cortas. ' +
+        'Para saber el horario usa siempre la herramienta.',
+      tools: [
+        { language: 'spanish', name: 'opening_hours', description: 'El horario', parameters: [] },
+      ],
+      audioFormat: 'g711_ulaw',
+      output: 'text',
+    })
+    try {
+      let [text, calls] = ['', 0]
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`no answer in 20s: ${text}`)), 20_000)
+        session.onError(reject)
+        session.onText!((delta) => (text += delta))
+        session.onFunctionCall(({ callId }) => {
+          calls++
+          session.submitToolResult(callId, 'De 8 de la mañana a 5 de la tarde')
+          session.createResponse()
+        })
+        session.onResponseDone!(() => {
+          if (!/5|cinco/.test(text)) return
+          clearTimeout(timer)
+          resolve()
+        })
+        session.sendUserText('¿A qué hora cierran?')
+      })
+      assert.equal(calls, 1)
+      // What the first models that answered in text did wrong.
+      assert.doesNotMatch(text, /[{}<>|]|analysis/)
+    } finally {
+      session.close()
+    }
+  })
 })

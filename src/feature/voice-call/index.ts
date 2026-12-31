@@ -1,4 +1,5 @@
 export * from './metadata'
+export * from './CallVoices'
 export * from './CurrentCall'
 export * from './IIncomingVoiceCall'
 export * from './IRealtimeVoiceEngine'

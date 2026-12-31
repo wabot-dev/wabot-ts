@@ -129,6 +129,49 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     assert.deepEqual(got, ['AAA', 'BBB'])
   })
 
+  test('without a voice, OpenAI chooses it', () => {
+    const socket = new FakeSocket()
+    new OpenaiRealtimeVoiceEngineSession(socket, config({ voice: undefined })).configure()
+    assert.deepEqual(socket.last().session.audio.output, { format: { type: 'audio/pcmu' } })
+  })
+
+  test('answers in text for the voice of another provider', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(
+      socket,
+      config({ output: 'text', voice: undefined }),
+    )
+    session.configure()
+    const sent = socket.last().session
+    assert.deepEqual(sent.output_modalities, ['text'])
+    assert.deepEqual(Object.keys(sent.audio), ['input'], 'it still listens')
+
+    const got: string[] = []
+    session.onText((delta) => got.push(delta))
+    socket.emitMessage({ type: 'response.created' })
+    socket.emitMessage({ type: 'response.output_text.delta', delta: 'Hola, ' })
+    socket.emitMessage({ type: 'response.output_text.delta', delta: 'Ana.' })
+    assert.deepEqual(got, ['Hola, ', 'Ana.'])
+  })
+
+  test('gives nothing more of an answer after it is cancelled', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    const got: string[] = []
+    session.onAudio((audio) => got.push(audio))
+    session.onText((text) => got.push(text))
+
+    socket.emitMessage({ type: 'response.created' })
+    session.cancelResponse()
+    // They were on their way when the caller interrupted.
+    socket.emitMessage({ type: 'response.output_audio.delta', delta: 'late' })
+    socket.emitMessage({ type: 'response.output_text.delta', delta: 'late' })
+    socket.emitMessage({ type: 'response.done', response: { status: 'cancelled' } })
+    socket.emitMessage({ type: 'response.created' })
+    socket.emitMessage({ type: 'response.output_audio.delta', delta: 'next' })
+    assert.deepEqual(got, ['next'])
+  })
+
   test('fires onSpeechStarted for barge-in', () => {
     const socket = new FakeSocket()
     const session = new OpenaiRealtimeVoiceEngineSession(socket, config())

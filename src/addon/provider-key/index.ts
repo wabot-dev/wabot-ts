@@ -1,4 +1,5 @@
 export * from './anthropicKey'
+export * from './elevenLabsKey'
 export * from './openaiKey'
 export * from './ProviderKeyMemoryQueries'
 export * from './ProviderKeyPgQueries'

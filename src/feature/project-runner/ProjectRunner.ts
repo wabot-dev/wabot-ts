@@ -13,7 +13,12 @@ import { initTelemetry } from '@/core/observability'
 import { AuditLog } from '@/core/audit'
 import { setupCrashHandlers, ShutdownManager } from '@/core/lifecycle'
 import { buildPgPoolConfig, trackPgPool } from '@/feature/pg'
-import { IChatAdapter, runAudioAdapters, runChatAdapters } from '@/feature/chat-bot'
+import {
+  AudioAdapterMetadataStore,
+  IChatAdapter,
+  runAudioAdapters,
+  runChatAdapters,
+} from '@/feature/chat-bot'
 import {
   drainChatControllers,
   IChatChannel,
@@ -552,11 +557,11 @@ export class ProjectRunner {
       runChatAdapters(chatAdapters)
     }
 
-    // Audio adapters (voice-note STT/TTS) auto-load like chat adapters; which
-    // models a bot uses is declared in its mindset models() (speechToText /
-    // textToSpeech).
-    if (components.chatControllers.length > 0) {
-      const audioAdapters = await this.resolveDefaultAudioAdapters()
+    // Audio adapters (voice-note STT/TTS, and the voice of calls) auto-load like
+    // chat adapters; which models a bot uses is declared in its mindset models()
+    // (speechToText / textToSpeech / realtime).
+    if (components.chatControllers.length > 0 || components.voiceControllers.length > 0) {
+      const audioAdapters = await this.resolveAudioAdapters()
       if (audioAdapters.length > 0) {
         runAudioAdapters(audioAdapters)
       }
@@ -914,6 +919,20 @@ export class ProjectRunner {
     return results.filter((a): a is IConstructor<IChatAdapter> => a != null)
   }
 
+  /** Those of OpenAI if it is used, and then the ones declared: ElevenLabs and the app's own. */
+  private async resolveAudioAdapters(): Promise<IConstructor<any>[]> {
+    const openai = await this.resolveDefaultAudioAdapters()
+    const declared = container
+      .resolve(AudioAdapterMetadataStore)
+      .list()
+      .filter(({ provider }) => provider !== 'openai')
+      .filter(
+        ({ provider }) => provider !== 'elevenlabs' || uses('elevenlabs', 'ELEVENLABS_API_KEY'),
+      )
+      .map((metadata) => metadata.constructor)
+    return [...openai, ...declared]
+  }
+
   private async resolveDefaultAudioAdapters(): Promise<IConstructor<any>[]> {
     if (!usesOpenai()) return []
     try {
@@ -946,9 +965,14 @@ export function run(config?: IProjectRunnerConfig): Promise<void> {
 
 /** With the app's key, or with the ones that users bring. */
 function usesOpenai(): boolean {
+  return uses('openai', 'OPENAI_API_KEY')
+}
+
+/** With a key of the app, or with those that its users bring. */
+function uses(provider: string, keyName: string): boolean {
   return (
-    Boolean(process.env.OPENAI_API_KEY?.trim()) ||
-    container.resolve(ProviderKeyKindStore).offers('openai')
+    Boolean(process.env[keyName]?.trim()) ||
+    container.resolve(ProviderKeyKindStore).offers(provider)
   )
 }
 

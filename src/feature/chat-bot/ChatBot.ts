@@ -13,8 +13,6 @@ import { container, injectable } from '@/core/injection'
 import { addCount, recordValue, setSpanAttributes, withSpan } from '@/core/observability'
 import { Logger } from '@/core/logger'
 
-const DEFAULT_TTS_VOICE = 'alloy'
-
 async function audioToBuffer(audio: IChatMessageAudio): Promise<Buffer> {
   if (audio.base64Url) {
     const base64 = audio.base64Url.includes(',')
@@ -204,7 +202,7 @@ export class ChatBot implements IChatBot {
         model: models[0].model,
         provider: models[0].provider,
         keyId: models[0].keyId,
-        voice: DEFAULT_TTS_VOICE,
+        voice: models[0].voice,
         text: message.text,
         format: 'mp3',
       })

@@ -1,6 +1,6 @@
 # Agente de voz que maneja un administrador — Diseño
 
-> Estado: **aprobado el 2026-12-31. Fases A y B construidas** en `feat/provider-keys`, sin probar con cuentas reales; C y D sin empezar.
+> Estado: **aprobado el 2026-12-31. Fases A y B construidas** en `feat/provider-keys` y las voces en `feat/voices`, sin probar con cuentas reales; C y D sin empezar.
 > Se apoya en `connected-channels.md` (canales que conecta el usuario) y en la voz por web.
 > "Probado" es lo que se comprobó ejecutando el framework construido, con proveedores simulados.
 
@@ -28,6 +28,7 @@ Que un desarrollador pueda, con poco código, dar a un administrador una página
 | Un comportamiento distinto por registro  | Sí (`optionalTools`, `enabledTools()`), pero cada cambio llega de una a las llamadas |
 | Probar un comportamiento                 | Solo el desarrollador, en sus pruebas (`LlmJudge`). Nada para el administrador       |
 | Hablar con el agente sin teléfono        | Sí, desde una página (`feat/web-voice`)                                              |
+| Elegir la voz                            | Sí: las de OpenAI, las de ElevenLabs y las de código abierto (`feat/voices`)         |
 
 ## 3. Lo que escribe el desarrollador
 
@@ -188,8 +189,8 @@ del desarrollador, como siempre.
   cerrarla al recibir `session.created`. Prueba la llave y el acceso al modelo, sin generar nada. El
   modelo se dice ahí porque al conectar la llave aún no se puede llamar a `models()`, que depende de
   ella. Sin `realtime` solo se comprueba que la llave sea válida.
-- **Se empieza con `openaiKey()` y `anthropicKey()`.** Anthropic sirve para chat; para llamadas solo
-  hay motor de OpenAI.
+- **Hay `openaiKey()`, `anthropicKey()` y `elevenLabsKey()`.** Anthropic sirve para chat y ElevenLabs
+  para la voz; en las llamadas solo contesta OpenAI.
 - **Con la llave de un cliente no viaja nada de la cuenta de la app.** Los paquetes de OpenAI y Anthropic
   toman del entorno la organización, el proyecto, otra credencial y la dirección del servidor. Se
   anulan, y la petición va directo al proveedor.
@@ -217,6 +218,49 @@ Los precios son solo el audio nuevo: falta el texto y lo que se vuelve a leer en
 - **`gpt-live` queda para después.** Solo conversa, y pasa el trabajo a otro modelo, que puede ser de
   cualquier proveedor. Con él una llamada podría razonar con la llave de Anthropic del cliente. También
   cambia las pruebas, porque el que decide ya no es el que habla.
+
+### Con qué voz
+
+La voz también sale de `models()`, en cada modelo de `realtime`:
+
+```ts
+realtime: [
+  {
+    model: VOICE_MODEL, // oye, piensa y usa las herramientas
+    keyId: openaiKeyId,
+    voice: { provider: 'elevenlabs', model: 'eleven_flash_v2_5', voice, keyId: elevenLabsKeyId },
+  },
+  { model: VOICE_MODEL, keyId: openaiKeyId, voice: 'marin' }, // si ElevenLabs no responde
+]
+```
+
+| Voz            | Cómo                                                                | Quién la paga                         |
+| -------------- | ------------------------------------------------------------------- | ------------------------------------- |
+| OpenAI         | `voice: 'marin'`. La dice el mismo modelo, que entona lo que piensa | Va en el precio del modelo            |
+| ElevenLabs     | `provider: 'elevenlabs'`. Las de la cuenta, incluidas las clonadas  | La llave de `elevenLabsKey()`, aparte |
+| Código abierto | Una clase `SpeechServer` con la dirección del servidor              | El servidor                           |
+
+- **Cómo funciona:** el modelo de OpenAI contesta por texto y la otra voz lo dice frase por frase, a
+  medida que lo escribe. Las herramientas y las interrupciones siguen igual.
+- **Las pruebas de la fase C ganan con esto:** con una voz aparte, el texto que se prueba es
+  exactamente el que se dice.
+- **Antes de contestar se le pide una palabra a la voz**, que nadie oye. Así, sin saldo o con una voz
+  que ya no existe, contesta el siguiente de la lista. Si se cae en mitad de la llamada, se cuelga: es
+  mejor que dejar a la persona hablando sola.
+- **El administrador elige de una lista:** `voices.list({ provider, keyId })` da las de su cuenta, con
+  una muestra para oírlas. En la fase C la voz es parte del comportamiento, y cambiarla crea una
+  versión.
+- **Qué se pierde:** un poco de tiempo en contestar, y el tono, porque el modelo escribe sin oírse. No
+  se ha medido con cuentas reales.
+- **Riesgo:** contestar por texto es el modo menos usado de Realtime. Con `gpt-realtime-1.5` hay
+  [reportes](https://community.openai.com/t/gpt-realtime-1-5-text-output-mode-broken-when-tools-are-enabled/1375106)
+  de respuestas con `{}` o con marcas internas. Las marcas se quitan. De `gpt-realtime-2.1` no se
+  encontró ninguno, pero hay que probarlo.
+- **Lo que dice el agente también llega a ElevenLabs**, y debe estar en el aviso de privacidad.
+
+De código abierto sirven hoy **Kokoro-82M** (Apache-2.0, tres voces en español, corre sin GPU) y
+**Qwen3-TTS** (Apache-2.0, español y clonación, necesita GPU). Se descartaron Chatterbox, que sus
+autores ya no mantienen, y Piper, cuya versión actual es GPL.
 
 ## 5. Conectar Twilio
 
@@ -321,12 +365,13 @@ apagada o en una comprobación dentro de ella, no en una frase del prompt.
 
 ## 9. Fases
 
-| Fase | Contenido                                                                                                                               |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| A ✅ | Unir las ramas de voz, canales y herramientas. Llaves de proveedores: `keyId`, `openaiKey()`, `anthropicKey()`, skill `wabot-user-keys` |
-| B ✅ | `twilioVoiceChannel()`, `choices()`, `replaceCurrent`, `maxSeconds`, `unavailable`                                                      |
-| C    | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`, y `behaviorId` en los canales                                         |
-| D    | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio                                   |
+| Fase     | Contenido                                                                                                                               |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| A ✅     | Unir las ramas de voz, canales y herramientas. Llaves de proveedores: `keyId`, `openaiKey()`, `anthropicKey()`, skill `wabot-user-keys` |
+| B ✅     | `twilioVoiceChannel()`, `choices()`, `replaceCurrent`, `maxSeconds`, `unavailable`                                                      |
+| Voces ✅ | `voice` en `realtime` y `textToSpeech`, ElevenLabs, `elevenLabsKey()`, `SpeechServer`, `Voices`                                         |
+| C        | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`, y `behaviorId` en los canales                                         |
+| D        | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio                                   |
 
 Con A y B el administrador ya tiene su agente contestando; C agrega el control. `behaviorId` pasó de B a C: antes no
 hay a qué apuntar ni cómo comprobarlo, y mientras tanto el vínculo va en `metadata`. Las herramientas HTTP

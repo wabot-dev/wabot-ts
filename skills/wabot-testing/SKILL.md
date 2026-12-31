@@ -106,6 +106,7 @@ harness.offer([{ value: '+15550000001' }, { value: '+15550000002', inUse: 'https
 await harness.channels.choices('phone', 'twilio', { accountSid, authToken: 'any' }) // those two
 const call = await harness.call(channel, { from: '+573001112233' })
 call.session // { model, keyId, instructions, tools, voice }
+call.voice // { provider, model, voice, keyId }, if another provider says its answers
 call.greeting
 ```
 

@@ -1,6 +1,8 @@
-/** What OpenAI and Anthropic answer when who pays has no credit or reached a limit. */
+/** What OpenAI, Anthropic and ElevenLabs answer when who pays has no credit or reached a limit. */
 const NO_CREDIT = new Set([
   'insufficient_quota',
+  'insufficient_credits',
+  'quota_exceeded',
   'credit_balance_exhausted',
   'organization_spend_limit_exceeded',
   'project_spend_limit_exceeded',
@@ -23,8 +25,10 @@ export function keyProblem(error: unknown): string | undefined {
     if (status === 402 || codes.some((code) => NO_CREDIT.has(code))) {
       return 'The account of the key has no credit left, or reached its spending limit'
     }
+    if (status === 403 || codes.includes('missing_permissions')) {
+      return 'The key has no permission for what it is used for'
+    }
     if (status === 401 || codes.includes('invalid_api_key')) return REFUSED
-    if (status === 403) return 'The key has no permission for what it is used for'
     error = cause
   }
   return undefined

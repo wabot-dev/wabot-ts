@@ -14,7 +14,6 @@ import { IRealtimeSocket } from './IRealtimeSocket'
 import { parseRealtimeEvent, realtimeEventError } from './openaiRealtimeEvents'
 import { openaiRealtimeSocket } from './openaiRealtimeWsSocket'
 
-const DEFAULT_VOICE = 'alloy'
 /** Longest wait for the connection: somebody is on the line, hearing nothing. */
 const CONNECT_TIMEOUT_MS = 5000
 /** Fallback so a missing `session.updated` ack can never hang the call. */
@@ -135,6 +134,7 @@ export class OpenaiRealtimeVoiceEngine implements IRealtimeVoiceEngine {
 
 export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSession {
   private audioListener?: (audioBase64: string) => void
+  private textListener?: (delta: string) => void
   private speechStartedListener?: () => void
   private responseDoneListener?: () => void
   private functionCallListener?: (call: IRealtimeFunctionCall) => void
@@ -160,16 +160,17 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   /** Sends the initial session configuration (called once the socket is open). */
   configure() {
     const format = audioFormat(this.config.audioFormat)
+    const { voice, output = 'audio' } = this.config
     this.socket.send(
       JSON.stringify({
         type: 'session.update',
         session: {
           type: 'realtime',
           instructions: this.config.instructions,
-          output_modalities: ['audio'],
+          output_modalities: [output],
           audio: {
             input: { format, turn_detection: turnDetection(this.config.turnDetection) },
-            output: { format, voice: this.config.voice ?? DEFAULT_VOICE },
+            ...(output === 'audio' ? { output: { format, voice } } : {}),
           },
           tools: this.config.tools.map(mapTool),
           tool_choice: this.config.tools.length > 0 ? 'auto' : 'none',
@@ -228,6 +229,9 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   onAudio(listener: (audioBase64: string) => void) {
     this.audioListener = listener
   }
+  onText(listener: (delta: string) => void) {
+    this.textListener = listener
+  }
   onSpeechStarted(listener: () => void) {
     this.speechStartedListener = listener
   }
@@ -267,10 +271,14 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
         this.responseActive = true
         this.cancelling = false
         break
-      // Audio chunk event name varies across API versions; handle both.
+      // Audio chunk event name varies across API versions; handle both. What was
+      // on its way when the caller interrupted is not for them to hear.
       case 'response.audio.delta':
       case 'response.output_audio.delta':
-        if (typeof msg.delta === 'string') this.audioListener?.(msg.delta)
+        if (typeof msg.delta === 'string' && !this.cancelling) this.audioListener?.(msg.delta)
+        break
+      case 'response.output_text.delta':
+        if (typeof msg.delta === 'string' && !this.cancelling) this.textListener?.(msg.delta)
         break
       case 'response.function_call_arguments.done':
         this.functionCallListener?.({

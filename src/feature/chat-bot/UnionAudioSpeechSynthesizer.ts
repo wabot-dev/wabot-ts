@@ -1,5 +1,5 @@
 import { container, singleton } from '@/core/injection'
-import { adapterForKey, ProviderKeyring } from '@/feature/provider-key/ProviderKeyring'
+import { adapterForKey, IKeyInUse, ProviderKeyring } from '@/feature/provider-key/ProviderKeyring'
 import { AudioAdapterRegistry } from './AudioAdapterRegistry'
 import {
   IAudioSpeechSynthesizer,
@@ -11,20 +11,30 @@ import {
 export class UnionAudioSpeechSynthesizer implements IAudioSpeechSynthesizer {
   constructor(private registry: AudioAdapterRegistry) {}
 
-  async synthesize(req: IAudioSynthesizeReq): Promise<IAudioSynthesizeRes> {
-    const { keyId } = req
+  synthesize(req: IAudioSynthesizeReq): Promise<IAudioSynthesizeRes> {
+    return this.use(req, (adapter, key) =>
+      adapter.synthesize(key ? { ...req, provider: key.provider, apiKey: key.apiKey } : req),
+    )
+  }
+
+  /**
+   * Do something with the adapter of a provider, and with the key of a user if
+   * `keyId` says one.
+   *
+   * @internal
+   */
+  async use<T>(
+    { provider, keyId }: { provider?: string; keyId?: string },
+    run: (adapter: IAudioSpeechSynthesizer, key?: IKeyInUse) => Promise<T>,
+  ): Promise<T> {
     if (keyId) {
       return container
         .resolve(ProviderKeyring)
-        .use({ keyId, provider: req.provider }, ({ provider, apiKey }) =>
-          adapterForKey(this.registry.getSynthesizer(provider), provider).synthesize({
-            ...req,
-            provider,
-            apiKey,
-          }),
+        .use({ keyId, provider }, (key) =>
+          run(adapterForKey(this.registry.getSynthesizer(key.provider), key.provider), key),
         )
     }
-    const provider = req.provider ?? this.registry.defaultSynthesizerProvider()
+    provider ??= this.registry.defaultSynthesizerProvider()
     if (!provider) {
       throw new Error(
         'No audio speech synthesizer registered. Call runAudioAdapters([...]) before synthesizing.',
@@ -34,6 +44,6 @@ export class UnionAudioSpeechSynthesizer implements IAudioSpeechSynthesizer {
     if (!adapter) {
       throw new Error(`No audio speech synthesizer registered for provider '${provider}'`)
     }
-    return adapter.synthesize(req)
+    return run(adapter)
   }
 }
