@@ -175,7 +175,7 @@ Inside a chat handler, these tokens are available in the child container:
 
 Each LLM provider has a `@chatAdapter({ provider: 'name' })` class implementing `IChatAdapter.nextItems`. The framework ships adapters for `openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `xai`, and `wabot`. All but `wabot` live in their own subpath and need their SDK installed (see the table above).
 
-The project runner registers adapters automatically based on env keys (`OPENAI_API_KEY` → OpenAI, `ANTHROPIC_API_KEY` → Anthropic, `GOOGLE_API_KEY` → Google, `OPENROUTER_API_KEY` → OpenRouter), loading each adapter lazily — no import needed, only `npm install` of the provider's SDK. A key set without its SDK installed stops startup with an error naming the package to install. To override, pass `chatAdapters: [...]` to `run({ chatAdapters: [MyAdapter, OpenaiChatAdapter] })`.
+The project runner registers adapters automatically based on env keys (`OPENAI_API_KEY` → OpenAI, `ANTHROPIC_API_KEY` → Anthropic, `GOOGLE_API_KEY` → Google, `OPENROUTER_API_KEY` → OpenRouter), loading each adapter lazily — no import needed, only `npm install` of the provider's SDK. A provider in `userKeys` (`wabot-user-keys`) is loaded too, also without a key of the app. A key set without its SDK installed stops startup with an error naming the package to install. To override, pass `chatAdapters: [...]` to `run({ chatAdapters: [MyAdapter, OpenaiChatAdapter] })`.
 
 To call them manually (outside the runner):
 

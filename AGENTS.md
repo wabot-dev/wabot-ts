@@ -249,7 +249,7 @@ export class PgMyRepository extends PgCrudRepository<MyEntity> implements IMyRep
 
 **Storage strategy:** a repository declares where its fields live by the base class it extends — `PgJsonbRepository` (one JSONB blob, framework-managed schema) or `PgColumnsRepository` (a real column per field, schema owned by migrations). Plain `CrudRepository` declares nothing and the active backend picks its default. The declaration is read off the class by `storageOf()` (a `static storage = { engine, strategy }` inherited through the constructor chain) and handed to `adapter.build()`; the memory backend ignores it, which is what keeps `DATABASE_URL`-less runs working whatever the base class.
 
-Every repository the framework itself declares goes through this pattern and lives in the `wabot` schema: `ChatRepository`, `ChatItemRepository` (the store behind `ChatMemory`), `JobRepository`, `CronJobRepository`, `JwtRefreshTokenRepository`, `ApiKeyRepository`, `ConnectedChannelRepository`. Their custom queries ship as `*PgQueries` / `*MemoryQueries` extensions under `addon/*/pg` and `addon/*/in-memory`, which register themselves on import — the runner imports those index modules and never registers a repository implementation by hand.
+Every repository the framework itself declares goes through this pattern and lives in the `wabot` schema: `ChatRepository`, `ChatItemRepository` (the store behind `ChatMemory`), `JobRepository`, `CronJobRepository`, `JwtRefreshTokenRepository`, `ApiKeyRepository`, `ConnectedChannelRepository`, `ProviderKeyRepository`. Their custom queries ship as `*PgQueries` / `*MemoryQueries` extensions under `addon/*/pg` and `addon/*/in-memory`, which register themselves on import — the runner imports those index modules and never registers a repository implementation by hand.
 
 `@repository({ fields })` is an optional field subset: those fields alone are read and written, everything else in the row is invisible to that repository. The memory backend honours it too, so dev matches production. Two validations guard the pairing — `@dbExtension` refuses an extension whose strategy contradicts the repository's (at import time), and the adapter refuses a repository or extension declaring another engine (at build time).
 
@@ -341,6 +341,8 @@ export class MyProviderAdapter implements IChatAdapter {
   }
 }
 ```
+
+To take the keys that users bring (`userKeys`), it uses `req.apiKey` when there is one and declares `readonly acceptsApiKey = true`; without that it is never given one.
 
 An adapter built on a provider SDK is an integration with its own entry point (see "Integrations and dependencies"). To have the runner pick it up from an API key, add it to `DEFAULT_ADAPTER_LOADERS` in `ProjectRunner.ts` with its `sdkPackage`, always through a lazy `import()`.
 

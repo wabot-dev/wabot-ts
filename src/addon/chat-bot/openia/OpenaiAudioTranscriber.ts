@@ -6,12 +6,14 @@ import {
 } from '@/feature/chat-bot'
 import { singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
-import { OpenAI, toFile } from 'openai'
+import { toFile } from 'openai'
+import { OpenaiClients } from './OpenaiClients'
 
 @audioTranscriber({ provider: 'openai' })
 @singleton()
 export class OpenaiAudioTranscriber implements IAudioTranscriber {
-  private openai = new OpenAI()
+  readonly acceptsApiKey = true
+  private clients = new OpenaiClients()
   private logger = new Logger('wabot:openai-audio-transcriber')
 
   private readonly extensionByMimeType: Record<string, string> = {
@@ -29,7 +31,7 @@ export class OpenaiAudioTranscriber implements IAudioTranscriber {
   async transcribe(req: IAudioTranscribeReq): Promise<IAudioTranscribeRes> {
     try {
       const file = await this.createAudioFile(req)
-      const response = await this.openai.audio.transcriptions.create({
+      const response = await this.clients.get(req.apiKey).audio.transcriptions.create({
         model: req.model,
         file,
         response_format: 'text',
@@ -45,6 +47,7 @@ export class OpenaiAudioTranscriber implements IAudioTranscriber {
       )
       throw new Error(
         `Audio transcription failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        { cause: error },
       )
     }
   }

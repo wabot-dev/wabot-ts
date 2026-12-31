@@ -79,7 +79,7 @@ Invalidate on demand with the injectable **`MindsetCache`**: `mindsets.invalidat
 
 ## Models
 
-`IMindsetModels` keys are model kinds. Each is an ordered array of `{ provider?, model }` candidates; the runtime tries them top-to-bottom on retryable failures.
+`IMindsetModels` keys are model kinds. Each is an ordered array of `{ provider?, model, keyId? }` candidates; the runtime tries them top-to-bottom on retryable failures. `keyId` uses the key of a user instead of the app's, and so its provider (see `wabot-user-keys`).
 
 ```typescript
 type IMindsetModelKind =

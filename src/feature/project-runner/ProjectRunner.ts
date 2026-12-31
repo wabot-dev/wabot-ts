@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url'
 import type { Pool } from 'pg'
 import { container } from '@/core/injection'
 import { Logger } from '@/core/logger'
+import { Secrets } from '@/core/secrets'
 import { Env } from '@/core/env'
 import { ConfigError, findConfigError, formatConfigErrorReport } from '@/core/config'
 import { IConstructor } from '@/core/generics'
@@ -20,6 +21,7 @@ import {
   stopChatControllers,
 } from '@/feature/chat-controller'
 import { startConnectedChannels } from '@/feature/connected-channel'
+import { ProviderKeyKindStore } from '@/feature/provider-key'
 import { SocketServerProvider } from '@/feature/socket'
 import { JobExecutor } from '@/feature/async/JobExecutor'
 import {
@@ -540,6 +542,11 @@ export class ProjectRunner {
     components: DiscoveredComponents,
     files: string[] = [],
   ): Promise<void> {
+    if (container.resolve(ProviderKeyKindStore).offers() && !container.resolve(Secrets).ready) {
+      logger.warn(
+        'WABOT_SECRETS_KEY is not set, so nobody can bring a key with userKeys: they are stored sealed (openssl rand -base64 32)',
+      )
+    }
     const chatAdapters = this.chatAdapters ?? (await this.resolveDefaultChatAdapters())
     if (chatAdapters.length > 0) {
       runChatAdapters(chatAdapters)
@@ -626,7 +633,7 @@ export class ProjectRunner {
         runRealtimeVoiceEngines(voiceEngines)
       } else {
         logger.warn(
-          'Voice controllers found but no realtime voice engine loaded (set OPENAI_API_KEY).',
+          'Voice controllers found but no realtime voice engine loaded (set OPENAI_API_KEY, or let users bring theirs with userKeys).',
         )
       }
       logger.info(`Starting ${components.voiceControllers.length} voice controller(s)`)
@@ -862,17 +869,22 @@ export class ProjectRunner {
   }
 
   private async resolveDefaultChatAdapters(): Promise<IConstructor<IChatAdapter>[]> {
-    const keys = Object.keys(DEFAULT_ADAPTER_LOADERS) as DefaultAdapterKey[]
+    const userKeys = container.resolve(ProviderKeyKindStore)
+    // The first is the default provider, so those with a key of the app go first.
+    const hasKey = (key: DefaultAdapterKey) =>
+      process.env[DEFAULT_ADAPTER_LOADERS[key].apiKeyEnv] !== undefined
+    const all = Object.keys(DEFAULT_ADAPTER_LOADERS) as DefaultAdapterKey[]
+    const keys = [...all.filter(hasKey), ...all.filter((key) => !hasKey(key))]
     const emptyKeys: string[] = []
     const results = await Promise.all(
       keys.map(async (key) => {
         const { apiKeyEnv, sdkPackage, load } = DEFAULT_ADAPTER_LOADERS[key]
         const value = process.env[apiKeyEnv]
-        if (value === undefined) return null
-        if (value.trim() === '') {
+        if (value?.trim() === '') {
           emptyKeys.push(apiKeyEnv)
           return null
         }
+        if (value === undefined && !userKeys.offers(key)) return null
         try {
           const adapter = await load()
           if (!adapter) return null
@@ -880,9 +892,13 @@ export class ProjectRunner {
           return adapter
         } catch (error) {
           if (isMissingPackageError(error, sdkPackage)) {
+            const [why, undo] =
+              value === undefined
+                ? [`userKeys lets users bring keys of '${key}'`, 'remove it from userKeys']
+                : [`${apiKeyEnv} is set`, `remove ${apiKeyEnv}`]
             throw new Error(
-              `${apiKeyEnv} is set but the '${sdkPackage}' package is not installed. ` +
-                `Install it (npm install ${sdkPackage}) or remove ${apiKeyEnv}.`,
+              `${why} but the '${sdkPackage}' package is not installed. ` +
+                `Install it (npm install ${sdkPackage}) or ${undo}.`,
             )
           }
           return null
@@ -899,8 +915,7 @@ export class ProjectRunner {
   }
 
   private async resolveDefaultAudioAdapters(): Promise<IConstructor<any>[]> {
-    const apiKey = process.env.OPENAI_API_KEY
-    if (!apiKey || apiKey.trim() === '') return []
+    if (!usesOpenai()) return []
     try {
       const [transcriberMod, synthMod] = await Promise.all([
         import('../../addon/chat-bot/openia/OpenaiAudioTranscriber'),
@@ -913,8 +928,7 @@ export class ProjectRunner {
   }
 
   private async resolveDefaultVoiceEngines(): Promise<IConstructor<IRealtimeVoiceEngine>[]> {
-    const apiKey = process.env.OPENAI_API_KEY
-    if (!apiKey || apiKey.trim() === '') return []
+    if (!usesOpenai()) return []
     try {
       const { OpenaiRealtimeVoiceEngine } =
         await import('../../addon/voice-call/openai/OpenaiRealtimeVoiceEngine')
@@ -928,6 +942,14 @@ export class ProjectRunner {
 
 export function run(config?: IProjectRunnerConfig): Promise<void> {
   return new ProjectRunner(config).run()
+}
+
+/** With the app's key, or with the ones that users bring. */
+function usesOpenai(): boolean {
+  return (
+    Boolean(process.env.OPENAI_API_KEY?.trim()) ||
+    container.resolve(ProviderKeyKindStore).offers('openai')
+  )
 }
 
 function isPostgresUrl(cs: string): boolean {

@@ -11,7 +11,8 @@ import {
   VoiceAudioFormat,
 } from '@/feature/voice-call'
 import { IRealtimeSocket } from './IRealtimeSocket'
-import { openaiRealtimeWsSocket } from './openaiRealtimeWsSocket'
+import { parseRealtimeEvent, realtimeEventError } from './openaiRealtimeEvents'
+import { openaiRealtimeSocket } from './openaiRealtimeWsSocket'
 
 const DEFAULT_VOICE = 'alloy'
 /** Longest wait for the connection: somebody is on the line, hearing nothing. */
@@ -42,14 +43,6 @@ function turnDetection(config?: ITurnDetectionConfig) {
   return detection
 }
 
-function parseEvent(raw: string): { type?: string; error?: { code?: string; message?: string } } {
-  try {
-    return JSON.parse(raw) ?? {}
-  } catch {
-    return {}
-  }
-}
-
 function mapTool(tool: IToolSchema) {
   const properties: Record<string, unknown> = {}
   for (const param of tool.parameters) properties[param.name] = param.schema
@@ -68,6 +61,7 @@ function mapTool(tool: IToolSchema) {
 @realtimeVoiceEngine({ provider: 'openai' })
 @singleton()
 export class OpenaiRealtimeVoiceEngine implements IRealtimeVoiceEngine {
+  readonly acceptsApiKey = true
   private logger = new Logger('wabot:openai-realtime-voice-engine')
 
   constructor() {
@@ -79,7 +73,11 @@ export class OpenaiRealtimeVoiceEngine implements IRealtimeVoiceEngine {
 
   async open(config: IRealtimeVoiceSessionConfig): Promise<IRealtimeVoiceEngineSession> {
     const { model } = config
-    const socket = this.createSocket(model)
+    const apiKey = config.apiKey?.reveal() ?? process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      throw new Error('OPENAI_API_KEY is not set, and the model does not say the keyId of a user')
+    }
+    const socket = this.createSocket(model, apiKey)
     const session = new OpenaiRealtimeVoiceEngineSession(socket, config)
 
     await new Promise<void>((resolve, reject) => {
@@ -104,12 +102,12 @@ export class OpenaiRealtimeVoiceEngine implements IRealtimeVoiceEngine {
         reject(error)
       }
       socket.onMessage((raw) => {
-        const event = parseEvent(raw)
+        const event = parseRealtimeEvent(raw)
         if (event.type === 'session.updated') ready()
         // Refused (a model or a voice that does not exist): without this, the
         // call would go on with a bot that has no instructions, or in silence.
         if (event.type === 'error') {
-          fail(new Error(`OpenAI refused the session: ${event.error?.message ?? raw}`))
+          fail(realtimeEventError('OpenAI refused the session', event.error))
         }
       })
       socket.onClose(() => fail(new Error('OpenAI closed the session before it was ready')))
@@ -130,15 +128,8 @@ export class OpenaiRealtimeVoiceEngine implements IRealtimeVoiceEngine {
   }
 
   /** Overridable in tests to inject a fake socket. */
-  protected createSocket(model: string): IRealtimeSocket {
-    const apiKey = process.env.OPENAI_API_KEY ?? ''
-    return openaiRealtimeWsSocket({
-      url: `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`,
-      // GA Realtime API: no OpenAI-Beta header (the beta shape is disabled).
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-      },
-    })
+  protected createSocket(model: string, apiKey: string): IRealtimeSocket {
+    return openaiRealtimeSocket(model, apiKey)
   }
 }
 
@@ -293,6 +284,12 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
       case 'response.done':
         this.responseActive = false
         this.cancelling = false
+        // Without this, a bot that says nothing (no credit left) leaves no trace.
+        if (msg.response?.status === 'failed') {
+          this.errorListener?.(
+            realtimeEventError('The bot could not speak', msg.response.status_details?.error),
+          )
+        }
         this.responseDoneListener?.()
         this.sendQueuedResponse()
         break

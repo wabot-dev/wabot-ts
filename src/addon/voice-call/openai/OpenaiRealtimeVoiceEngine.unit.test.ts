@@ -1,12 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Secret } from '@/core/secrets'
+import { ProviderKeyRejectedError } from '@/feature/provider-key'
 import { IToolSchema } from '@/feature/tool'
 import { IRealtimeVoiceSessionConfig } from '@/feature/voice-call'
+import { checkOpenaiRealtime } from './checkOpenaiRealtime'
 import { IRealtimeSocket } from './IRealtimeSocket'
 import {
   OpenaiRealtimeVoiceEngine,
   OpenaiRealtimeVoiceEngineSession,
 } from './OpenaiRealtimeVoiceEngine'
+
+process.env.OPENAI_API_KEY ??= 'sk-of-the-app'
 
 class FakeSocket implements IRealtimeSocket {
   sent: string[] = []
@@ -290,18 +295,22 @@ test.describe('OpenaiRealtimeVoiceEngine', () => {
     assert.equal(resolved, true)
   })
 
-  test('open() asks for the model it is given', async () => {
+  test('open() asks for the model it is given, with the key of a user if there is one', async () => {
     const asked: string[] = []
     class Engine extends OpenaiRealtimeVoiceEngine {
-      protected override createSocket(model: string) {
-        asked.push(model)
+      protected override createSocket(model: string, apiKey: string) {
+        asked.push(`${model} ${apiKey}`)
         const socket = new FakeSocket()
         setImmediate(() => socket.emitMessage({ type: 'session.updated' }))
         return socket
       }
     }
     await new Engine().open(config({ model: 'gpt-realtime-2.1-mini' }))
-    assert.deepEqual(asked, ['gpt-realtime-2.1-mini'])
+    await new Engine().open(config({ model: 'gpt-realtime-2.1', apiKey: new Secret('sk-user') }))
+    assert.deepEqual(asked, [
+      `gpt-realtime-2.1-mini ${process.env.OPENAI_API_KEY}`,
+      'gpt-realtime-2.1 sk-user',
+    ])
   })
 
   test('open() fails if OpenAI refuses the session, instead of a call in silence', async () => {
@@ -338,6 +347,26 @@ test.describe('OpenaiRealtimeVoiceEngine', () => {
     assert.deepEqual(socket.parsed(), [])
   })
 
+  test('a response that fails is told, with the code of OpenAI', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    const errors: any[] = []
+    let done = 0
+    session.onError((error) => errors.push(error))
+    session.onResponseDone(() => done++)
+    const error = { type: 'insufficient_quota', code: 'credit_balance_exhausted' }
+    socket.emitMessage({
+      type: 'response.done',
+      response: { status: 'failed', status_details: { type: 'failed', error } },
+    })
+    socket.emitMessage({ type: 'response.done', response: { status: 'cancelled' } })
+    assert.deepEqual(
+      errors.map(({ code, type }) => ({ code, type })),
+      [error],
+    )
+    assert.equal(done, 2)
+  })
+
   test('response.done fires onResponseDone (ends the greeting window)', () => {
     const socket = new FakeSocket()
     const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
@@ -345,5 +374,49 @@ test.describe('OpenaiRealtimeVoiceEngine', () => {
     session.onResponseDone(() => done++)
     socket.emitMessage({ type: 'response.done' })
     assert.equal(done, 1)
+  })
+})
+
+test.describe('checkOpenaiRealtime', () => {
+  const check = (happen: (socket: FakeSocket) => void) => {
+    const socket = new FakeSocket()
+    const checking = checkOpenaiRealtime(new Secret('sk-user'), 'gpt-realtime-2.1', socket)
+    happen(socket)
+    return checking.finally(() => assert.equal(socket.closed, true))
+  }
+  const refusedBecause = (reason: RegExp) => (error: unknown) => {
+    assert.ok(error instanceof ProviderKeyRejectedError, String(error))
+    assert.match(error.message, reason)
+    return true
+  }
+
+  test('accepts the key when OpenAI creates the session, and sends nothing', async () => {
+    const socket = new FakeSocket()
+    const checking = checkOpenaiRealtime(new Secret('sk-user'), 'gpt-realtime-2.1', socket)
+    socket.emitOpen()
+    socket.emitMessage({ type: 'session.created' })
+    await checking
+    assert.deepEqual([socket.sent, socket.closed], [[], true])
+  })
+
+  test('says why the key does not serve', async () => {
+    const event = (code: string) => (s: FakeSocket) =>
+      s.emitMessage({ type: 'error', error: { code } })
+    await assert.rejects(check(event('invalid_api_key')), refusedBecause(/does not accept the key/))
+    await assert.rejects(check(event('insufficient_quota')), refusedBecause(/no credit left/))
+    await assert.rejects(check(event('model_not_found')), refusedBecause(/gpt-realtime-2.1/))
+    const status = (status: number) => (s: FakeSocket) =>
+      s.emitError(Object.assign(new Error('Unexpected server response'), { status }))
+    await assert.rejects(check(status(401)), refusedBecause(/does not accept the key/))
+    await assert.rejects(check(status(404)), refusedBecause(/gpt-realtime-2.1/))
+  })
+
+  test('does not blame the key when OpenAI is down', async () => {
+    for (const happen of [
+      (s: FakeSocket) => s.emitClose(),
+      (s: FakeSocket) => s.emitError(new Error('ECONNREFUSED')),
+    ]) {
+      await assert.rejects(check(happen), (error) => !(error instanceof ProviderKeyRejectedError))
+    }
   })
 })

@@ -267,11 +267,12 @@ async function openFirst(
   options: IRealtimeVoiceSessionOptions,
 ): Promise<IRealtimeVoiceEngineSession> {
   let lastError: unknown = new Error('No realtime model was given to answer the call')
-  for (const { provider, model } of options.models) {
+  for (const { provider, model, keyId } of options.models) {
     try {
       return await options.engine.open({
         provider,
         model,
+        keyId,
         instructions: options.instructions,
         tools: withEndCallTool(options.tools ?? [], options.endCall !== false),
         audioFormat: options.media.format,

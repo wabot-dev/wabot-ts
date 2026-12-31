@@ -2,6 +2,7 @@ import { type IConstructor } from '@/core/generics'
 import type { IMindset } from '../../IMindset'
 // Type-only import: keeps this a compile-time reference so there is no runtime
 // module cycle between the mindset and agent features.
+import type { IProviderKeyKind } from '@/feature/provider-key'
 import type { IMindsetAgentBinding } from '@/feature/agent/MindsetAgentToolset'
 
 export interface IMindsetConfig {
@@ -30,6 +31,11 @@ export interface IMindsetConfig {
    * name of their tool: the binding's `name`, or `ask_<agent_slug>`.
    */
   optionalAgents?: IMindsetAgentBinding[]
+  /**
+   * The providers whose keys users can bring, with `ProviderKeys`: `openaiKey()`,
+   * `anthropicKey()`. `models()` says which key each model uses, with `keyId`.
+   */
+  userKeys?: IProviderKeyKind[]
   /**
    * Cache the mindset's `describe()` + `models()` so they are computed **once per
    * mindset class** and reused across every chat and message, instead of on every

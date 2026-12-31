@@ -1,6 +1,6 @@
 # Agente de voz que maneja un administrador — Diseño
 
-> Estado: **propuesta, sin código. Espera aprobación.** Fecha: 2026-12-31.
+> Estado: **aprobado el 2026-12-31. Fase A construida** en `feat/provider-keys`; B, C y D sin empezar.
 > Se apoya en `connected-channels.md` (canales que conecta el usuario) y en la voz por web.
 > "Probado" es lo que se comprobó ejecutando el framework construido, con proveedores simulados.
 
@@ -23,7 +23,7 @@ Que un desarrollador pueda, con poco código, dar a un administrador una página
 | Pieza                                    | Hoy                                                                                  |
 | ---------------------------------------- | ------------------------------------------------------------------------------------ |
 | Contestar por Twilio con OpenAI Realtime | Sí, con una sola cuenta de cada uno, en variables de entorno                         |
-| Usar la llave de OpenAI de cada cliente  | Solo a mano: extender el motor y armar el `VoiceBot` en cada llamada (probado)       |
+| Usar la llave de OpenAI de cada cliente  | Sí (fase A): `userKeys` y `keyId`                                                    |
 | Conectar un canal desde la app           | Sí, para Telegram y Kapso. `@connectable` aún no acepta voz                          |
 | Un comportamiento distinto por registro  | Sí (`optionalTools`, `enabledTools()`), pero cada cambio llega de una a las llamadas |
 | Probar un comportamiento                 | Solo el desarrollador, en sus pruebas (`LlmJudge`). Nada para el administrador       |
@@ -56,10 +56,12 @@ export class ReceptionBehavior {
 **El mindset** la usa y pone lo que nadie puede cambiar:
 
 ```ts
+const VOICE_MODEL = 'gpt-realtime-2.1'
+
 @mindset({
   tools: [HoursTools], // siempre
   optionalTools: [AppointmentTools], // las enciende el administrador
-  userKeys: [openaiKey()], // qué llaves puede traer
+  userKeys: [openaiKey({ realtime: VOICE_MODEL })], // qué llaves puede traer
   behavior: { values: ReceptionBehavior, tests: receptionTests },
 })
 export class ReceptionMindset implements IMindset {
@@ -79,7 +81,7 @@ export class ReceptionMindset implements IMindset {
   async models() {
     const { openaiKeyId: keyId } = await this.behavior.metadata()
     return {
-      realtime: [{ model: 'gpt-realtime-2.1', keyId }], // las llamadas
+      realtime: [{ model: VOICE_MODEL, keyId }], // las llamadas
       llm: [{ model: 'gpt-6.2-sol', keyId }], // las pruebas: quien llama y el juez
     }
   }
@@ -176,13 +178,22 @@ del desarrollador, como siempre.
   explícito a propósito: si la llave del cliente falla, la llamada falla. **Nunca se pasa sola a la de
   la app**, que la pagaría el desarrollador sin saberlo. Si quiere ese respaldo, agrega otro modelo a
   la lista sin `keyId`.
-- **El modelo de las llamadas sale de `models().realtime`** (hecho en `fix/voice-model`). No hay modelo por
+- **El modelo de las llamadas sale de `models().realtime`.** No hay modelo por
   defecto en el código ni en variables de entorno. Es una lista: si uno no abre, contesta el siguiente.
 - **Cubre todo lo que pasa por `models()`:** llamadas, chat, agentes y notas de voz.
-- **Comprobar la de OpenAI** es abrir una sesión Realtime con el modelo pedido y cerrarla al recibir
-  `session.created`. Prueba la llave y el acceso al modelo, sin generar nada.
+- **Comprobar la de OpenAI** es abrir una sesión Realtime con el modelo de `openaiKey({ realtime })` y
+  cerrarla al recibir `session.created`. Prueba la llave y el acceso al modelo, sin generar nada. El
+  modelo se dice ahí porque al conectar la llave aún no se puede llamar a `models()`, que depende de
+  ella. Sin `realtime` solo se comprueba que la llave sea válida.
 - **Se empieza con `openaiKey()` y `anthropicKey()`.** Anthropic sirve para chat; para llamadas solo
   hay motor de OpenAI.
+- **Con la llave de un cliente no viaja nada de la cuenta de la app.** Los paquetes de OpenAI y Anthropic
+  toman del entorno la organización, el proyecto, otra credencial y la dirección del servidor. Se
+  anulan, y la petición va directo al proveedor.
+- **Un adaptador que ignore la llave no se usa con ella:** debe declarar `acceptsApiKey`. Sin eso
+  gastaría la de la app sin decirlo.
+- **Una llave que falla se sigue intentando** y vuelve a `active` cuando funciona: basta con recargar
+  saldo.
 
 ### Qué modelo de voz
 
@@ -299,12 +310,12 @@ apagada o en una comprobación dentro de ella, no en una frase del prompt.
 
 ## 9. Fases
 
-| Fase | Contenido                                                                                                      |
-| ---- | -------------------------------------------------------------------------------------------------------------- |
-| A    | Unir las ramas de voz, canales y herramientas. Llaves de proveedores: `keyId`, `openaiKey()`, `anthropicKey()` |
-| B    | `twilioVoiceChannel()`, `choices()`, `behaviorId` en los canales                                               |
-| C    | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`                                               |
-| D    | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio          |
+| Fase | Contenido                                                                                                                               |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| A ✅ | Unir las ramas de voz, canales y herramientas. Llaves de proveedores: `keyId`, `openaiKey()`, `anthropicKey()`, skill `wabot-user-keys` |
+| B    | `twilioVoiceChannel()`, `choices()`, `behaviorId` en los canales                                                                        |
+| C    | `behavior`, versiones, pruebas, publicar y restaurar, `testCall`                                                                        |
+| D    | Skill nueva y una app de ejemplo completa. Después, las pruebas con cuentas reales de OpenAI y Twilio                                   |
 
 Con A y B el administrador ya tiene su agente contestando; C agrega el control. Las herramientas HTTP
 y los servidores MCP que conecta el usuario (fase 3b de `connected-channels.md`) van después.
@@ -313,7 +324,7 @@ y los servidores MCP que conecta el usuario (fase 3b de `connected-channels.md`)
 caso de prueba (es lo siguiente que más valor da); pruebas con audio grabado; llamadas salientes desde
 los números conectados; firma de Twilio con llave aparte.
 
-## 10. Decisiones por aprobar
+## 10. Decisiones aprobadas (2026-12-31)
 
 1. **No se publica sin pasar todas las pruebas**, y no hay forma de saltárselo. La salida de emergencia
    es volver a una versión anterior.

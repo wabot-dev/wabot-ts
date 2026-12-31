@@ -179,6 +179,7 @@ export class ChatBot implements IChatBot {
       const { text } = await container.resolve(AudioTranscriber).transcribe({
         model: models[0].model,
         provider: models[0].provider,
+        keyId: models[0].keyId,
         audio: await audioToBuffer(audio),
         mimeType: audio.mimeType,
         filename: audio.name,
@@ -202,6 +203,7 @@ export class ChatBot implements IChatBot {
       const res = await container.resolve(AudioSpeechSynthesizer).synthesize({
         model: models[0].model,
         provider: models[0].provider,
+        keyId: models[0].keyId,
         voice: DEFAULT_TTS_VOICE,
         text: message.text,
         format: 'mp3',

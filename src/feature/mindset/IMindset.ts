@@ -14,6 +14,12 @@ export interface IMindsetLlm {
 export interface IMindsetModelRef {
   provider?: string
   model: string
+  /**
+   * The key of a user (`ProviderKeys`) to use it with, and so its provider.
+   * Without it, the app's own. If the key fails, the next model of the list is
+   * tried, and never this one with the app's key.
+   */
+  keyId?: string
 }
 
 export type IMindsetModelKind =

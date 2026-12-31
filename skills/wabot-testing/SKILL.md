@@ -101,6 +101,10 @@ harness.refuse('Revoked') // the provider refuses the next request
 
 To test the app's own code that connects channels, give it the harness's service: `register: [[ConnectedChannels, harness.channels]]`.
 
+## Keys that users bring — `ProviderKeysHarness`
+
+`createProviderKeysHarness()` gives the real `ProviderKeys` service (`harness.keys`) without the providers: every key is accepted, and `harness.refuse('Revoked')` refuses the next one. See `wabot-user-keys`.
+
 ## Agent tests — `AgentHarness`
 
 Test a dev-facing `@agent` deterministically. `createAgentHarness` is a thin wrapper over the production `AgentFactory`, so `harness.for()` is the real builder (`forMindset`/`allowTools`/`denyTools`/`withBudget`/`withContext`), and `harness.session(context?)` is the shortcut.

@@ -1,3 +1,4 @@
+import { Secret } from '@/core/secrets'
 import { IToolSchema } from '@/feature/tool'
 import { VoiceAudioFormat } from './IVoiceMediaStream'
 
@@ -37,6 +38,10 @@ export interface IRealtimeVoiceSessionConfig {
   voice?: string
   /** Selects the registered engine; defaults to the first registered. */
   provider?: string
+  /** The key of a user (`ProviderKeys`) to use, from `models().realtime`. */
+  keyId?: string
+  /** The key of a user to use instead of the app's, for this session only. */
+  apiKey?: Secret
   /** How long to wait for the caller to finish before the bot replies. */
   turnDetection?: ITurnDetectionConfig
 }
@@ -73,5 +78,10 @@ export interface IRealtimeVoiceEngineSession {
 }
 
 export interface IRealtimeVoiceEngine {
+  /**
+   * It uses the `apiKey` of each session when there is one. Without it, the
+   * engine is not used with the keys of users.
+   */
+  readonly acceptsApiKey?: boolean
   open(config: IRealtimeVoiceSessionConfig): Promise<IRealtimeVoiceEngineSession>
 }

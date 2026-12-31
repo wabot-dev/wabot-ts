@@ -1,6 +1,7 @@
 import { Env } from '@/core/env'
-import { singleton } from '@/core/injection'
+import { container, singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
+import { Secret } from '@/core/secrets'
 import {
   chatAdapter,
   extractChatMessageText,
@@ -18,6 +19,7 @@ import {
   safeJsonParse,
 } from '@/feature/chat-bot'
 import { IMindsetTool } from '@/feature/mindset'
+import { ProviderKeyKindStore } from '@/feature/provider-key'
 import { Anthropic } from '@anthropic-ai/sdk'
 
 const ANTHROPIC_SUPPORTED_IMAGE_MIME_TYPES = [
@@ -32,18 +34,39 @@ const ANTHROPIC_SUPPORTED_DOCUMENT_MIME_TYPES = ['application/pdf', 'text/plain'
 @chatAdapter({ provider: 'anthropic' })
 @singleton()
 export class AnthropicChatAdapter implements IChatAdapter {
-  private anthropic: Anthropic
+  readonly acceptsApiKey = true
+  /** Without a key of its own, an app can still use the ones of its users. */
+  private own?: Anthropic
   private logger = new Logger('wabot:anthropic-chat-adapter')
 
   constructor(private env: Env) {
-    const apiKey = this.env.requireString('ANTHROPIC_API_KEY')
-    this.anthropic = new Anthropic({ apiKey })
+    const optional = container.resolve(ProviderKeyKindStore).offers('anthropic')
+    if (optional && !process.env.ANTHROPIC_API_KEY) return
+    this.own = new Anthropic({ apiKey: this.env.requireString('ANTHROPIC_API_KEY') })
+  }
+
+  private client(apiKey?: Secret): Anthropic {
+    if (apiKey) {
+      return new Anthropic({
+        apiKey: apiKey.reveal(),
+        // By default they come from the app's environment, and are not of this key.
+        authToken: null,
+        baseURL: 'https://api.anthropic.com',
+      })
+    }
+    if (!this.own) {
+      throw new Error(
+        'ANTHROPIC_API_KEY is not set, and the model does not say the keyId of a user',
+      )
+    }
+    return this.own
   }
 
   async nextItems(req: IChatAdapterNextItemsReq): Promise<IChatAdapterNextItemsRes> {
     const tools = req.tools.map((x) => this.mapTool(x))
     const messages = this.mapChatItems(req.prevItems)
 
+    const anthropic = this.client(req.apiKey)
     let lastError: unknown
     for (const ref of req.models) {
       const request = {
@@ -59,7 +82,7 @@ export class AnthropicChatAdapter implements IChatAdapter {
       )
 
       try {
-        const response = await this.anthropic.messages.create(request)
+        const response = await anthropic.messages.create(request)
         return this.mapResponse(response, ref.model)
       } catch (err) {
         if (!isRetryableError(err)) throw err

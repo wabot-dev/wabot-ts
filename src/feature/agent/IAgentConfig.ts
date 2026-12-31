@@ -1,4 +1,5 @@
 import { type IConstructor } from '@/core/generics'
+import type { IProviderKeyKind } from '@/feature/provider-key'
 
 export interface IAgentConfig {
   /** `@tools` classes this agent may call. */
@@ -9,6 +10,11 @@ export interface IAgentConfig {
    * injectable `ToolCatalog`.
    */
   optionalTools?: IConstructor<any>[]
+  /**
+   * The providers whose keys users can bring, with `ProviderKeys`: `openaiKey()`,
+   * `anthropicKey()`. `models()` says which key each model uses, with `keyId`.
+   */
+  userKeys?: IProviderKeyKind[]
   /** What people see as the agent's name, where they choose it (`ToolCatalog`). */
   title?: string
   /**

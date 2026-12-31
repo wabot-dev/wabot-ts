@@ -36,7 +36,7 @@ export class VoiceController {
 }
 ```
 
-Inbound needs **no wiring**: `run()` auto-loads the realtime engine (gated by `OPENAI_API_KEY`) and boots every `@voiceController`. `@voiceController()` takes no arguments today and applies `@injectable()`.
+Inbound needs **no wiring**: `run()` auto-loads the realtime engine (with `OPENAI_API_KEY`, or with `openaiKey()` in some `userKeys`) and boots every `@voiceController`. `@voiceController()` takes no arguments today and applies `@injectable()`.
 
 ## `VoiceBot` injection
 
@@ -77,6 +77,7 @@ The candidates are tried in order when the call connects: one that OpenAI refuse
 - The 2.1 models say short phrases before they use a tool ("let me check"). If they are too many, say in `workflow` when to say them.
 - When you change the model, try the prompt again: the 2.1 models follow it more literally, and rules that contradict each other cost more.
 - `gpt-live-*` models use another API and do not work here.
+- With the key of each customer instead of `OPENAI_API_KEY`: `{ model: 'gpt-realtime-2.1', keyId }`. See `wabot-user-keys`.
 
 ## `IVoiceCall`
 
@@ -313,7 +314,7 @@ Add `InitiateCallTools` to a mindset's `tools` to let the bot place a call mid-c
 
 Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`), which opens the model it is given in `IRealtimeVoiceSessionConfig.model`, bridging Twilio Media Streams (G.711 μ-law 8 kHz) and web calls (PCM 24 kHz) end to end.
 
-`run()` selects it automatically when `OPENAI_API_KEY` is set. To wire manually (outside the runner):
+`run()` selects it automatically when `OPENAI_API_KEY` is set, or users bring their key (`wabot-user-keys`). To wire manually (outside the runner):
 
 ```typescript
 import {
