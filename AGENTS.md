@@ -191,8 +191,9 @@ Validators are decorators that save metadata, queried at runtime:
 @isNotEmpty() // Non-empty value
 @isPresent() // Not null/undefined
 @isOptional() // Marks optional
-@min(value) // Minimum value
-@max(value) // Maximum value
+@min(value) // Minimum number
+@max(value) // Maximum number
+@maxLength(value) // Maximum characters of a text
 @isIn(allowedValues) // Value in set
 @isArray(options) // Array with item validators
 @isModel() // Nested object validation

@@ -22,6 +22,10 @@ import { validateIsNumber } from '@/core/validation/validators/is-number/validat
 import { validateIsSecret } from '@/core/validation/validators/is-secret/validateIsSecret'
 import { validateIsRecord } from '@/core/validation/validators/is-record/validateIsRecord'
 import { validateIsString } from '@/core/validation/validators/is-string/validateIsString'
+import {
+  IValidateMaxLengthOptions,
+  validateMaxLength,
+} from '@/core/validation/validators/max-length/validateMaxLength'
 import { validateMax } from '@/core/validation/validators/max/validateMax'
 import { validateMin } from '@/core/validation/validators/min/validateMin'
 import { DescriptionMetadataStore } from '@/core/description'
@@ -129,30 +133,16 @@ export function buildPropertySchema(
           }
         }
       }
+    } else if (validator === validateMaxLength) {
+      schema.type = 'string'
+      typeAssigned = true
+      schema.maxLength = (validatorOptions as IValidateMaxLengthOptions).limit
     } else if (validator === validateMin) {
-      const opts = validatorOptions as { limit: any } | undefined
-      const limit = opts && Number(opts.limit)
-      if (limit != null && !Number.isNaN(limit)) {
-        if (schema.type === 'string') {
-          schema.minLength = limit
-        } else if (schema.type === 'array') {
-          schema.minItems = limit
-        } else {
-          schema.minimum = limit
-        }
-      }
+      const limit = numericLimit(validatorOptions)
+      if (limit !== undefined) schema.minimum = limit
     } else if (validator === validateMax) {
-      const opts = validatorOptions as { limit: any } | undefined
-      const limit = opts && Number(opts.limit)
-      if (limit != null && !Number.isNaN(limit)) {
-        if (schema.type === 'string') {
-          schema.maxLength = limit
-        } else if (schema.type === 'array') {
-          schema.maxItems = limit
-        } else {
-          schema.maximum = limit
-        }
-      }
+      const limit = numericLimit(validatorOptions)
+      if (limit !== undefined) schema.maximum = limit
     } else if (validator === validateIsNotEmpty) {
       if (schema.type === 'array') {
         if (schema.minItems == null || schema.minItems < 1) schema.minItems = 1
@@ -162,7 +152,17 @@ export function buildPropertySchema(
     }
   }
 
+  // `@min` and `@max` compare numbers: on a text they do not limit its length.
+  if (schema.type !== 'number') {
+    delete schema.minimum
+    delete schema.maximum
+  }
   return schema
+}
+
+function numericLimit(options: unknown): number | undefined {
+  const limit = Number((options as { limit?: unknown } | undefined)?.limit)
+  return Number.isNaN(limit) ? undefined : limit
 }
 
 /** The shapes whose schema is being built: one met again contains itself. */

@@ -89,8 +89,8 @@ For an agent, `@agent({ title })` or `title` in its binding.
 
 ```typescript
 export class SaveAssistantRequest {
-  @isString() @isNotEmpty() @max(60) name!: string
-  @isString() @isNotEmpty() @max(4000) instructions!: string
+  @isNotEmpty() @maxLength(60) name!: string
+  @isNotEmpty() @maxLength(4000) instructions!: string
   @isArray({ maxLength: 50 }) @isString() tools!: string[]
 }
 

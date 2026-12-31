@@ -1,6 +1,6 @@
 ---
 name: wabot-validation
-description: Use when defining request DTOs, mindset module argument classes, or any class that must be validated and transformed by Wabot — including REST/socket inputs and tool function parameters. Covers the validator decorators (@isString, @isNumber, @isBoolean, @isDate, @isIn, @isEmail, @isUrl, @matches, @isSecret, @isNotEmpty, @isPresent, @isRecord, @isOptional, @isModel, @isArray, @isOneOf for discriminated unions, @min, @max), lists of models, field defaults (optional fields), args classes that extend others, @description, validateAndTransform, and Mapper.
+description: Use when defining request DTOs, mindset module argument classes, or any class that must be validated and transformed by Wabot — including REST/socket inputs and tool function parameters. Covers the validator decorators (@isString, @isNumber, @isBoolean, @isDate, @isIn, @isEmail, @isUrl, @matches, @isSecret, @isNotEmpty, @isPresent, @isRecord, @isOptional, @isModel, @isArray, @isOneOf for discriminated unions, @min and @max for numbers, @maxLength for texts), lists of models, field defaults (optional fields), args classes that extend others, @description, validateAndTransform, and Mapper.
 ---
 
 # Validation, description, mapping
@@ -34,8 +34,9 @@ All decorators are exported from `@wabot-dev/framework`. Apply them to public cl
 | `@isModel(OtherClass)`                 | Nested model validated against `OtherClass`                                                                                                              |
 | `@isArray({ minLength?, maxLength? })` | Field must be an array; the validators below it apply to each item                                                                                       |
 | `@isOneOf(key, { kind: Class, … })`    | One of several shapes, told apart by `key` (see below)                                                                                                   |
-| `@min(n)`                              | Numeric / length minimum                                                                                                                                 |
-| `@max(n)`                              | Numeric / length maximum                                                                                                                                 |
+| `@min(n)`                              | Number of at least `n`                                                                                                                                   |
+| `@max(n)`                              | Number of at most `n`. It does not limit the length of a text: that is `@maxLength`                                                                      |
+| `@maxLength(n)`                        | A text of up to `n` characters; a string type by itself (`maxLength` in JSON Schema)                                                                     |
 
 Validators chain top-to-bottom. Put `@isOptional()` **above** the type validator if the field is optional.
 
