@@ -18,6 +18,7 @@ export function slack(config: ISlackChannelConfig) {
         resolved.botToken,
         resolved.signingSecret,
       ),
+      channelId: resolved.channelId,
     })
   }
 }

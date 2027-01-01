@@ -4,6 +4,8 @@ export interface ISlackChannelConfig {
   appToken: string | ConfigReference<string>
   botToken: string | ConfigReference<string>
   signingSecret?: string | ConfigReference<string>
+  /** Keeps the chats of this channel apart from those of other `@slack` channels. */
+  channelId?: string
 }
 
 export class SlackChannelConfig {

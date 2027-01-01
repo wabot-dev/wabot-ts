@@ -1,12 +1,17 @@
-import { singleton } from '@/core/injection'
+import { container, singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
 import { IMindsetModelRef } from '@/feature/mindset'
+import { ProviderKeyFailedError } from '@/feature/provider-key'
+import { adapterForKey, ProviderKeyring } from '@/feature/provider-key/ProviderKeyring'
 import { ChatAdapterRegistry } from './ChatAdapterRegistry'
 import { IChatAdapter, IChatAdapterNextItemsReq, IChatAdapterNextItemsRes } from './IChatAdapter'
-import { isRetryableError } from './isRetryableError'
+import { isWorthAnotherModel } from './isWorthAnotherModel'
 
+/** Models in a row of the same provider and key: one request to its adapter. */
 interface IProviderGroup {
-  provider: string
+  /** Undefined if it is the one of the key. */
+  provider?: string
+  keyId?: string
   entries: IMindsetModelRef[]
 }
 
@@ -30,19 +35,20 @@ export class UnionChatAdapter implements IChatAdapter {
     let lastError: unknown
 
     for (const group of groups) {
-      const adapter = this.registry.get(group.provider)
-      if (!adapter) {
-        this.logger.warn(`No adapter registered for provider '${group.provider}', skipping group`)
+      const { provider, keyId } = group
+      if (!keyId && !this.registry.get(provider!)) {
+        this.logger.warn(`No adapter registered for provider '${provider}', skipping group`)
         continue
       }
       try {
-        return await adapter.nextItems({ ...req, models: group.entries })
+        return await this.request(group, req)
       } catch (err) {
-        if (!isRetryableError(err)) {
+        // Another model may have another key, or be of the app.
+        if (!isWorthAnotherModel(err) && !(err instanceof ProviderKeyFailedError)) {
           throw err
         }
         this.logger.warn(
-          `Adapter for provider '${group.provider}' failed with retryable error, trying next group`,
+          `${keyId ? `Key ${keyId}` : `Adapter for provider '${provider}'`} failed, trying next group`,
           err instanceof Error ? { message: err.message } : { err },
         )
         lastError = err
@@ -52,17 +58,30 @@ export class UnionChatAdapter implements IChatAdapter {
     throw lastError ?? new Error('No adapter could handle the request')
   }
 
+  private request(
+    { provider, keyId, entries: models }: IProviderGroup,
+    req: IChatAdapterNextItemsReq,
+  ): Promise<IChatAdapterNextItemsRes> {
+    if (!keyId) return this.registry.get(provider!)!.nextItems({ ...req, models })
+    return container
+      .resolve(ProviderKeyring)
+      .use({ keyId, provider }, ({ provider, apiKey }) =>
+        adapterForKey(this.registry.get(provider), provider).nextItems({ ...req, models, apiKey }),
+      )
+  }
+
   private groupByProvider(models: IMindsetModelRef[]): IProviderGroup[] {
     const fallbackProvider = this.registry.defaultProvider()
     const groups: IProviderGroup[] = []
     for (const ref of models) {
-      const provider = ref.provider ?? fallbackProvider
-      if (!provider) continue
+      const { keyId } = ref
+      const provider = ref.provider ?? (keyId ? undefined : fallbackProvider)
+      if (!provider && !keyId) continue
       const last = groups[groups.length - 1]
-      if (last && last.provider === provider) {
+      if (last && last.provider === provider && last.keyId === keyId) {
         last.entries.push(ref)
       } else {
-        groups.push({ provider, entries: [ref] })
+        groups.push({ provider, keyId, entries: [ref] })
       }
     }
     return groups

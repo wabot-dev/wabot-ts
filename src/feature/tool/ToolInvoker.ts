@@ -11,6 +11,8 @@ import { IToolClassInfo, IToolFunctionInfo, ToolMetadataStore } from './ToolMeta
 import { buildModelSchema, buildPropertySchema, withDefault } from './buildParameterSchema'
 import { IToolParameterSchema } from './IToolSchema'
 import { ToolInterrupt } from './ToolInterrupt'
+import { toolNotAllowed } from './toolNotAllowed'
+import { ToolSimulations } from './ToolSimulations'
 import { ToolNote } from './withNote'
 
 /**
@@ -61,7 +63,7 @@ export interface IToolCallError {
 export type IToolRef = IConstructor<any> | string
 
 export interface IToolInvokerOptions {
-  /** If set, only these tools (class or function name) are exposed/callable. */
+  /** If set, only these tools (class or function name) are exposed/callable: none if empty. */
   allow?: IToolRef[]
   /** These tools (class or function name) are never exposed/callable. */
   deny?: IToolRef[]
@@ -265,12 +267,7 @@ export class ToolInvoker {
 
     if (!this.isAllowed(entry.info, entry.fn)) {
       this.logger.warn(`Function '${name}' is not allowed in this context`)
-      const message = `Function '${name}' is not available in this context. Do not call it again.`
-      return {
-        isError: true,
-        text: JSON.stringify({ error: 'TOOL_NOT_ALLOWED', message }),
-        error: { code: 'TOOL_NOT_ALLOWED', message },
-      }
+      return toolNotAllowed(name)
     }
 
     let paramsObj: any
@@ -322,9 +319,7 @@ export class ToolInvoker {
     }
 
     try {
-      const module = this.container.resolve<any>(fnMetadata.moduleConstructor as any)
-
-      const returned = await module[name](paramsObj)
+      const returned = await this.run(fnMetadata, paramsObj)
       if (!(returned instanceof ToolNote)) return await this.result(fnMetadata, returned)
       // `withNote(this.toDto(x), …)` with an async toDto: the value is awaited too.
       const result = await this.result(fnMetadata, await returned.value)
@@ -342,6 +337,14 @@ export class ToolInvoker {
       }
       return { isError: true, text: aiResponse, error: callError(error, aiResponse) }
     }
+  }
+
+  private run({ moduleConstructor, name }: IToolFunctionInfo, params: unknown): unknown {
+    if (this.container.isRegistered(ToolSimulations, true)) {
+      const simulations = this.container.resolve(ToolSimulations)
+      return simulations.run(this.container, moduleConstructor, name, params)
+    }
+    return this.container.resolve<any>(moduleConstructor)[name](params)
   }
 
   private async result(fnMetadata: IToolFunctionInfo, response: unknown): Promise<IToolInvocation> {
@@ -415,11 +418,7 @@ export class ToolInvoker {
       return false
     }
 
-    if (allow && allow.length > 0) {
-      return explicitlyAllowed
-    }
-
-    return true
+    return allow ? explicitlyAllowed : true
   }
 
   protected paramDescription(rawDescription: string, rawType: string) {

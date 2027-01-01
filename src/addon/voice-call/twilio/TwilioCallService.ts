@@ -1,8 +1,6 @@
 import { injectable } from '@/core/injection'
-import { IConstructor } from '@/core/generics'
 import { Logger } from '@/core/logger'
-import { IMindset } from '@/feature/mindset'
-import { OutboundCallIntents, VoiceBotRegistry } from '@/feature/voice-call'
+import { OutboundCallIntents } from '@/feature/voice-call'
 import { TwilioAccountRegistry } from './TwilioAccountRegistry'
 import { TwilioVoiceConfig } from './TwilioVoiceConfig'
 import { normalizeE164 } from './phoneNumber'
@@ -20,8 +18,6 @@ export interface IInitiateCallRequest {
    * first registered number.
    */
   from?: string
-  /** Bot to answer with: a name, a Mindset class, or omitted for the default. */
-  bot?: string | IConstructor<IMindset>
   /** Opening-line instruction for this call. */
   greeting?: string
   voice?: string
@@ -53,7 +49,6 @@ export class TwilioCallService {
 
   constructor(
     private config: TwilioVoiceConfig,
-    private bots: VoiceBotRegistry,
     private intents: OutboundCallIntents,
     private accounts: TwilioAccountRegistry,
   ) {}
@@ -76,30 +71,21 @@ export class TwilioCallService {
       )
     }
 
-    const botName = this.resolveBotName(req.bot)
-    const intentId = this.intents.create({ bot: botName, greeting: req.greeting, voice: req.voice })
-    const url = this.buildWebhookUrl(intentId)
-
-    const { sid } = await this.createCall({
-      to,
-      from,
-      url,
-      accountSid: account.accountSid,
-      authToken: account.authToken,
-    })
-    this.logger.info('outbound call initiated', { to, from, callId: sid, bot: botName })
-    return { callId: sid, to }
-  }
-
-  private resolveBotName(bot?: string | IConstructor<IMindset>): string | undefined {
-    if (typeof bot === 'string') return bot
-    if (bot) {
-      this.bots.register({ name: bot.name, mindset: bot })
-      return bot.name
+    const intentId = this.intents.create({ greeting: req.greeting, voice: req.voice })
+    try {
+      const { sid } = await this.createCall({
+        to,
+        from,
+        url: this.buildWebhookUrl(intentId),
+        accountSid: account.accountSid,
+        authToken: account.authToken,
+      })
+      this.logger.info('outbound call initiated', { callId: sid })
+      return { callId: sid, to }
+    } catch (error) {
+      this.intents.take(intentId) // no call will ask for it
+      throw error
     }
-    // No explicit bot: the answering voice controller decides which bot handles
-    // the call, so the intent carries only the greeting.
-    return this.bots.defaultBotName()
   }
 
   private buildWebhookUrl(intentId: string): string {

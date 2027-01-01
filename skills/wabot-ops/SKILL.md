@@ -112,7 +112,7 @@ Logger.setMonitor(monitor)
 
 The project runner installs process lifecycle handling automatically — you don't wire any of it:
 
-- **Graceful shutdown** — `SIGTERM` / `SIGINT` disconnect chat channels, stop the job/cron pollers, drain in-flight jobs and HTTP requests, then close the DB pool. Bounded by `WABOT_SHUTDOWN_TIMEOUT_SECONDS` (30 in production, 3 outside it); a second signal forces an immediate exit, and the timeout log names the tasks still running.
+- **Graceful shutdown** — `SIGTERM` / `SIGINT` disconnect chat channels, stop the job/cron pollers, let the messages being answered, the running jobs and the open HTTP requests finish, then close the DB pool. Bounded by `WABOT_SHUTDOWN_TIMEOUT_SECONDS` (30 in production, 3 outside it); a second signal forces an immediate exit, and the timeout log names the tasks still running.
 - **Connection drain** — `server.close()` waits for the last socket, so one streaming response (SSE, a hanging fetch) would hold shutdown open for the whole deadline. Anything still connected after `WABOT_HTTP_DRAIN_TIMEOUT_SECONDS` (10 in production, 0.5 outside it) is cut. It is a deadline, not a delay: with nothing connected, close is immediate.
 - **Crash handlers** — `uncaughtException` / `unhandledRejection` are logged (and reported to the monitor, with a short flush window), then the process exits non-zero. The state is assumed corrupt, so it does **not** drain.
 
@@ -164,7 +164,11 @@ It is Express's `trust proxy`: a hop count, addresses or subnets (`loopback`, `u
 
 ### The public address — `WABOT_PUBLIC_URL`
 
-Links the app hands out (upload links, `Uploads` in `wabot-mcp`) need the address people reach, not the one the process listens on. Set `WABOT_PUBLIC_URL=https://app.example.com` (the ngrok URL in development). Without it the framework uses `MCP_TEAMS_URL`, else `http://localhost:<PORT>`. Read it in your own code with `publicUrl()`.
+Links the app hands out (upload links, `Uploads` in `wabot-mcp`; web call links, `WebVoiceCalls` in `wabot-voice`) need the address people reach, not the one the process listens on. Set `WABOT_PUBLIC_URL=https://app.example.com` (the ngrok URL in development). Without it the framework uses `MCP_TEAMS_URL`, else `http://localhost:<PORT>`. Read it in your own code with `publicUrl()`.
+
+### Files of messages — `WABOT_PRIVATE_FILE_HOSTS`
+
+A voice note to transcribe, and the images and documents for Gemini, are downloaded by the app from their `publicUrl`. A client of `@socket` can write any address there, so those of a private network are refused, except the app itself. If your files are in a server of yours without a public address, name it: `WABOT_PRIVATE_FILE_HOSTS=minio,files.internal`.
 
 ## `CustomError`
 

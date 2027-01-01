@@ -11,6 +11,13 @@ export interface IAgent {
   instructions(): Promise<string>
   /** Models the agent may use, by kind. Reuses the mindset model contract. */
   models(): Promise<IMindsetModels>
+  /**
+   * The optional tools that are on, by name: the ones that the user chose, read
+   * from their record. Required with `@agent({ optionalTools })`. The rest are
+   * neither shown to the model nor run. Runs once per `ask` / `confirm` /
+   * `order`. A name that is not offered is ignored.
+   */
+  enabledTools?(): string[] | Promise<string[]>
 }
 
 /** DI token + throw-everything base, mirroring {@link Mindset}. */

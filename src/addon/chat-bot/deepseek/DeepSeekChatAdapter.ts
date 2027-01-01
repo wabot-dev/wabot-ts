@@ -11,7 +11,7 @@ import {
   IFunctionCall,
   ILanguageModelUsage,
   isChatMessageEmpty,
-  isRetryableError,
+  isWorthAnotherModel,
 } from '@/feature/chat-bot'
 import { IMindsetTool } from '@/feature/mindset'
 import { OpenAI } from 'openai'
@@ -57,9 +57,9 @@ export class DeepSeekChatAdapter implements IChatAdapter {
         })
         return this.mapResponse(response, ref.model)
       } catch (err) {
-        if (!isRetryableError(err)) throw err
+        if (!isWorthAnotherModel(err)) throw err
         this.logger.warn(
-          `DeepSeek model '${ref.model}' failed with retryable error, trying next`,
+          `DeepSeek model '${ref.model}' failed, trying next`,
           err instanceof Error ? { message: err.message } : { err },
         )
         lastError = err

@@ -10,6 +10,8 @@ export interface ITwilioVoiceConfigOptions {
   mediaPath?: string
   voice?: string
   language?: string
+  /** Hang up the calls that last so many seconds. By default, none. */
+  maxSeconds?: number
   /** Verify Twilio's `X-Twilio-Signature` on inbound webhooks for this channel. */
   verifySignature?: boolean
   /**
@@ -40,8 +42,10 @@ export class TwilioVoiceConfig {
   fromNumber: string
   webhookPath: string
   mediaPath: string
-  voice: string
+  /** Without it, the mindset or the provider says which one. */
+  voice?: string
   language: string
+  maxSeconds?: number
   verifySignature: boolean
   numbers: string[]
 
@@ -52,8 +56,12 @@ export class TwilioVoiceConfig {
     this.fromNumber = options.fromNumber ?? process.env.TWILIO_NUMBER ?? ''
     this.webhookPath = options.webhookPath ?? '/voice/twilio/incoming'
     this.mediaPath = options.mediaPath ?? '/voice/twilio/media'
-    this.voice = options.voice ?? 'alloy'
+    this.voice = options.voice
     this.language = options.language ?? 'es-CO'
+    this.maxSeconds = options.maxSeconds
+    if (this.maxSeconds !== undefined && !(this.maxSeconds > 0)) {
+      throw new Error(`@twilioVoice: maxSeconds must be more than 0 (got ${this.maxSeconds})`)
+    }
     this.verifySignature = options.verifySignature ?? false
     this.numbers = options.numbers?.map(normalizeE164).filter((n) => n.length > 0) ?? []
   }

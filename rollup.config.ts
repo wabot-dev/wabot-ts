@@ -101,6 +101,7 @@ const sharedExternal = (id: string) =>
 // Integrations whose SDK is an optional peer: each is its own public entry
 // (`@wabot-dev/framework/<name>` in package.json `exports`), never re-exported
 // from the root, so an app only loads the SDKs it imports.
+// Also here: the code that runs in the browser, which must not load the root.
 const integrationEntries: Record<string, string> = {
   anthropic: 'src/addon/chat-bot/anthropic/index.ts',
   deepseek: 'src/addon/chat-bot/deepseek/index.ts',
@@ -113,6 +114,7 @@ const integrationEntries: Record<string, string> = {
   slack: 'src/addon/chat-controller/slack/index.ts',
   smtp: 'src/addon/email/smtp/index.ts',
   telegram: 'src/addon/chat-controller/telegram/index.ts',
+  'voice-client': 'src/addon/voice-call/web/client/index.ts',
   wasender: 'src/addon/chat-controller/whatsapp/wasender/index.ts',
   xai: 'src/addon/chat-bot/xai/index.ts',
 }

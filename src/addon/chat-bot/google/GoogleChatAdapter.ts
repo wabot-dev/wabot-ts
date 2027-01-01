@@ -14,9 +14,10 @@ import {
   IFunctionCall,
   ILanguageModelUsage,
   isChatMessageEmpty,
-  isRetryableError,
+  isWorthAnotherModel,
   safeJsonParse,
 } from '@/feature/chat-bot'
+import { downloadFile } from '@/feature/http/downloadFile'
 import { IMindsetTool } from '@/feature/mindset'
 import {
   Content,
@@ -81,9 +82,9 @@ export class GoogleChatAdapter implements IChatAdapter {
         )
         return this.mapResponse(response, ref.model)
       } catch (err) {
-        if (!isRetryableError(err)) throw err
+        if (!isWorthAnotherModel(err)) throw err
         this.logger.warn(
-          `Google model '${ref.model}' failed with retryable error, trying next`,
+          `Google model '${ref.model}' failed, trying next`,
           err instanceof Error ? { message: err.message } : { err },
         )
         lastError = err
@@ -171,7 +172,7 @@ export class GoogleChatAdapter implements IChatAdapter {
       if (isGoogleNativeFileUri(file.publicUrl)) {
         return { fileData: { fileUri: file.publicUrl, mimeType: file.mimeType } }
       }
-      const data = await fetchAsBase64(file.publicUrl)
+      const data = (await downloadFile(file.publicUrl)).toString('base64')
       return { inlineData: { data, mimeType: file.mimeType } }
     }
     return {
@@ -302,13 +303,4 @@ function isGoogleNativeFileUri(url: string): boolean {
   if (url.startsWith('gs://')) return true
   if (url.startsWith('https://generativelanguage.googleapis.com/')) return true
   return false
-}
-
-async function fetchAsBase64(url: string): Promise<string> {
-  const res = await fetch(url)
-  if (!res.ok) {
-    throw new Error(`Failed to fetch '${url}': ${res.status} ${res.statusText}`)
-  }
-  const buf = Buffer.from(await res.arrayBuffer())
-  return buf.toString('base64')
 }

@@ -13,6 +13,8 @@ import { singleton } from '@/core/injection'
 import { Secret } from './Secret'
 
 const FORMAT = 'ws1'
+/** Node also opens with a shorter tag, which is easier to guess, unless it is told. */
+const WHOLE_TAG = { authTagLength: 16 }
 
 interface IKey {
   /** Short id written in each sealed value: which key opens it. */
@@ -80,7 +82,7 @@ export class Secrets {
     const { current } = this.keyRing()
     const plain = value instanceof Secret ? value.reveal() : value
     const iv = randomBytes(12)
-    const cipher = createCipheriv('aes-256-gcm', current.seal, iv)
+    const cipher = createCipheriv('aes-256-gcm', current.seal, iv, WHOLE_TAG)
     cipher.setAAD(aad(current.id, options.context))
     const data = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
     return [FORMAT, current.id, b64(iv), b64(cipher.getAuthTag()), b64(data)].join('.')
@@ -106,7 +108,8 @@ export class Secrets {
       )
     }
     try {
-      const decipher = createDecipheriv('aes-256-gcm', key.seal, Buffer.from(iv, 'base64url'))
+      const ivBytes = Buffer.from(iv, 'base64url')
+      const decipher = createDecipheriv('aes-256-gcm', key.seal, ivBytes, WHOLE_TAG)
       decipher.setAAD(aad(key.id, options.context))
       decipher.setAuthTag(Buffer.from(tag, 'base64url'))
       const plain = Buffer.concat([

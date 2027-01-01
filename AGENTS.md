@@ -91,11 +91,13 @@ export function myDecorator(config: IConfig) {
 
 - `ValidationMetadataStore` - Property validators per model class
 - `ControllerMetadataStore` - Chat controllers and channel mappings
+- `ConnectableMetadataStore` - `@connectable` methods: the kinds of channel users can connect at run time (`src/feature/connected-channel`)
 - `ChatBotMetadataStore` - ChatBot instances with mindsets
 - `RestControllerMetadataStore` - REST endpoints and methods (and class-level middlewares, shared with MCP servers)
 - `McpServerMetadataStore` - `@mcpServer` classes (MCP 2026-07-28 over Streamable HTTP, `src/feature/mcp`)
 - `AsyncMetadataStore` - Commands, handlers, cron jobs
 - `MindsetMetadataStore` - Mindset modules and tools
+- `BehaviorMetadataStore` - `@mindset({ behavior })`: what users may change of a mindset, and its tests (`src/feature/behavior`)
 - `DescriptionMetadataStore` - Property/method descriptions for AI tools
 
 ### 2. Dependency Injection
@@ -190,12 +192,14 @@ Validators are decorators that save metadata, queried at runtime:
 @isNotEmpty() // Non-empty value
 @isPresent() // Not null/undefined
 @isOptional() // Marks optional
-@min(value) // Minimum value
-@max(value) // Maximum value
+@min(value) // Minimum number
+@max(value) // Maximum number
+@maxLength(value) // Maximum characters of a text
 @isIn(allowedValues) // Value in set
 @isArray(options) // Array with item validators
 @isModel() // Nested object validation
 @isRecord() // Key-value object
+@isSecret() // Text → Secret, never printed (JSON Schema `format: password`)
 
 // Usage
 export class CreateUserRequest {
@@ -246,7 +250,7 @@ export class PgMyRepository extends PgCrudRepository<MyEntity> implements IMyRep
 
 **Storage strategy:** a repository declares where its fields live by the base class it extends — `PgJsonbRepository` (one JSONB blob, framework-managed schema) or `PgColumnsRepository` (a real column per field, schema owned by migrations). Plain `CrudRepository` declares nothing and the active backend picks its default. The declaration is read off the class by `storageOf()` (a `static storage = { engine, strategy }` inherited through the constructor chain) and handed to `adapter.build()`; the memory backend ignores it, which is what keeps `DATABASE_URL`-less runs working whatever the base class.
 
-Every repository the framework itself declares goes through this pattern and lives in the `wabot` schema: `ChatRepository`, `ChatItemRepository` (the store behind `ChatMemory`), `JobRepository`, `CronJobRepository`, `JwtRefreshTokenRepository`, `ApiKeyRepository`. Their custom queries ship as `*PgQueries` / `*MemoryQueries` extensions under `addon/*/pg` and `addon/*/in-memory`, which register themselves on import — the runner imports those index modules and never registers a repository implementation by hand.
+Every repository the framework itself declares goes through this pattern and lives in the `wabot` schema: `ChatRepository`, `ChatItemRepository` (the store behind `ChatMemory`), `JobRepository`, `CronJobRepository`, `JwtRefreshTokenRepository`, `ApiKeyRepository`, `ConnectedChannelRepository`, `ProviderKeyRepository`, `CallRecordingRepository`, `BehaviorRepository`, `BehaviorVersionRepository`, `BehaviorTestRepository`. Their custom queries ship as `*PgQueries` / `*MemoryQueries` extensions under `addon/*/pg` and `addon/*/in-memory`, which register themselves on import — the runner imports those index modules and never registers a repository implementation by hand.
 
 `@repository({ fields })` is an optional field subset: those fields alone are read and written, everything else in the row is invisible to that repository. The memory backend honours it too, so dev matches production. Two validations guard the pairing — `@dbExtension` refuses an extension whose strategy contradicts the repository's (at import time), and the adapter refuses a repository or extension declaring another engine (at build time).
 
@@ -317,6 +321,8 @@ export * from './MyChannel'
 
 **5. Publish it — root entry or its own subpath** (see "Integrations and dependencies" below): a channel that only needs Node and the framework's own dependencies is re-exported from `src/addon/chat-controller/index.ts`. One that needs a third-party SDK gets its own entry point instead and must never be re-exported from the root.
 
+**6. Let users connect it at run time** (optional): export an `IChannelKind` beside the decorator (`telegramChannel()` in `telegramChannelKind.ts`, `kapsoChannel()` in `kapsoChannelKind.ts`). It only talks to the provider — `verify`, `activate`, `deactivate`, `receive`, `send` — and shares the parsing and sending code with the fixed channel; `ConnectedChannels` stores, seals, routes and keeps the status. The design is in `docs/connected-channels.md`.
+
 ### Adding a New LLM Adapter
 
 ```typescript
@@ -336,6 +342,8 @@ export class MyProviderAdapter implements IChatAdapter {
   }
 }
 ```
+
+To take the keys that users bring (`userKeys`), it uses `req.apiKey` when there is one and declares `readonly acceptsApiKey = true`; without that it is never given one.
 
 An adapter built on a provider SDK is an integration with its own entry point (see "Integrations and dependencies"). To have the runner pick it up from an API key, add it to `DEFAULT_ADAPTER_LOADERS` in `ProjectRunner.ts` with its `sdkPackage`, always through a lazy `import()`.
 
@@ -420,6 +428,19 @@ export class DailyCleanupHandler implements ICronHandler {
   }
 }
 ```
+
+### Tools that users turn on
+
+`@mindset({ optionalTools, optionalAgents })` and `@agent({ optionalTools })` declare what is off until `enabledTools()` returns its name, read from a record of the app. `MindsetOperator.offeredTools()` is what the model is sent (`ChatBot` and `VoiceBot` use it) and `tools()` is everything; `callFunction` refuses what is off. `ToolCatalog` (`src/feature/agent`) lists the options for a form and checks names before they are stored. The shared rules are in `src/feature/tool/optionalTools.ts`. How an app uses it: skill `wabot-user-assistants`.
+
+### Behaviors that users change, with tests
+
+`@mindset({ behavior: { name, values, tests } })` (`src/feature/behavior`) declares what users may change of a mindset that answers calls. `Behaviors` stores each change as a version, and `publish` refuses one whose last `BehaviorTest` did not pass with the current code (`signatureOf`: cases, model, tools). `BehaviorTester` runs the cases: a model plays the caller (`SimulatedCaller`), the realtime session answers by text (`TextCall`), then `checkCalls` and `LlmJudge` decide.
+
+- What a call must have goes in its container (`channelInstances.ts`): `CurrentBehavior`, with the version, and in a test `ToolSimulations`.
+- **No real tool runs in a test**: `ToolInvoker` answers from `ToolSimulations` whenever the container has one, before building the tool. Anything new that runs tools must go through `ToolInvoker`.
+- `Behavior` keeps a copy of the published version, so that a call reads one record.
+- The design is in `docs/managed-voice-agents.md`.
 
 ### Adding Mindset Tools (AI Functions)
 
@@ -553,7 +574,7 @@ The root entry (`@wabot-dev/framework`) must never load a third-party SDK an app
 
 Every peer and every piece of app tooling is also a `devDependency` here, so this repo builds and tests with everything installed.
 
-**Integration entry points.** An addon that needs an SDK is published as its own subpath (`@wabot-dev/framework/telegram`, `/slack`, `/hubspot`, `/wasender`, `/openai`, `/anthropic`, `/google`, `/openrouter`, `/deepseek`, `/xai`) and is never re-exported from `src/index.ts`. Adding one touches:
+**Integration entry points.** An addon that needs an SDK is published as its own subpath (`@wabot-dev/framework/telegram`, `/slack`, `/hubspot`, `/wasender`, `/openai`, `/anthropic`, `/google`, `/openrouter`, `/deepseek`, `/xai`) and is never re-exported from `src/index.ts`. The browser half of the web voice channel follows the same steps without an SDK: `/voice-client` loads nothing else, so any frontend can use it. Adding one touches:
 
 1. `package.json` — the `exports` subpath (`types` → `./dist/src/<name>.d.ts`, `import` → the addon's `index.js`), the SDK as an optional peer (`peerDependenciesMeta`) and as a devDependency.
 2. `rollup.config.ts` — `integrationEntries`.
@@ -584,11 +605,13 @@ const turn = await harness.send('hola') // real ChatBot loop, real tool executio
 // turn.replies / turn.toolCalls / harness.history()
 await harness.callTool('saveEvent', {}) // run ONE tool directly (returns the LLM-visible string)
 await harness.systemPrompt()
-harness.tools()
+await harness.offeredTools() // what the model is sent; harness.tools() adds the optional ones that are off
 ```
 
 - `MockChatAdapter` — scriptable IChatAdapter (`reply`/`callTool`/`enqueue(fn)`), records `requests`. Throws if the queue is empty (a `callTool` turn triggers another adapter call).
 - `createChatControllerHarness({ controller })` — drives a `@chatController` method end-to-end via the production `prepareChatContainer` (exported from `runChatControllers.ts`); `harness.invoke('onCmdMessage', 'hola')`.
+- `createConnectedChannelsHarness({ controller })` — users connecting channels to a `@connectable`, with real validation, sealing and turns and no provider: `harness.channels.connect(...)`, `harness.receive(channel, 'hola')`, `harness.refuse(reason)`.
+- `createBehaviorTestHarness({ mindset, engine?, adapter? })` — the tests of a `@mindset({ behavior })`: `harness.assertPasses({ values, tools })` with the real models, or without any model for the code of the page (`harness.behaviors`, `harness.fail(case)`, `harness.publish(...)`).
 - `TestChatMemory`/`TestChatRepository` — pure in-RAM (the `in-memory` addon persists to `.wabot/`, don't use it in tests).
 - Fixtures: `humanMessage`, `imageMessage`, `documentMessage`, `humanItem`, `botItem`, `testImageBase64Url` (embedded receipt photo, total 11.570), `testPdfBase64Url`.
 

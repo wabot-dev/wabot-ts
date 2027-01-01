@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { downloadFile } from '@/feature/http/downloadFile'
 import { MindsetOperator } from '@/feature/mindset'
 import { AudioSpeechSynthesizer } from './AudioSpeechSynthesizer'
 import { AudioTranscriber } from './AudioTranscriber'
@@ -13,8 +14,6 @@ import { container, injectable } from '@/core/injection'
 import { addCount, recordValue, setSpanAttributes, withSpan } from '@/core/observability'
 import { Logger } from '@/core/logger'
 
-const DEFAULT_TTS_VOICE = 'alloy'
-
 async function audioToBuffer(audio: IChatMessageAudio): Promise<Buffer> {
   if (audio.base64Url) {
     const base64 = audio.base64Url.includes(',')
@@ -23,9 +22,7 @@ async function audioToBuffer(audio: IChatMessageAudio): Promise<Buffer> {
     return Buffer.from(base64, 'base64')
   }
   if (!audio.publicUrl) throw new Error('audio has neither base64Url nor publicUrl')
-  const res = await fetch(audio.publicUrl)
-  if (!res.ok) throw new Error(`failed to fetch audio: ${res.status} ${res.statusText}`)
-  return Buffer.from(await res.arrayBuffer())
+  return downloadFile(audio.publicUrl)
 }
 
 const MAX_CONSECUTIVE_INVALID_ARGS = 2
@@ -79,7 +76,7 @@ export class ChatBot implements IChatBot {
     }
 
     const systemPrompt = await this.mindset.systemPrompt()
-    const tools = this.mindset.tools()
+    const tools = await this.mindset.offeredTools()
     const identity = await this.mindset.identity()
 
     const prevItemsData = prevItems.map((x) => x.getData())
@@ -179,6 +176,7 @@ export class ChatBot implements IChatBot {
       const { text } = await container.resolve(AudioTranscriber).transcribe({
         model: models[0].model,
         provider: models[0].provider,
+        keyId: models[0].keyId,
         audio: await audioToBuffer(audio),
         mimeType: audio.mimeType,
         filename: audio.name,
@@ -202,7 +200,8 @@ export class ChatBot implements IChatBot {
       const res = await container.resolve(AudioSpeechSynthesizer).synthesize({
         model: models[0].model,
         provider: models[0].provider,
-        voice: DEFAULT_TTS_VOICE,
+        keyId: models[0].keyId,
+        voice: models[0].voice,
         text: message.text,
         format: 'mp3',
       })

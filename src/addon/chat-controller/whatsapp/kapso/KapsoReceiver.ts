@@ -1,16 +1,24 @@
 import { restController } from '@/feature/rest-controller/metadata'
 import { runRestControllers } from '@/feature/rest-controller'
-import { KapsoWebhookController, type IKapsoChannelMessageListener } from './KapsoWebhookController'
+import { joinWebhookPath } from '../../webhook/joinWebhookPath'
+import {
+  KapsoWebhookController,
+  type IKapsoChannelMessageListener,
+  type IKapsoWebhookReceiver,
+} from './KapsoWebhookController'
 
 export { type IKapsoChannelMessageListener } from './KapsoWebhookController'
 
 export class KapsoReceiver {
   private listener: IKapsoChannelMessageListener | null = null
+  private leave: (() => void) | null = null
 
   constructor(
     private config: {
       webhookSecret?: string
       webhookPath: string
+      /** Only the messages sent to this number. Without it, those of any number. */
+      phoneNumberId?: string
     },
   ) {}
 
@@ -19,20 +27,28 @@ export class KapsoReceiver {
   }
 
   connect(): void {
-    const webhookSecret = this.config.webhookSecret
-    const listener = this.listener!
-
-    @restController(this.config.webhookPath)
-    class UniqueController extends KapsoWebhookController {
-      constructor() {
-        super(webhookSecret, listener)
-      }
+    if (this.leave) return
+    const { webhookPath, webhookSecret, phoneNumberId } = this.config
+    const receiver: IKapsoWebhookReceiver = {
+      webhookSecret,
+      phoneNumberId,
+      listener: this.listener!,
     }
 
-    runRestControllers([UniqueController])
+    this.leave = joinWebhookPath('kapso', webhookPath, receiver, (receivers) => {
+      @restController(webhookPath)
+      class UniqueController extends KapsoWebhookController {
+        constructor() {
+          super(receivers)
+        }
+      }
+
+      runRestControllers([UniqueController])
+    })
   }
 
   disconnect(): void {
-    // Nothing to disconnect
+    this.leave?.()
+    this.leave = null
   }
 }

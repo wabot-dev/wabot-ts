@@ -7,12 +7,16 @@ import {
 } from '@/feature/chat-bot'
 import { singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
-import { OpenAI } from 'openai'
+import { OpenaiClients } from './OpenaiClients'
+
+/** OpenAI does not say a text without one. */
+const DEFAULT_VOICE = 'alloy'
 
 @audioSpeechSynthesizer({ provider: 'openai' })
 @singleton()
 export class OpenaiAudioSpeechSynthesizer implements IAudioSpeechSynthesizer {
-  private openai = new OpenAI()
+  readonly acceptsApiKey = true
+  private clients = new OpenaiClients()
   private logger = new Logger('wabot:openai-audio-speech-synthesizer')
 
   private readonly mimeByFormat: Record<AudioResponseFormat, string> = {
@@ -27,9 +31,9 @@ export class OpenaiAudioSpeechSynthesizer implements IAudioSpeechSynthesizer {
   async synthesize(req: IAudioSynthesizeReq): Promise<IAudioSynthesizeRes> {
     const format = req.format ?? 'mp3'
     try {
-      const response = await this.openai.audio.speech.create({
+      const response = await this.clients.get(req.apiKey).audio.speech.create({
         model: req.model,
-        voice: req.voice,
+        voice: req.voice ?? DEFAULT_VOICE,
         input: req.text,
         response_format: format,
         speed: req.speed,
@@ -52,6 +56,7 @@ export class OpenaiAudioSpeechSynthesizer implements IAudioSpeechSynthesizer {
       )
       throw new Error(
         `Audio synthesis failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        { cause: error }, // which says if it is the key that fails
       )
     }
   }

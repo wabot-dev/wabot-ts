@@ -19,12 +19,20 @@ import { container } from '@/core/injection'
 import { validateIsIn } from '@/core/validation/validators/is-in/validateIsIn'
 import { validateIsNotEmpty } from '@/core/validation/validators/is-not-empty/validateIsNotEmpty'
 import { validateIsNumber } from '@/core/validation/validators/is-number/validateIsNumber'
+import { validateIsSecret } from '@/core/validation/validators/is-secret/validateIsSecret'
 import { validateIsRecord } from '@/core/validation/validators/is-record/validateIsRecord'
 import { validateIsString } from '@/core/validation/validators/is-string/validateIsString'
+import {
+  IValidateMaxLengthOptions,
+  validateMaxLength,
+} from '@/core/validation/validators/max-length/validateMaxLength'
 import { validateMax } from '@/core/validation/validators/max/validateMax'
 import { validateMin } from '@/core/validation/validators/min/validateMin'
 import { DescriptionMetadataStore } from '@/core/description'
+import { Logger } from '@/core/logger'
 import { IToolParameterSchema } from './IToolSchema'
+
+const logger = new Logger('wabot:validation')
 
 export interface IBuildSchemaDeps {
   descriptionStore: DescriptionMetadataStore
@@ -62,6 +70,10 @@ export function buildPropertySchema(
     } else if (validator === validateIsUrl) {
       schema.type = 'string'
       schema.format = 'uri'
+      typeAssigned = true
+    } else if (validator === validateIsSecret) {
+      schema.type = 'string'
+      schema.format = 'password'
       typeAssigned = true
     } else if (validator === validateMatches) {
       schema.type = 'string'
@@ -124,30 +136,16 @@ export function buildPropertySchema(
           }
         }
       }
+    } else if (validator === validateMaxLength) {
+      schema.type = 'string'
+      typeAssigned = true
+      schema.maxLength = (validatorOptions as IValidateMaxLengthOptions).limit
     } else if (validator === validateMin) {
-      const opts = validatorOptions as { limit: any } | undefined
-      const limit = opts && Number(opts.limit)
-      if (limit != null && !Number.isNaN(limit)) {
-        if (schema.type === 'string') {
-          schema.minLength = limit
-        } else if (schema.type === 'array') {
-          schema.minItems = limit
-        } else {
-          schema.minimum = limit
-        }
-      }
+      const limit = numericLimit(validatorOptions)
+      if (limit !== undefined) schema.minimum = limit
     } else if (validator === validateMax) {
-      const opts = validatorOptions as { limit: any } | undefined
-      const limit = opts && Number(opts.limit)
-      if (limit != null && !Number.isNaN(limit)) {
-        if (schema.type === 'string') {
-          schema.maxLength = limit
-        } else if (schema.type === 'array') {
-          schema.maxItems = limit
-        } else {
-          schema.maximum = limit
-        }
-      }
+      const limit = numericLimit(validatorOptions)
+      if (limit !== undefined) schema.maximum = limit
     } else if (validator === validateIsNotEmpty) {
       if (schema.type === 'array') {
         if (schema.minItems == null || schema.minItems < 1) schema.minItems = 1
@@ -157,7 +155,17 @@ export function buildPropertySchema(
     }
   }
 
+  // `@min` and `@max` compare numbers: on a text they do not limit its length.
+  if (schema.type !== 'number') {
+    delete schema.minimum
+    delete schema.maximum
+  }
   return schema
+}
+
+function numericLimit(options: unknown): number | undefined {
+  const limit = Number((options as { limit?: unknown } | undefined)?.limit)
+  return Number.isNaN(limit) ? undefined : limit
 }
 
 /** The shapes whose schema is being built: one met again contains itself. */
@@ -206,14 +214,44 @@ export function buildModelSchema(
     const propInfo = modelInfo.properties[propertyName]
     if (!propInfo) continue
     const desc = descByName.get(propertyName)?.description
-    properties[propertyName] = withDefault(
-      buildPropertySchema(propInfo.validators ?? [], desc, deps),
-      propInfo.default,
-    )
+    const validators = propInfo.validators ?? []
+    const schema = buildPropertySchema(validators, desc, deps)
+    warnIfLimitsTexts(modelInfo.modelConstructor, propertyName, validators, schema.items)
+    properties[propertyName] = withDefault(schema, propInfo.default)
     if (!propInfo.isOptional) required.push(propertyName)
   }
 
   return { properties, required }
+}
+
+/** The lists already warned about, as `Model.property`. */
+const warned = new Set<string>()
+
+/**
+ * `@min` and `@max` next to `@isArray` are for each item, as a number. In a list
+ * of texts they limit nothing, which is not what who wrote them expects.
+ */
+function warnIfLimitsTexts(
+  model: Function,
+  property: string,
+  validators: IPropertyValidatorInfo[],
+  items: IToolParameterSchema | undefined,
+): void {
+  if (items?.type !== 'string' || items.format === 'date-time') return
+  const list = validators.find(({ validator }) => validator === validateArray)
+  const { itemsValidator = [] } = (list?.validatorOptions ??
+    {}) as Partial<IValidateArrayOptionsWithItemsValidators>
+  const limits = itemsValidator.some(
+    ({ validator }) => validator === validateMin || validator === validateMax,
+  )
+  const name = `${model.name}.${property}`
+  if (!limits || warned.has(name)) return
+  warned.add(name)
+  logger.warn(
+    `${name} is a list of texts, and @min and @max compare each one as a number: they limit ` +
+      'nothing. Use @isArray({ minLength, maxLength }) for how many there are, @maxLength for ' +
+      'the length of each text, or @isNumber() if they are numbers',
+  )
 }
 
 /**

@@ -13,6 +13,10 @@ export interface IChatData extends IEntityData {
   associations?: IChatAssociation[]
 }
 
+function isSameConnection(a: IChatConnection, b: IChatConnection): boolean {
+  return a.channelName === b.channelName && a.id === b.id && a.channelId === b.channelId
+}
+
 export class Chat extends Entity<IChatData> {
   constructor(data: IChatData) {
     super(data)
@@ -35,12 +39,7 @@ export class Chat extends Entity<IChatData> {
   }
 
   hasConnection(connection: IChatConnection) {
-    for (const con of this.data.connections) {
-      if (con.channelName === connection.channelName && con.id === connection.id) {
-        return true
-      }
-    }
-    return false
+    return this.data.connections.some((con) => isSameConnection(con, connection))
   }
 
   getConnectionByChannel(channelName: string) {
@@ -55,9 +54,7 @@ export class Chat extends Entity<IChatData> {
   }
 
   removeConnection(connection: IChatConnection) {
-    const index = this.data.connections.findIndex(
-      (c) => c.channelName === connection.channelName && c.id === connection.id,
-    )
+    const index = this.data.connections.findIndex((con) => isSameConnection(con, connection))
     if (index === -1) {
       throw new Error('Connection does not exist')
     }

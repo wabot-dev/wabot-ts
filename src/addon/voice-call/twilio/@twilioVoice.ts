@@ -9,7 +9,13 @@ import { TwilioVoiceConfig } from './TwilioVoiceConfig'
 export interface ITwilioVoiceDecoratorConfig {
   /** Public origin Twilio uses to reach this server (e.g. your ngrok URL). */
   publicBaseUrl: string | ConfigReference<string>
+  /** For the realtime models of the mindset that do not say one. */
   voice?: string | ConfigReference<string>
+  /**
+   * Hang up the calls that last so many seconds. By default there is no limit,
+   * and the model charges by the minute.
+   */
+  maxSeconds?: number | ConfigReference<number>
   /** Webhook route for this channel. Give each channel a distinct path. */
   webhookPath?: string | ConfigReference<string>
   /** Media-stream route for this channel. Give each channel a distinct path. */
@@ -50,6 +56,7 @@ export function twilioVoice(config: ITwilioVoiceDecoratorConfig) {
       webhookPath: resolved.webhookPath,
       mediaPath: resolved.mediaPath,
       voice: resolved.voice,
+      maxSeconds: resolved.maxSeconds,
       authToken: resolved.authToken,
       verifySignature: resolved.verifySignature,
       numbers: resolved.numbers,

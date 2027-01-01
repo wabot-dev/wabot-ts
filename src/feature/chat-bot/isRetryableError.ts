@@ -1,7 +1,8 @@
 /**
- * Returns true when an error from a chat adapter is worth retrying with another
- * model or another adapter (transient/availability issues), false when retrying
- * would just propagate the same configuration problem (auth, validation).
+ * Returns true when an error from a chat adapter is worth retrying
+ * (transient/availability issues), false when retrying would just propagate the
+ * same configuration problem (auth, validation). To go on with another model,
+ * see {@link isWorthAnotherModel}.
  */
 export function isRetryableError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return true
@@ -42,7 +43,8 @@ export function isRetryableError(err: unknown): boolean {
   return true
 }
 
-function readStatus(err: object): number | undefined {
+/** @internal */
+export function readStatus(err: object): number | undefined {
   const candidates = [
     (err as { status?: unknown }).status,
     (err as { statusCode?: unknown }).statusCode,

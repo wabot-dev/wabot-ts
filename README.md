@@ -24,7 +24,7 @@ npx wabot-skills sync          # instala/actualiza los skills en tu proyecto
 npx wabot-skills list          # ver los skills disponibles
 ```
 
-Se instalan 16 skills —persistencia, mindsets, agentes, chat, REST, Socket.IO, UI, voz, async, auth, ops, testing, validación, DI/config, design system y una skill paraguas del framework— versionados junto al framework. Actualizas el framework, corres `sync`, y tu agente sigue al día. **Esto acelera tanto a las personas como a los agentes que construyen contigo.**
+Se instalan 23 skills —persistencia, mindsets, agentes, chat, voz, REST, Socket.IO, UI, MCP, email, async, auth, ops, testing, validación, DI/config, design system, lo que tus usuarios configuran por su cuenta y una skill paraguas del framework— versionados junto al framework. Actualizas el framework, corres `sync`, y tu agente sigue al día. **Esto acelera tanto a las personas como a los agentes que construyen contigo.**
 
 ---
 
@@ -91,7 +91,7 @@ export class PixelChatController {
 
   @cmd()
   @telegram({ botToken: process.env.TELEGRAM_BOT_TOKEN! })
-  @whatsApp({ number: '+1555…', accessToken: '…', businessNumberId: '…' })
+  @whatsApp('+1555…') // credenciales en las variables WHATSAPP_*
   async onMessage(ctx: IReceivedMessage) {
     await this.pixel.sendMessage(ctx.message, async (reply) => ctx.reply(reply))
   }
@@ -110,7 +110,7 @@ Las integraciones que dependen de un SDK externo tienen su propio punto de entra
 import { telegram } from '@wabot-dev/framework/telegram' // npm install grammy
 ```
 
-Para los proveedores de IA basta con instalar el SDK y definir su API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …): el runner registra el adapter solo.
+Para los proveedores de IA basta con instalar el SDK y definir su API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …): el runner registra el adapter solo. Las voces de ElevenLabs (`ELEVENLABS_API_KEY`) y las de código abierto no necesitan ningún paquete.
 
 ---
 
@@ -164,16 +164,16 @@ export class BoardController {
 
 ---
 
-## 📞 Voz por teléfono
+## 📞 Voz por teléfono y en la web
 
-Bots de **llamadas en tiempo real** sobre Twilio, puenteados a un modelo _Realtime_ de OpenAI — con **el mismo Mindset** como cerebro. Entrantes y salientes, múltiples números/cuentas.
+Bots de **llamadas en tiempo real** por teléfono (Twilio) o desde una página web (`@webVoice`), puenteados a un modelo _Realtime_ de OpenAI — con **el mismo Mindset** como cerebro, que dice el modelo en `models()`: `realtime: [{ provider: 'openai', model: 'gpt-realtime-2.1' }]`. Entrantes y salientes, múltiples números/cuentas.
 
 ```typescript
 @voiceController()
 export class VoiceController {
   constructor(@voiceBot(PhoneAssistantMindset) private assistant: VoiceBot) {}
 
-  @twilioVoice({ publicBaseUrl: str`public.base.url` })
+  @twilioVoice({ publicBaseUrl: str`public.base.url`, verifySignature: true })
   async onCall(call: IVoiceCall) {
     await this.assistant.answer(call, {
       greeting: call.greeting ?? 'Saluda breve y cálido, y pregunta en qué puedes ayudar.',
@@ -181,6 +181,10 @@ export class VoiceController {
   }
 }
 ```
+
+Con `@webVoice()` en el mismo método, tu panel de control habla con **el mismo bot sin llamar**. Con `answer(call, { record: { keepDays: 90 } })` la llamada **queda grabada**, y `CallRecordings` la lista, la reproduce y la borra.
+
+**Un agente que cambia tu cliente, sin sorpresas:** con `@mindset({ behavior })` dices qué puede cambiar y qué pruebas son obligatorias. Cada cambio es una versión que un modelo llama como lo haría una persona; si no pasa, no llega a las llamadas. `Behaviors` guarda, prueba, publica y devuelve a la versión anterior.
 
 ---
 
@@ -369,6 +373,13 @@ Las skills (`skills/`) son la documentación del framework: se publican con cada
 [socket](skills/wabot-socket/SKILL.md) ·
 [ui](skills/wabot-ui/SKILL.md) ·
 [voz](skills/wabot-voice/SKILL.md) ·
+[agentes de voz administrados](skills/wabot-managed-voice-agents/SKILL.md) ·
+[canales de tus usuarios](skills/wabot-connected-channels/SKILL.md) ·
+[llaves de tus usuarios](skills/wabot-user-keys/SKILL.md) ·
+[asistentes de tus usuarios](skills/wabot-user-assistants/SKILL.md) ·
+[mcp](skills/wabot-mcp/SKILL.md) ·
+[mcp teams](skills/wabot-mcp-teams/SKILL.md) ·
+[email](skills/wabot-email/SKILL.md) ·
 [async](skills/wabot-async/SKILL.md) ·
 [auth](skills/wabot-auth/SKILL.md) ·
 [ops](skills/wabot-ops/SKILL.md) ·

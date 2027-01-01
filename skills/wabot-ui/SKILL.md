@@ -198,6 +198,7 @@ function MessageBoard({ initial = [] }) {
 export default island(MessageBoard)
 ```
 
+- To talk to a voice bot from a page, use `startVoiceCall` in an island: see `wabot-voice`.
 - **`actionUrl(controllerPath, actionName)`** builds the action URL.
 - **`callAction<T>(url, data?, { headers?, signal? })`** POSTs JSON and returns the parsed result; it throws on non-2xx with the server-provided error message.
 - Both are client-safe (no Node imports) so they bundle into islands. A plain `<form method="post" action="/board/_action/add">` also works for no-JS progressive enhancement.

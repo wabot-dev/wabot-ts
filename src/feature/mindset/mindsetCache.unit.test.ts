@@ -49,6 +49,38 @@ class NoopTools {
 @mindset({ tools: [NoopTools] })
 class MemoMindset extends CounterMindset {}
 
+/** The record the persona is read from, as an app would load it from its database. */
+class Assistant {
+  constructor(
+    readonly id: string,
+    readonly name: string,
+  ) {}
+}
+
+@mindset({ cache: true })
+class AssistantMindset extends CounterMindset {
+  constructor(private assistant: Assistant) {
+    super()
+  }
+
+  cacheKey() {
+    return this.assistant.id
+  }
+
+  override async describe() {
+    const description = await super.describe()
+    return { ...description, identity: { ...description.identity, name: this.assistant.name } }
+  }
+}
+
+async function promptFor(assistant: Assistant): Promise<string> {
+  const harness = createChatBotHarness({
+    mindset: AssistantMindset,
+    register: [[Assistant, assistant]],
+  })
+  return harness.systemPrompt()
+}
+
 async function runOnce(mindsetClass: any): Promise<void> {
   const harness = createChatBotHarness({ mindset: mindsetClass })
   harness.adapter.reply('hi there')
@@ -101,6 +133,39 @@ test.describe('mindset describe() caching', () => {
     container.resolve(MindsetCache).invalidate(CachedMindset)
     await runOnce(CachedMindset)
     assert.equal(describeCalls, 2)
+  })
+
+  test('cacheKey() keeps the personas of one class apart', async () => {
+    assert.match(await promptFor(new Assistant('a', 'Ada')), /your name is Ada/)
+    assert.match(await promptFor(new Assistant('b', 'Bob')), /your name is Bob/)
+    assert.match(await promptFor(new Assistant('a', 'Ada')), /your name is Ada/)
+    assert.equal(describeCalls, 2) // each one computed once
+  })
+
+  test('what each user chooses is not cached for everybody', async () => {
+    @mindset({ cache: true, userKeys: [{ provider: 'x', title: 'X' } as any] })
+    class WithKeys extends CachedMindset {}
+    await assert.rejects(runOnce(WithKeys), /WithKeys: .*needs cacheKey\(\)/)
+  })
+
+  test('invalidate with a key drops only that persona', async () => {
+    await promptFor(new Assistant('a', 'Ada'))
+    await promptFor(new Assistant('b', 'Bob'))
+    container.resolve(MindsetCache).invalidate(AssistantMindset, 'a')
+
+    assert.match(await promptFor(new Assistant('a', 'Alma')), /your name is Alma/)
+    await promptFor(new Assistant('b', 'Bob'))
+    assert.equal(describeCalls, 3)
+  })
+
+  test('the personas kept per class are limited: the oldest one goes first', () => {
+    const cache = new MindsetCache()
+    const loaded = { description: {}, models: {}, generatedAt: 0 } as any
+    for (let i = 0; i <= 1000; i++) cache.set(AssistantMindset, loaded, `k${i}`)
+
+    assert.equal(cache.get(AssistantMindset, 'k0'), undefined)
+    assert.equal(cache.get(AssistantMindset, 'k1'), loaded)
+    assert.equal(cache.get(AssistantMindset, 'k1000'), loaded)
   })
 
   test('invalidateAll clears the cache', async () => {

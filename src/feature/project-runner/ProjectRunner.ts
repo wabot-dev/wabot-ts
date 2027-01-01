@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url'
 import type { Pool } from 'pg'
 import { container } from '@/core/injection'
 import { Logger } from '@/core/logger'
+import { Secrets } from '@/core/secrets'
 import { Env } from '@/core/env'
 import { ConfigError, findConfigError, formatConfigErrorReport } from '@/core/config'
 import { IConstructor } from '@/core/generics'
@@ -12,14 +13,32 @@ import { initTelemetry } from '@/core/observability'
 import { AuditLog } from '@/core/audit'
 import { setupCrashHandlers, ShutdownManager } from '@/core/lifecycle'
 import { buildPgPoolConfig, trackPgPool } from '@/feature/pg'
-import { IChatAdapter, runAudioAdapters, runChatAdapters } from '@/feature/chat-bot'
-import { IChatChannel, runChatControllers, stopChatControllers } from '@/feature/chat-controller'
+import {
+  AudioAdapterMetadataStore,
+  IChatAdapter,
+  runAudioAdapters,
+  runChatAdapters,
+} from '@/feature/chat-bot'
+import {
+  drainChatControllers,
+  IChatChannel,
+  runChatControllers,
+  stopChatControllers,
+} from '@/feature/chat-controller'
+import { startConnectedChannels } from '@/feature/connected-channel'
+import { checkBehaviors } from '@/feature/behavior'
+import { ProviderKeyKindStore } from '@/feature/provider-key'
 import { SocketServerProvider } from '@/feature/socket'
 import { JobExecutor } from '@/feature/async/JobExecutor'
 import {
+  drainCallRecordings,
+  drainVoiceCalls,
   IRealtimeVoiceEngine,
+  IVoiceChannel,
+  RecordingStore,
   runRealtimeVoiceEngines,
   runVoiceControllers,
+  stopVoiceControllers,
   VoiceControllerMetadataStore,
 } from '@/feature/voice-call'
 import { runRestControllers } from '@/feature/rest-controller'
@@ -36,7 +55,7 @@ import {
 } from '@/feature/async'
 import { runSocketControllers } from '@/feature/socket-controller'
 import { ExpressProvider } from '@/feature/express'
-import { HttpServerProvider } from '@/feature/http'
+import { httpDrainGraceMs, HttpServerProvider } from '@/feature/http'
 import {
   runUiControllers,
   UiRendererRegistry,
@@ -64,9 +83,13 @@ import {
 import { scanProjectFiles } from './scanner'
 import { EmailSender } from '../email/EmailSender'
 import { isMissingPackageError } from './isMissingPackageError'
+import { LocalRecordingStore } from '../../addon/call-recording/LocalRecordingStore'
 import { LocalUploadStore } from '../../addon/upload/LocalUploadStore'
 import { mountUploads } from '../upload/mountUploads'
 import { UploadStore } from '../upload/UploadStore'
+
+/** To keep the last second of the recorded calls, once they ended. */
+const RECORDINGS_DRAIN_MS = 5000
 
 export interface IProjectRunnerConfig {
   directories?: string[]
@@ -424,6 +447,9 @@ export class ProjectRunner {
     if (!container.isRegistered(UploadStore, true)) {
       container.register(UploadStore, { useClass: LocalUploadStore })
     }
+    if (!container.isRegistered(RecordingStore, true)) {
+      container.registerSingleton(RecordingStore, LocalRecordingStore)
+    }
   }
 
   /** `SMTP_URL` makes the app send email through that server, unless it registered its own sender. */
@@ -531,16 +557,22 @@ export class ProjectRunner {
     components: DiscoveredComponents,
     files: string[] = [],
   ): Promise<void> {
+    if (container.resolve(ProviderKeyKindStore).offers() && !container.resolve(Secrets).ready) {
+      logger.warn(
+        'WABOT_SECRETS_KEY is not set, so nobody can bring a key with userKeys: they are stored sealed (openssl rand -base64 32)',
+      )
+    }
+    const stopBehaviorTests = await checkBehaviors()
     const chatAdapters = this.chatAdapters ?? (await this.resolveDefaultChatAdapters())
     if (chatAdapters.length > 0) {
       runChatAdapters(chatAdapters)
     }
 
-    // Audio adapters (voice-note STT/TTS) auto-load like chat adapters; which
-    // models a bot uses is declared in its mindset models() (speechToText /
-    // textToSpeech).
-    if (components.chatControllers.length > 0) {
-      const audioAdapters = await this.resolveDefaultAudioAdapters()
+    // Audio adapters (voice-note STT/TTS, and the voice of calls) auto-load like
+    // chat adapters; which models a bot uses is declared in its mindset models()
+    // (speechToText / textToSpeech / realtime).
+    if (components.chatControllers.length > 0 || components.voiceControllers.length > 0) {
+      const audioAdapters = await this.resolveAudioAdapters()
       if (audioAdapters.length > 0) {
         runAudioAdapters(audioAdapters)
       }
@@ -566,6 +598,9 @@ export class ProjectRunner {
       // The route upload links point to (Uploads.create), for any tool or page.
       mountUploads(container.resolve(ExpressProvider).getExpress())
     }
+
+    // Before the @socket channels, for the same reason.
+    const stopConnectedChannels = startConnectedChannels()
 
     let chatChannels: IChatChannel[] = []
     if (components.chatControllers.length > 0) {
@@ -607,23 +642,31 @@ export class ProjectRunner {
       runSocketControllers(components.socketControllers)
     }
 
+    let voiceChannels: IVoiceChannel[] = []
     if (components.voiceControllers.length > 0) {
       const voiceEngines = await this.resolveDefaultVoiceEngines()
       if (voiceEngines.length > 0) {
         runRealtimeVoiceEngines(voiceEngines)
       } else {
         logger.warn(
-          'Voice controllers found but no realtime voice engine loaded (set OPENAI_API_KEY).',
+          'Voice controllers found but no realtime voice engine loaded (set OPENAI_API_KEY, or let users bring theirs with userKeys).',
         )
       }
       logger.info(`Starting ${components.voiceControllers.length} voice controller(s)`)
-      runVoiceControllers(components.voiceControllers)
+      voiceChannels = runVoiceControllers(components.voiceControllers)
     }
 
     // All routes and namespaces are registered — now open the port.
     httpServerProvider.releaseListen()
 
-    this.setupGracefulShutdown(components, chatChannels, httpServerProvider)
+    this.setupGracefulShutdown(
+      components,
+      chatChannels,
+      stopConnectedChannels,
+      stopBehaviorTests,
+      voiceChannels,
+      httpServerProvider,
+    )
   }
 
   /**
@@ -636,6 +679,9 @@ export class ProjectRunner {
   private setupGracefulShutdown(
     components: DiscoveredComponents,
     chatChannels: IChatChannel[],
+    stopConnectedChannels: (() => Promise<void>) | null,
+    stopBehaviorTests: (() => Promise<void>) | null,
+    voiceChannels: IVoiceChannel[],
     httpServerProvider: HttpServerProvider,
   ): void {
     const shutdown = container.resolve(ShutdownManager)
@@ -646,6 +692,23 @@ export class ProjectRunner {
         name: 'chat-channels',
         phase: 'intake',
         run: () => stopChatControllers(chatChannels),
+      })
+    }
+    if (stopConnectedChannels) {
+      shutdown.register({
+        name: 'connected-channels',
+        phase: 'intake',
+        run: stopConnectedChannels,
+      })
+    }
+    if (stopBehaviorTests) {
+      shutdown.register({ name: 'behavior-tests', phase: 'drain', run: stopBehaviorTests })
+    }
+    if (voiceChannels.length > 0) {
+      shutdown.register({
+        name: 'voice-channels',
+        phase: 'intake',
+        run: async () => stopVoiceControllers(voiceChannels),
       })
     }
     if (components.commandHandlers.length > 0) {
@@ -664,6 +727,19 @@ export class ProjectRunner {
     }
 
     // drain — let in-flight work finish
+    if (chatChannels.length > 0 || stopConnectedChannels) {
+      shutdown.register({ name: 'chat-turns', phase: 'drain', run: () => drainChatControllers() })
+    }
+    if (components.voiceControllers.length > 0) {
+      shutdown.register({
+        name: 'voice-calls',
+        phase: 'drain',
+        run: async () => {
+          await drainVoiceCalls(httpDrainGraceMs())
+          await drainCallRecordings(RECORDINGS_DRAIN_MS)
+        },
+      })
+    }
     if (components.commandHandlers.length > 0) {
       const drainMs =
         container.resolve(Env).requireNumber('WABOT_SHUTDOWN_TIMEOUT_SECONDS', { default: 30 }) *
@@ -817,17 +893,22 @@ export class ProjectRunner {
   }
 
   private async resolveDefaultChatAdapters(): Promise<IConstructor<IChatAdapter>[]> {
-    const keys = Object.keys(DEFAULT_ADAPTER_LOADERS) as DefaultAdapterKey[]
+    const userKeys = container.resolve(ProviderKeyKindStore)
+    // The first is the default provider, so those with a key of the app go first.
+    const hasKey = (key: DefaultAdapterKey) =>
+      process.env[DEFAULT_ADAPTER_LOADERS[key].apiKeyEnv] !== undefined
+    const all = Object.keys(DEFAULT_ADAPTER_LOADERS) as DefaultAdapterKey[]
+    const keys = [...all.filter(hasKey), ...all.filter((key) => !hasKey(key))]
     const emptyKeys: string[] = []
     const results = await Promise.all(
       keys.map(async (key) => {
         const { apiKeyEnv, sdkPackage, load } = DEFAULT_ADAPTER_LOADERS[key]
         const value = process.env[apiKeyEnv]
-        if (value === undefined) return null
-        if (value.trim() === '') {
+        if (value?.trim() === '') {
           emptyKeys.push(apiKeyEnv)
           return null
         }
+        if (value === undefined && !userKeys.offers(key)) return null
         try {
           const adapter = await load()
           if (!adapter) return null
@@ -835,9 +916,13 @@ export class ProjectRunner {
           return adapter
         } catch (error) {
           if (isMissingPackageError(error, sdkPackage)) {
+            const [why, undo] =
+              value === undefined
+                ? [`userKeys lets users bring keys of '${key}'`, 'remove it from userKeys']
+                : [`${apiKeyEnv} is set`, `remove ${apiKeyEnv}`]
             throw new Error(
-              `${apiKeyEnv} is set but the '${sdkPackage}' package is not installed. ` +
-                `Install it (npm install ${sdkPackage}) or remove ${apiKeyEnv}.`,
+              `${why} but the '${sdkPackage}' package is not installed. ` +
+                `Install it (npm install ${sdkPackage}) or ${undo}.`,
             )
           }
           return null
@@ -853,9 +938,22 @@ export class ProjectRunner {
     return results.filter((a): a is IConstructor<IChatAdapter> => a != null)
   }
 
+  /** Those of OpenAI if it is used, and then the ones declared: ElevenLabs and the app's own. */
+  private async resolveAudioAdapters(): Promise<IConstructor<any>[]> {
+    const openai = await this.resolveDefaultAudioAdapters()
+    const declared = container
+      .resolve(AudioAdapterMetadataStore)
+      .list()
+      .filter(({ provider }) => provider !== 'openai')
+      .filter(
+        ({ provider }) => provider !== 'elevenlabs' || uses('elevenlabs', 'ELEVENLABS_API_KEY'),
+      )
+      .map((metadata) => metadata.constructor)
+    return [...openai, ...declared]
+  }
+
   private async resolveDefaultAudioAdapters(): Promise<IConstructor<any>[]> {
-    const apiKey = process.env.OPENAI_API_KEY
-    if (!apiKey || apiKey.trim() === '') return []
+    if (!usesOpenai()) return []
     try {
       const [transcriberMod, synthMod] = await Promise.all([
         import('../../addon/chat-bot/openia/OpenaiAudioTranscriber'),
@@ -868,8 +966,7 @@ export class ProjectRunner {
   }
 
   private async resolveDefaultVoiceEngines(): Promise<IConstructor<IRealtimeVoiceEngine>[]> {
-    const apiKey = process.env.OPENAI_API_KEY
-    if (!apiKey || apiKey.trim() === '') return []
+    if (!usesOpenai()) return []
     try {
       const { OpenaiRealtimeVoiceEngine } =
         await import('../../addon/voice-call/openai/OpenaiRealtimeVoiceEngine')
@@ -883,6 +980,19 @@ export class ProjectRunner {
 
 export function run(config?: IProjectRunnerConfig): Promise<void> {
   return new ProjectRunner(config).run()
+}
+
+/** With the app's key, or with the ones that users bring. */
+function usesOpenai(): boolean {
+  return uses('openai', 'OPENAI_API_KEY')
+}
+
+/** With a key of the app, or with those that its users bring. */
+function uses(provider: string, keyName: string): boolean {
+  return (
+    Boolean(process.env[keyName]?.trim()) ||
+    container.resolve(ProviderKeyKindStore).offers(provider)
+  )
 }
 
 function isPostgresUrl(cs: string): boolean {

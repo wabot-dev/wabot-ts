@@ -15,6 +15,7 @@ export function socket(config: ISocketChannelConfig) {
       functionName: propertyKey.toString(),
       controllerConstructor: target.constructor as IConstructor<any>,
       channelConfig: new SocketChannelConfig(resolved),
+      channelId: resolved.channelId,
     })
   }
 }

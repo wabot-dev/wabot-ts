@@ -60,22 +60,47 @@ By default `describe()` + `models()` run once per message (memoized across a mes
 @mindset({ tools: [...], cache: { revalidate: 300 } }) // recompute after 300s
 ```
 
+If one class builds **several personas** from stored records (an assistant each user configures), add `cacheKey()`: each key is cached apart. It runs on every message, so return an id you already have. Without it, the first persona loaded answers for all; with `userKeys`, `optionalTools` or `optionalAgents` it is required.
+
+```typescript
+@mindset({ tools: [...], cache: { revalidate: 300 } })
+export class AssistantMindset implements IMindset {
+  constructor(private assistant: Assistant) {} // your record, registered per chat
+
+  cacheKey = () => this.assistant.id
+  describe = async () => this.assistant.toDescription()
+  models = async () => ({ ... })
+}
+```
+
+When a record changes, call `mindsets.invalidate(AssistantMindset, assistant.id)`. The cache belongs to each process: with several instances also set `revalidate`, which is what refreshes the others.
+
 Invalidate on demand with the injectable **`MindsetCache`**: `mindsets.invalidate(PixelMindset)` / `mindsets.invalidateAll()`. Do **not** cache a mindset whose `describe()` reads per-chat state (`ChatOperator`) — the cache is per class, so it would leak across chats.
 
 ## Models
 
-`IMindsetModels` keys are model kinds. Each is an ordered array of `{ provider?, model }` candidates; the runtime tries them top-to-bottom on retryable failures.
+`IMindsetModels` keys are model kinds. Each is an ordered array of `{ provider?, model, keyId? }` candidates; the runtime tries them top-to-bottom: the next one when the provider is down or busy, does not have that model (404) or does not give it to your key (403). An invalid request or key does not try the others of the same provider. `keyId` uses the key of a user instead of the app's, and so its provider (see `wabot-user-keys`).
 
 ```typescript
 type IMindsetModelKind =
-  'llm' | 'visionLlm' | 'audioLlm' | 'speechToText' | 'textToSpeech' | 'imageGen' | 'embedding'
+  | 'llm'
+  | 'visionLlm'
+  | 'audioLlm'
+  | 'realtime' // speech to speech, for calls
+  | 'speechToText'
+  | 'textToSpeech'
+  | 'imageGen'
+  | 'embedding'
 ```
 
 Fallback rules:
 
 - `visionLlm` falls back to `llm` if the chat has no images / no vision model is configured.
 - `audioLlm` falls back to `llm`.
+- `realtime` answers the calls of a `@voiceBot` and is required for them: it never falls back to `llm`. See `wabot-voice`.
 - Everything else fails fast if you request a kind you didn't configure.
+
+`realtime` and `textToSpeech` also take `voice`, the voice that is heard: one of OpenAI, of ElevenLabs or an open source one. See `wabot-voice`.
 
 `provider` is matched against registered chat adapters (`openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `wabot`). If you omit it, the registry's default provider is used.
 
@@ -84,6 +109,10 @@ Fallback rules:
 A tool class is decorated with `@tools()`. Every method decorated with `@description(...)` becomes an LLM tool. Each tool function takes zero or one parameter; if it takes one, it must be a class with validators on every property (see `wabot-validation`). List the classes under `@mindset({ tools: [...] })`.
 
 > **Config key:** use `tools` on `@mindset`. The old key **`modules` is deprecated** (still works — both are merged if set together). The decorator `@mindsetModule` is likewise a deprecated alias of `@tools`. The same `@tools` class can be reused by a dev-facing agent (`wabot-agents`).
+
+> **Tools that each user turns on:** list them in `optionalTools` (agents in `optionalAgents`) and return the names that are on from `enabledTools()`. See `wabot-user-assistants`.
+>
+> **A behavior that users change, and that must pass tests before it answers calls:** `behavior`, in `wabot-managed-voice-agents`.
 
 > **Tool names must be unique** across a mindset's tools (and its `agents`). Two exposed functions with the same name — whether from two tool classes or an agent tool colliding with a `@tools` method — throw at first use (`DUPLICATE_TOOL_NAME`). Rename the method, or exclude one side (`allow`/`deny` on an agent binding, or a distinct agent `name`).
 
@@ -136,7 +165,7 @@ Return types:
 `@toolOptions({ ... })` next to `@description` adds optional facts about one tool function:
 
 - `returns: Model` (or `[Model]`) — a validated class describing the return value. The value is checked against it and only the model's declared fields are sent; one that does not match becomes an error the LLM reads (`INVALID_TOOL_OUTPUT`) instead of bad data. MCP clients also get it as `outputSchema` / `structuredContent`. Return a DTO built with `mapper.map(entity, Model)` rather than the entity itself.
-- `title`, `readOnly`, `destructive`, `idempotent`, `openWorld`, `icons` — shown by MCP clients only (see `wabot-mcp`); a mindset ignores them.
+- `title`, `readOnly`, `destructive`, `idempotent`, `openWorld`, `icons` — for people: MCP clients show them (see `wabot-mcp`), and `ToolCatalog` gives all but `icons` for the app's own forms (`wabot-user-assistants`). The model of a mindset does not see them.
 
 `@tools({ language })` only affects how the language is announced to the LLM next to the tool. The config also accepts `exposeToMindsets?` (default `true`; set `false` for agent-only tools — see `wabot-agents`). There is no `name` or `description` on this config — the framework does **not** accept those.
 
@@ -154,7 +183,7 @@ A mindset can also call **agents** (`wabot-agents`) autonomously. List them unde
 })
 ```
 
-- A binding is the bare agent class or `{ agent, allow?, deny?, name?, description?, budget? }`.
+- A binding is the bare agent class or `{ agent, allow?, deny?, name?, description?, title?, budget? }`.
 - **`allow` / `deny`** gate which of the agent's own tools are reachable in this delegation (by tool class or function name) — the control point for "what can this agent do when my mindset calls it". `forMindset` exposure rules are always enforced (an `exposeToMindsets: false` tool stays hidden unless allow-listed).
 - **`name`** overrides the tool name (default `ask_<slug>`; must not collide with a `@tools` method name — that throws). **`description`** overrides `@agent({ description })` (one is required, or startup throws).
 - **`budget`** overrides the conservative default cap (`maxTokens: 4000, maxSteps: 8`). The agent gets **only** the task text — no chat history is forwarded.

@@ -1,6 +1,6 @@
 ---
 name: wabot-validation
-description: Use when defining request DTOs, mindset module argument classes, or any class that must be validated and transformed by Wabot — including REST/socket inputs and tool function parameters. Covers the validator decorators (@isString, @isNumber, @isBoolean, @isDate, @isIn, @isEmail, @isUrl, @matches, @isNotEmpty, @isPresent, @isRecord, @isOptional, @isModel, @isArray, @isOneOf for discriminated unions, @min, @max), lists of models, field defaults (optional fields), args classes that extend others, @description, validateAndTransform, and Mapper.
+description: Use when defining request DTOs, mindset module argument classes, or any class that must be validated and transformed by Wabot — including REST/socket inputs and tool function parameters. Covers the validator decorators (@isString, @isNumber, @isBoolean, @isDate, @isIn, @isEmail, @isUrl, @matches, @isSecret, @isNotEmpty, @isPresent, @isRecord, @isOptional, @isModel, @isArray, @isOneOf for discriminated unions, @min and @max for numbers, @maxLength for texts), lists of models, field defaults (optional fields), args classes that extend others, @description, validateAndTransform, and Mapper.
 ---
 
 # Validation, description, mapping
@@ -16,25 +16,27 @@ Wabot validates request shapes through decorator-driven metadata. The same metad
 
 All decorators are exported from `@wabot-dev/framework`. Apply them to public class fields.
 
-| Decorator                              | Effect                                                                                                               |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `@isString()`                          | Value must be `string`                                                                                               |
-| `@isNumber()`                          | Value must be `number`                                                                                               |
-| `@isBoolean()`                         | Value must be `boolean`                                                                                              |
-| `@isDate()`                            | An instant: a `Date`, an ISO 8601 string or epoch ms; the field gets a `Date` (see below)                            |
-| `@isIn([...values])`                   | Value must be one of the listed literals; when they share one type, that is the field's type too                     |
-| `@isEmail()`                           | An email address; a string type by itself (`format: email`)                                                          |
-| `@isUrl({ protocols? })`               | An absolute URL, `https`/`http` unless `protocols` says otherwise; a string type by itself (`format: uri`)           |
-| `@matches(regex, message?)`            | A string matching `regex`; `message` is what the sender reads when it does not (`pattern` in JSON Schema)            |
-| `@isNotEmpty()`                        | String must be non-empty after trim                                                                                  |
-| `@isPresent()`                         | Field must be present (not `undefined`)                                                                              |
-| `@isRecord(keyType, valueType)`        | Plain object with typed keys/values; `keyType: 'number' \| 'string'`, `valueType: 'number' \| 'string' \| 'boolean'` |
-| `@isOptional()`                        | Skip remaining validators when the value is null/undefined                                                           |
-| `@isModel(OtherClass)`                 | Nested model validated against `OtherClass`                                                                          |
-| `@isArray({ minLength?, maxLength? })` | Field must be an array; the validators below it apply to each item                                                   |
-| `@isOneOf(key, { kind: Class, … })`    | One of several shapes, told apart by `key` (see below)                                                               |
-| `@min(n)`                              | Numeric / length minimum                                                                                             |
-| `@max(n)`                              | Numeric / length maximum                                                                                             |
+| Decorator                              | Effect                                                                                                                                                   |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@isString()`                          | Value must be `string`                                                                                                                                   |
+| `@isNumber()`                          | Value must be `number`                                                                                                                                   |
+| `@isBoolean()`                         | Value must be `boolean`                                                                                                                                  |
+| `@isDate()`                            | An instant: a `Date`, an ISO 8601 string or epoch ms; the field gets a `Date` (see below)                                                                |
+| `@isIn([...values])`                   | Value must be one of the listed literals; when they share one type, that is the field's type too                                                         |
+| `@isEmail()`                           | An email address; a string type by itself (`format: email`)                                                                                              |
+| `@isUrl({ protocols? })`               | An absolute URL, `https`/`http` unless `protocols` says otherwise; a string type by itself (`format: uri`)                                               |
+| `@isSecret()`                          | A password, a key, a token: comes as text, the field gets a `Secret` that nothing prints (`format: password`). Read it with `.reveal()`; see `wabot-ops` |
+| `@matches(regex, message?)`            | A string matching `regex`; `message` is what the sender reads when it does not (`pattern` in JSON Schema)                                                |
+| `@isNotEmpty()`                        | String must be non-empty after trim                                                                                                                      |
+| `@isPresent()`                         | Field must be present (not `undefined`)                                                                                                                  |
+| `@isRecord(keyType, valueType)`        | Plain object with typed keys/values; `keyType: 'number' \| 'string'`, `valueType: 'number' \| 'string' \| 'boolean'`                                     |
+| `@isOptional()`                        | Skip remaining validators when the value is null/undefined                                                                                               |
+| `@isModel(OtherClass)`                 | Nested model validated against `OtherClass`                                                                                                              |
+| `@isArray({ minLength?, maxLength? })` | Field must be an array; the validators below it apply to each item                                                                                       |
+| `@isOneOf(key, { kind: Class, … })`    | One of several shapes, told apart by `key` (see below)                                                                                                   |
+| `@min(n)`                              | Number of at least `n`                                                                                                                                   |
+| `@max(n)`                              | Number of at most `n`. It does not limit the length of a text: that is `@maxLength`                                                                      |
+| `@maxLength(n)`                        | A text of up to `n` characters; a string type by itself (`maxLength` in JSON Schema)                                                                     |
 
 Validators chain top-to-bottom. Put `@isOptional()` **above** the type validator if the field is optional.
 

@@ -1,108 +1,115 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
 import { IncomingMessage } from 'node:http'
+import { CustomError } from '@/core/error'
 import { Logger } from '@/core/logger'
+import { handleAfterAnswering } from '@/feature/chat-controller/chatTurns'
 import { onPost } from '@/feature/rest-controller/metadata'
-import type { IKapsoEvent, IKapsoMessageReceivedEvent } from './IKapsoEvent'
+import { readRawBody } from '../../webhook/readRawBody'
+import type { IKapsoMessageReceivedEvent, IKapsoUnknownEvent } from './IKapsoEvent'
 import { IKapsoChatMessage } from './IKapsoChatMessage'
+import { isSignedByKapso, kapsoMessagesOf, readKapsoMessage } from './kapsoWebhook'
 
 export type IKapsoChannelMessageListener = (
   message: IKapsoChatMessage,
   from: string,
+  /** The same for every delivery of the message. */
+  idempotencyKey: string,
 ) => Promise<void>
 
+/** A channel connected to the webhook path. */
+export interface IKapsoWebhookReceiver {
+  webhookSecret?: string
+  /** The number whose messages it takes; any number when missing. */
+  phoneNumberId?: string
+  listener: IKapsoChannelMessageListener
+}
+
+/**
+ * One webhook path, shared by every channel connected to it. An event goes to
+ * the channel of the number it was sent to, and only if it carries that
+ * channel's signature.
+ */
 export class KapsoWebhookController {
   private logger = new Logger('wabot:kapso-webhook')
 
-  constructor(
-    private webhookSecret: string | undefined,
-    private listener: IKapsoChannelMessageListener,
-  ) {}
+  constructor(private receivers: ReadonlySet<IKapsoWebhookReceiver>) {}
 
   @onPost({ disableJsonParser: true, disableUrlEncodedParser: true })
   async handleWebhook(req: IncomingMessage) {
-    const rawBody = await this.getRawBody(req)
+    const rawBody = await readRawBody(req)
 
-    if (!this.verifySignature(req, rawBody)) {
+    if (this.receivers.size === 0) {
+      // Disconnected, or shutting down: not a 2xx, so Kapso delivers it again.
+      throw new CustomError({ httpCode: 503, message: 'No channel is connected to this webhook' })
+    }
+
+    const signature = this.header(req, 'x-webhook-signature')
+    const receivers = [...this.receivers].filter(
+      ({ webhookSecret }) => !webhookSecret || isSignedByKapso(rawBody, signature, webhookSecret),
+    )
+    if (receivers.length === 0) {
       this.logger.warn('rejected webhook with invalid signature')
       throw new Error('Invalid webhook signature')
     }
 
-    let event: IKapsoEvent
+    let event: IKapsoUnknownEvent
     try {
-      event = JSON.parse(rawBody) as IKapsoEvent
+      event = JSON.parse(rawBody) as IKapsoUnknownEvent
     } catch (err) {
       this.logger.error('Failed to parse webhook payload', err)
       throw new Error('Invalid webhook payload')
     }
 
-    this.logger.trace(`received event ${event.event}`)
+    const received = kapsoMessagesOf(event, this.header(req, 'x-webhook-event'))
+    if (!received) return
+    const deliveries = received.map((item) => ({ item, to: this.receiverOf(item, receivers) }))
 
-    switch (event.event) {
-      case 'whatsapp.message.received':
-        await this.handleMessageReceived(event as IKapsoMessageReceivedEvent)
-        break
-      default:
-        this.logger.trace(`unhandled event type ${event.event}`)
-    }
-  }
-
-  private async handleMessageReceived(event: IKapsoMessageReceivedEvent): Promise<void> {
-    const message = event.message
-    if (message.type !== 'text' || !message.text) {
-      this.logger.warn(`message type '${message.type}' is not supported yet`)
-      return
-    }
-
-    const rawNumber = message.from ?? event.conversation?.phone_number ?? ''
-    if (!rawNumber) {
-      this.logger.warn('received message without a sender number')
-      return
-    }
-    const from = rawNumber.startsWith('+') ? rawNumber : `+${rawNumber}`
-    const senderName = event.conversation?.kapso?.contact_name ?? message.username ?? from
-
-    this.logger.trace(`new message from '${from}'`)
-
-    await this.listener(
-      {
-        text: message.text.body,
-        senderName,
-        senderId: from,
-        metadata: {
-          whatsAppNumber: from,
-        },
-      },
-      from,
-    )
-  }
-
-  private verifySignature(req: IncomingMessage, rawBody: string): boolean {
-    if (!this.webhookSecret) {
-      return true
-    }
-    const headerValue = req.headers['x-webhook-signature']
-    const provided = Array.isArray(headerValue) ? headerValue[0] : headerValue
-    if (!provided) {
-      return false
-    }
-    const expected = createHmac('sha256', this.webhookSecret).update(rawBody).digest('hex')
-    const providedHex = provided.startsWith('sha256=') ? provided.slice('sha256='.length) : provided
-    const expectedBuf = Buffer.from(expected, 'hex')
-    const providedBuf = Buffer.from(providedHex, 'hex')
-    if (expectedBuf.length !== providedBuf.length) {
-      return false
-    }
-    return timingSafeEqual(expectedBuf, providedBuf)
-  }
-
-  private getRawBody(req: IncomingMessage): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      let data = ''
-      req.on('data', (chunk) => {
-        data += chunk
-      })
-      req.on('end', () => resolve(data))
-      req.on('error', (err) => reject(err))
+    // Answer before the bot does: Kapso delivers again what takes over 10 s.
+    handleAfterAnswering(() => this.handleInOrder(deliveries)).catch((err) => {
+      this.logger.error('Failed to handle Kapso webhook payload', err)
     })
+  }
+
+  private async handleInOrder(
+    deliveries: { item: IKapsoMessageReceivedEvent; to: IKapsoWebhookReceiver }[],
+  ): Promise<void> {
+    for (const { item, to } of deliveries) {
+      await this.handleMessageReceived(item, to.listener)
+    }
+  }
+
+  private receiverOf(
+    event: IKapsoMessageReceivedEvent,
+    receivers: IKapsoWebhookReceiver[],
+  ): IKapsoWebhookReceiver {
+    const phoneNumberId = event.phone_number_id ?? event.conversation?.phone_number_id
+    const receiver =
+      receivers.find((item) => item.phoneNumberId === phoneNumberId) ??
+      receivers.find((item) => !item.phoneNumberId)
+    if (!receiver) {
+      this.logger.warn(`no channel is connected for the phone number id '${phoneNumberId}'`)
+      throw new CustomError({
+        httpCode: 404,
+        message: 'No channel is connected for this phone number',
+      })
+    }
+    return receiver
+  }
+
+  private async handleMessageReceived(
+    event: IKapsoMessageReceivedEvent,
+    listener: IKapsoChannelMessageListener,
+  ): Promise<void> {
+    const read = readKapsoMessage(event)
+    if (!read) return
+
+    this.logger.trace(`new message from '${read.from}'`)
+    // Not the X-Idempotency-Key header: it names a delivery, and a buffered one
+    // brings several messages, which Kapso may deliver again one by one.
+    await listener(read.message, read.from, event.message.id)
+  }
+
+  private header(req: IncomingMessage, name: string): string | undefined {
+    const value = req.headers[name]
+    return Array.isArray(value) ? value[0] : value
   }
 }

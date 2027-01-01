@@ -9,12 +9,13 @@ import {
   ILanguageModelUsage,
   extractChatMessageText,
   isChatMessageEmpty,
-  isRetryableError,
+  isWorthAnotherModel,
 } from '@/feature/chat-bot'
 import { Logger } from '@/core/logger'
-import { OpenAI } from 'openai'
+import { type OpenAI } from 'openai'
 import { IMindsetTool } from '@/feature/mindset'
 import { singleton } from '@/core/injection'
+import { OpenaiClients } from './OpenaiClients'
 
 const OPENAI_SUPPORTED_IMAGE_MIME_TYPES = [
   'image/png',
@@ -28,7 +29,8 @@ const OPENAI_SUPPORTED_DOCUMENT_MIME_TYPES = ['application/pdf'] as const
 @chatAdapter({ provider: 'openai' })
 @singleton()
 export class OpenaiChatAdapter implements IChatAdapter {
-  private openai = new OpenAI()
+  readonly acceptsApiKey = true
+  private clients = new OpenaiClients()
   private logger = new Logger('wabot:openai-chat-adapter')
 
   async nextItems(req: IChatAdapterNextItemsReq): Promise<IChatAdapterNextItemsRes> {
@@ -38,19 +40,20 @@ export class OpenaiChatAdapter implements IChatAdapter {
 
     const tools = req.tools.map((x) => this.mapTool(x))
 
+    const openai = this.clients.get(req.apiKey)
     let lastError: unknown
     for (const ref of req.models) {
       try {
-        const response = await this.openai.responses.create({
+        const response = await openai.responses.create({
           model: ref.model,
           input: openIaInput,
           tools,
         })
         return this.mapResponse(response, ref.model)
       } catch (err) {
-        if (!isRetryableError(err)) throw err
+        if (!isWorthAnotherModel(err)) throw err
         this.logger.warn(
-          `OpenAI model '${ref.model}' failed with retryable error, trying next`,
+          `OpenAI model '${ref.model}' failed, trying next`,
           err instanceof Error ? { message: err.message } : { err },
         )
         lastError = err

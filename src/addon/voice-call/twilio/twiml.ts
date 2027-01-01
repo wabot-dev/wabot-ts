@@ -27,3 +27,16 @@ export function connectStreamTwiml(options: IConnectStreamTwimlOptions): string 
     `<Response><Connect><Stream url="${escapeXml(options.streamUrl)}">${params}</Stream></Connect></Response>`
   )
 }
+
+/** TwiML that says a text to the caller and hangs up. `language` is like `es-MX`. */
+export function sayTwiml({ text, language }: { text: string; language: string }): string {
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?>` +
+    `<Response><Say language="${escapeXml(language)}">${escapeXml(text)}</Say></Response>`
+  )
+}
+
+/** TwiML that does not pick up, which Twilio does not charge: the caller hears a busy tone. */
+export function rejectTwiml(): string {
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="busy"/></Response>`
+}

@@ -68,6 +68,18 @@ describe('Secrets', () => {
     )
   })
 
+  test('the tag must come whole: a short one is easier to guess', () => {
+    const parts = secrets.seal('x').split('.')
+    for (const bytes of [4, 8, 12, 15]) {
+      const tag = Buffer.from(parts[3], 'base64url').subarray(0, bytes).toString('base64url')
+      assert.throws(
+        () => secrets.open([...parts.slice(0, 3), tag, parts[4]].join('.')),
+        /does not open/,
+      )
+    }
+    assert.equal(secrets.open(parts.join('.')).reveal(), 'x')
+  })
+
   test('rotation: the old key keeps opening, and reseal moves values to the new one', () => {
     const before = secrets.seal('rotate me')
     const rotated = secretsWith({ WABOT_SECRETS_KEY: newKey(), WABOT_SECRETS_KEYS: key })

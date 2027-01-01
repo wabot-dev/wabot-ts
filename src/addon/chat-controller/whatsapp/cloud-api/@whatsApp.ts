@@ -18,7 +18,11 @@ export function whatsApp(config: string | IWhatsappChannelConfig) {
         resolved.number,
         resolved.accessToken,
         resolved.businessNumberId,
+        resolved.verifyToken,
+        resolved.appSecret,
+        resolved.webhookPath,
       ),
+      channelId: resolved.channelId,
     })
   }
 }

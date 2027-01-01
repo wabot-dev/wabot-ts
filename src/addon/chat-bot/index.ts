@@ -4,4 +4,5 @@
 // package.json and src/entryPoints.unit.test.ts.
 export * from './pg'
 export * from './in-memory'
+export * from './speech'
 export * from './wabot'

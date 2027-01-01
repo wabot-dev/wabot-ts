@@ -42,7 +42,7 @@ export class HubSpotChannel implements IChatChannel {
 
   listen(callback: (message: IHubSpotChannelMessage) => Promise<void>): void {
     this.receiver.listenMessage(async (payload) => {
-      await callback(this.toChannelMessage(payload, callback))
+      await callback(this.toChannelMessage(payload))
     })
   }
 
@@ -54,23 +54,25 @@ export class HubSpotChannel implements IChatChannel {
     this.receiver.disconnect()
   }
 
-  private toChannelMessage(
-    payload: IHubSpotMessagePayload,
-    callback: (message: IHubSpotChannelMessage) => Promise<void>,
-  ): IHubSpotChannelMessage {
+  private toChannelMessage(payload: IHubSpotMessagePayload): IHubSpotChannelMessage {
     const chatConnection: IChatConnection = {
       id: payload.threadId,
       chatType: 'PRIVATE',
       channelName: HubSpotChannel.channelName,
     }
+    const images = payload.files.filter((file) => file.mimeType.startsWith('image/'))
+    const documents = payload.files.filter((file) => !images.includes(file))
     return {
       channel: hubspotChannelName,
       chatConnection,
+      // Two apps installed in one account are told about the same messages.
+      idempotencyKey: `hubspot:${payload.metadata.appId}:${payload.messageId}`,
       message: {
         senderId: payload.senderId,
         senderName: payload.senderName,
         text: payload.text,
-        images: payload.files.length > 0 ? (payload.files as any) : undefined,
+        images: images.length > 0 ? images : undefined,
+        documents: documents.length > 0 ? documents : undefined,
         metadata: payload.metadata,
       },
       reply: async (replyMessage: IChatMessage) => {
@@ -83,8 +85,6 @@ export class HubSpotChannel implements IChatChannel {
           channelId: payload.channelId,
           channelAccountId: payload.channelAccountId,
         })
-        // Mark callback so the reference is captured (avoids linter complaints if unused).
-        void callback
       },
     }
   }

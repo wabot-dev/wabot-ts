@@ -16,6 +16,7 @@ export function kapso(config?: IKapsoChannelConfig) {
       functionName: propertyKey.toString(),
       controllerConstructor: target.constructor as IConstructor<any>,
       channelConfig: new KapsoChannelConfig(resolvedConfig),
+      channelId: resolvedConfig.channelId,
     })
   }
 }

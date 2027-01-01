@@ -5,7 +5,6 @@ export interface IHubSpotMessagePayload {
   messageId: string
   senderId: string
   senderName?: string
-  channel?: string
   channelId?: string
   channelAccountId?: string
   text?: string

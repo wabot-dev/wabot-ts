@@ -57,7 +57,7 @@ Key harness surface:
 - `harness.adapter` (a `MockChatAdapter` by default): `.reply(text)`, `.callTool(name, args)`, `.enqueue(items | (req) => items)`, all chainable. Each queued response feeds **one** LLM call — after a `callTool()` turn the ChatBot calls the adapter again, so queue a follow-up `reply()` (or construct with `new MockChatAdapter({ fallbackReply: 'ok' })`). An empty queue without fallback throws.
 - `harness.adapter.lastRequest` / `.requests` — assert on what the bot sent to the model (`models`, `tools`, `systemPrompt`, `prevItems`).
 - `await harness.callTool(name, args)` — run a single mindset tool directly (real validation), returns the string the LLM would receive. Invalid args return `INVALID_ARGUMENTS ...` instead of throwing — assert with `assert.match(result, /INVALID_ARGUMENTS/)`.
-- `await harness.systemPrompt()` / `harness.tools()` — snapshot the real prompt and tool definitions the model sees.
+- `await harness.systemPrompt()` / `await harness.offeredTools()` — snapshot the real prompt and tool definitions the model sees. `harness.tools()` lists all of them, with the optional ones that are off (`wabot-user-assistants`).
 
 ## Chat controller tests — `ChatControllerHarness`
 
@@ -76,6 +76,81 @@ const turn = await harness.invoke('onCmdMessage', 'remember what I like?')
 ```
 
 `invoke()` returns the same `{ replies, toolCalls, items }` turn shape; `await harness.history()` is async here.
+
+## Channels that users connect — `ConnectedChannelsHarness`
+
+Tests a `@connectable` (see `wabot-connected-channels`): connecting, validation, status and the bot's turns are the real ones, and no request reaches a provider.
+
+```typescript
+import { createConnectedChannelsHarness } from '@wabot-dev/framework/testing'
+
+const harness = createConnectedChannelsHarness({ controller: SupportController })
+const channel = await harness.channels.connect({
+  to: 'support',
+  kind: 'telegram',
+  name: 'Sales',
+  config: { botToken: 'any' }, // each credential is another bot; the same one twice is a 409
+  metadata: { teamId: 't1' },
+})
+harness.adapter.reply('Hi!')
+const turn = await harness.receive(channel, 'hello', { from: 'ann' }) // { replies, toolCalls, items }
+harness.sent // everything sent, also with harness.channels.send(...)
+harness.repository // ConnectedChannelRepository
+harness.refuse('Revoked') // the provider refuses the next request
+```
+
+With a `@voiceController`, `call` runs its method and says what the model would be opened with. No model runs:
+
+```typescript
+harness.offer([{ value: '+15550000001' }, { value: '+15550000002', inUse: 'https://old.example' }])
+await harness.channels.choices('phone', 'twilio', { accountSid, authToken: 'any' }) // those two
+const call = await harness.call(channel, { from: '+573001112233' })
+call.session // { model, keyId, instructions, tools, voice }
+call.voice // { provider, model, voice, keyId }, if another provider says its answers
+call.greeting
+call.record // { keepDays, metadata }, if it would be recorded
+```
+
+`accountSid` must look like one: `AC` and 32 hexadecimal characters.
+
+To test the app's own code that connects channels, give it the harness's service: `register: [[ConnectedChannels, harness.channels]]`.
+
+## Behaviors that users change — `BehaviorTestHarness`
+
+For a `@mindset({ behavior })` (see `wabot-managed-voice-agents`). With the real models it runs the mandatory cases, as they run in the app. Do it in your CI: the app does not notice that you changed the fixed text of `describe()`.
+
+```typescript
+import { OpenaiRealtimeVoiceEngine } from '@wabot-dev/framework'
+import { OpenaiChatAdapter } from '@wabot-dev/framework/openai' // npm install -D openai
+import { createBehaviorTestHarness } from '@wabot-dev/framework/testing'
+
+const harness = createBehaviorTestHarness({
+  mindset: ReceptionMindset,
+  engine: new OpenaiRealtimeVoiceEngine(), // answers, by text
+  adapter: new OpenaiChatAdapter(), // plays the caller, and judges
+})
+await harness.assertPasses({
+  values: { name: 'Lola', tone: 'friendly', knowledge: 'Open from 8 to 17.' },
+  tools: ['createAppointment'],
+}) // throws with the conversations that went wrong
+```
+
+Without `engine` and `adapter` no model runs and every case passes: it is for testing the code of your page.
+
+```typescript
+const harness = createBehaviorTestHarness({ mindset: ReceptionMindset })
+harness.behaviors // the real service: register: [[Behaviors, harness.behaviors]]
+const { id } = await harness.publish({ values }) // tested and published, for a channel
+harness.fail('Gives no diagnosis', 'It said that it was the flu') // from now on
+```
+
+With it, `createConnectedChannelsHarness` answers as in the app: `connect({ ..., behaviorId: id })`, and `call.session.instructions` has what that version says.
+
+A unit test of the mindset alone gets its values by hand: `new ReceptionMindset(CurrentBehavior.of({ values, metadata }))`.
+
+## Keys that users bring — `ProviderKeysHarness`
+
+`createProviderKeysHarness()` gives the real `ProviderKeys` service (`harness.keys`) without the providers: every key is accepted, and `harness.refuse('Revoked')` refuses the next one. See `wabot-user-keys`.
 
 ## Agent tests — `AgentHarness`
 

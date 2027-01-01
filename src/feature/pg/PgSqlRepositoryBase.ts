@@ -230,12 +230,12 @@ export class PgSqlRepositoryBase<P extends Entity<IEntityData>>
   }
 
   async runQuery(ast: IQueryAst, args: unknown[]): Promise<P[]> {
-    const built = buildQuerySql(ast, this.table, this.selectColumns, this.promotedColumns)
+    const built = buildQuerySql(ast, this.table, this.selectColumns, this.promotedColumns, args)
     return this.query(built.sql, built.buildParams(args))
   }
 
   async runCount(ast: IQueryAst, args: unknown[]): Promise<number> {
-    const built = buildQuerySql(ast, this.table, this.selectColumns, this.promotedColumns)
+    const built = buildQuerySql(ast, this.table, this.selectColumns, this.promotedColumns, args)
     return withPgClient(this.pool, async (client) => {
       const result = await client.query(built.sql, built.buildParams(args))
       return result.rows[0]?.count ?? 0
@@ -243,7 +243,7 @@ export class PgSqlRepositoryBase<P extends Entity<IEntityData>>
   }
 
   async runExists(ast: IQueryAst, args: unknown[]): Promise<boolean> {
-    const built = buildQuerySql(ast, this.table, this.selectColumns, this.promotedColumns)
+    const built = buildQuerySql(ast, this.table, this.selectColumns, this.promotedColumns, args)
     return withPgClient(this.pool, async (client) => {
       const result = await client.query(built.sql, built.buildParams(args))
       return Boolean(result.rows[0]?.exists)
@@ -251,7 +251,7 @@ export class PgSqlRepositoryBase<P extends Entity<IEntityData>>
   }
 
   async runDelete(ast: IQueryAst, args: unknown[]): Promise<void> {
-    const built = buildQuerySql(ast, this.table, this.selectColumns, this.promotedColumns)
+    const built = buildQuerySql(ast, this.table, this.selectColumns, this.promotedColumns, args)
     await this.exec(built.sql, built.buildParams(args))
   }
 
@@ -265,6 +265,7 @@ export class PgSqlRepositoryBase<P extends Entity<IEntityData>>
       cursorCreatedAt: cursor ? new Date(cursor.createdAt) : undefined,
       cursorId: cursor?.id,
       limit: options.limit,
+      args,
     })
     const rows = await this.query(built.sql, built.buildParams(args))
     return buildPage(rows, Math.max(1, Math.floor(options.limit)))

@@ -35,7 +35,7 @@ class VoiceTestBot implements IMindset {
     }
   }
   async models(): Promise<IMindsetModels> {
-    return { llm: [{ provider: 'openai', model: 'gpt-4.1' }] }
+    return { realtime: [{ provider: 'openai', model: 'gpt-realtime-2.1' }] }
   }
 }
 

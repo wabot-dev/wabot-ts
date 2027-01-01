@@ -14,6 +14,7 @@ export function telegram(config: ITelegramChannelConfig) {
       functionName: propertyKey.toString(),
       controllerConstructor: target.constructor as IConstructor<any>,
       channelConfig: new TelegramChannelConfig(resolved.botToken),
+      channelId: resolved.channelId,
     })
   }
 }

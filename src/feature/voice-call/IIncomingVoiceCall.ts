@@ -9,8 +9,9 @@ export interface IVoiceCall {
   greeting?: string
   /**
    * Voice the bot should speak with — from the outbound `initiate` intent, else
-   * the channel's `@twilioVoice({ voice })` default. `answer({ voice })` overrides
-   * it; when nothing is set the realtime engine falls back to its own default.
+   * the channel's `@twilioVoice({ voice })` default. The one in `models().realtime`
+   * of the mindset, or in `answer({ voice })`, wins; when nothing is set the
+   * provider chooses.
    */
   voice?: string
 }
