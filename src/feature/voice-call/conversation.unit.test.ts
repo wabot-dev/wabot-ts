@@ -40,7 +40,11 @@ async function call(
     appendAudio: () => {},
     submitToolResult: () => void done.push('result'),
     createResponse: (instructions?: string, options?: { tools?: false }) => {
-      if (options?.tools !== false) return void done.push('answer')
+      if (options?.tools !== false) {
+        if (instructions)
+          assert.match(instructions, /^You are Lola\.\n\n# You already said goodbye/)
+        return void done.push(instructions ? 'answer to its goodbye' : 'answer')
+      }
       assert.match(instructions!, /^You are Lola\.\n\n# The call ends after this/)
       done.push(/Nobody has said/.test(instructions!) ? 'goodbye to nobody' : 'last words')
     },
@@ -307,7 +311,7 @@ test.describe('the end of the call', () => {
     phone.line(NOTHING, 500)
     phone.did()
     callerSays(phone, 600)
-    assert.deepEqual(phone.did(), ['lower', 'raise', 'answer'])
+    assert.deepEqual(phone.did(), ['lower', 'raise', 'answer to its goodbye'])
     await uses(phone, 'end_call')
     assert.deepEqual(phone.did(), ['result'])
     phone.line(NOTHING, 4000)
@@ -321,7 +325,7 @@ test.describe('the end of the call', () => {
     says(phone)
     phone.did()
     callerSays(phone, 700)
-    assert.deepEqual(phone.did(), ['answer'])
+    assert.deepEqual(phone.did(), ['answer to its goodbye'])
     says(phone, 2000)
     phone.line(NOTHING, 5000)
     assert.deepEqual(phone.did(), [])

@@ -32,6 +32,18 @@ export function lastWords(instructions: string, isSomebodyThere = true): string 
 ${why} as people do on the phone: in one short sentence, in the language of the call, without repeating what you already said. Ask nothing, and do not say that you are going to say goodbye or to end the call.`
 }
 
+/**
+ * The same, to answer what the caller says after them. Without it, a "bye" said
+ * far from the phone is something not understood, and the bot asks about it.
+ */
+export function afterLastWords(instructions: string): string {
+  return `${instructions}
+
+# You already said goodbye
+
+The caller said something after it. If they said goodbye or thanked you too, or it is not clear what they said, call end_call now, without a word. Only if they clearly ask for something else, answer it.`
+}
+
 /** Name of the built-in tool the model calls to go on listening, without saying anything. */
 export const WAIT_TOOL_NAME = 'wait_for_user'
 

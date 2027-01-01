@@ -5,6 +5,7 @@ import { IToolSchema } from '@/feature/tool'
 import { audioMs, CallerVoice, PAUSE_MS } from './CallerVoice'
 import { CallVoices } from './CallVoices'
 import {
+  afterLastWords,
   END_CALL_TOOL,
   END_CALL_TOOL_NAME,
   ENDING,
@@ -198,8 +199,10 @@ export class RealtimeVoiceSession {
       const isAnswered = !wasOnlyAClick && !wasNotForTheBot
       this.logger.debug('the caller finished', { callId, voiceMs, isAnswered })
       if (!isAnswered) return
+      // After a silence they came back: a "hello?" is not a goodbye.
+      const wasOver = this.leaving === 'bot-ended'
       this.callerSpoke()
-      this.answer()
+      this.answer(wasOver ? afterLastWords(this.options.instructions) : undefined)
     })
     // The greeting turn is over once its response finishes generating AND has
     // finished playing to the caller — resuming before playback drains would let
