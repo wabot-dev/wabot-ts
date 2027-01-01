@@ -15,7 +15,11 @@ import { waitUntil } from '@/testing/helpers'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
+/** What an app without `DATABASE_URL` keeps while it is developed. */
+const LOCAL_DATA = '.wabot/in-memory/note.json'
+
 const APP_FILES: Record<string, string> = {
+  [LOCAL_DATA]: '{}',
   'tsconfig.json': JSON.stringify({
     compilerOptions: {
       strict: true,
@@ -204,6 +208,11 @@ test.describe('build empaquetado', () => {
   test.after(async () => {
     server?.kill()
     if (appDir) await rm(appDir, { recursive: true, force: true })
+  })
+
+  test('compilar no borra los datos que la app guarda en desarrollo', () => {
+    assert.ok(existsSync(path.join(appDir!, LOCAL_DATA)))
+    assert.equal(existsSync(path.join(appDir!, '.wabot/build')), false)
   })
 
   test('inyecta las dependencias del constructor de un controlador', async () => {
