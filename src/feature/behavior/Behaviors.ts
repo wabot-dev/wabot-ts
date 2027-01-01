@@ -115,12 +115,19 @@ export class Behaviors {
   /** The first version. Throws a 400 if something is not as the mindset asks. */
   async create({ of, metadata = {}, ...given }: ICreateBehaviorReq): Promise<Behavior> {
     const { name } = this.metadataOf(of)
-    const content = await this.check(name, { tools: [], cases: [], ...given })
+    const { values, tools, cases } = given
+    const content = await this.check(name, { values, tools: tools ?? [], cases: cases ?? [] })
     const behavior = new Behavior({ of: name, latestVersion: 1, metadata })
     await this.repository.create(behavior)
-    await this.versionRepository.create(
-      new BehaviorVersion({ behaviorId: behavior.id, version: 1, ...content }),
-    )
+    try {
+      await this.versionRepository.create(
+        new BehaviorVersion({ behaviorId: behavior.id, version: 1, ...content }),
+      )
+    } catch (error) {
+      // Without its version it could only be removed.
+      await this.repository.delete(behavior).catch(() => {})
+      throw error
+    }
     return behavior
   }
 
@@ -130,16 +137,18 @@ export class Behaviors {
    */
   save(id: string, changes: ISaveBehaviorReq): Promise<BehaviorVersion> {
     return this.withLock(id, async (behavior) => {
-      const last = await this.version(id, behavior.latestVersion)
+      // Not `latestVersion`: if the app stopped while it was saving, they differ.
+      const [last] = (await this.versions(id)) as (BehaviorVersion | undefined)[]
       const content = await this.check(behavior.of, {
-        values: changes.values ?? last.values,
-        tools: changes.tools ?? last.tools,
-        cases: changes.cases ?? (last.cases as BehaviorUserCase[]),
+        values: changes.values ?? last?.values ?? {},
+        tools: changes.tools ?? last?.tools ?? [],
+        cases: changes.cases ?? (last?.cases as BehaviorUserCase[] | undefined) ?? [],
       })
-      const version = behavior.nextVersion()
-      await this.repository.update(behavior)
+      const version = (last?.version ?? 0) + 1
       const saved = new BehaviorVersion({ behaviorId: id, version, ...content })
       await this.versionRepository.create(saved)
+      behavior.setLatestVersion(version)
+      await this.repository.update(behavior)
       return saved
     })
   }
@@ -344,6 +353,9 @@ export class Behaviors {
     }
     const cases = given.map((kase) => {
       const { value, error } = validateModel(kase, modelInfo(BehaviorUserCase))
+      if (!isStorable(value)) {
+        throw invalidCases(`'${kase.name}' has characters that cannot be stored`)
+      }
       if (!error) return JSON.parse(JSON.stringify(value)) as BehaviorUserCase
       const fields = Object.keys(error.properties).join(', ')
       throw invalidCases(`'${kase?.name}' is not valid${fields && `: ${fields}`}`)
@@ -386,10 +398,26 @@ function checkValues({ values: Values }: IBehaviorMetadata, given: object) {
       info: error,
     })
   }
+  const unstorable = Object.entries(value).filter(([, field]) => !isStorable(field))
+  if (unstorable.length > 0) {
+    const fields = unstorable.map(([name]) => name).join(', ')
+    throw new CustomError({
+      httpCode: 400,
+      code: 'BEHAVIOR_INVALID',
+      message: `The behavior is not valid: ${fields} has characters that cannot be stored`,
+    })
+  }
   if (Object.values(value).some((field) => field instanceof Secret)) {
     throw new Error(`${Values.name}: a behavior keeps no secrets, the model reads it`)
   }
   return JSON.parse(JSON.stringify(value)) as Record<string, any>
+}
+
+/** Postgres keeps neither a NUL nor half an emoji, which is what is left of a text that was cut. */
+function isStorable(value: unknown): boolean {
+  if (typeof value === 'string') return !/[\0\p{Surrogate}]/u.test(value)
+  if (typeof value !== 'object' || value === null) return true
+  return Object.values(value).every(isStorable)
 }
 
 function invalidCases(problem: string): CustomError {

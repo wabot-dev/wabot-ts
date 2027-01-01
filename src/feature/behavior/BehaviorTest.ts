@@ -105,6 +105,9 @@ export class BehaviorTest extends Entity<IBehaviorTestData> {
 
   /** @internal */
   finish(status: BehaviorTestOutcome, error?: string): void {
+    for (const result of this.data.cases) {
+      if (result.status === 'running') result.status = 'error' // nothing more will be tried
+    }
     Object.assign(this.data, { status, error, finishedAt: Date.now() })
   }
 

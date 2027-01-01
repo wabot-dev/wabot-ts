@@ -412,6 +412,53 @@ test.describe('Behaviors', () => {
     await assert.rejects(behaviors.version(id, 9), code('BEHAVIOR_VERSION_NOT_FOUND'))
   })
 
+  test('can be saved again after the database fails, at any moment', async () => {
+    const { id } = await create()
+    for (const broken of [repositories.versions, repositories.behaviors]) {
+      const method = broken === repositories.versions ? 'create' : 'update'
+      const fail = async () => Promise.reject(new Error('connection lost'))
+      Object.defineProperty(broken, method, { value: fail, configurable: true })
+      const saving = behaviors.save(id, { values: { ...values, name: 'Eva' } })
+      await assert.rejects(saving, /connection lost/)
+      delete (broken as any)[method]
+      const { version } = await behaviors.save(id, { values: { ...values, name: 'Ana' } })
+      const { latestVersion } = await repositories.behaviors.findOrThrow(id)
+      assert.equal(latestVersion, version)
+      const numbers = (await behaviors.versions(id)).map((item) => item.version)
+      assert.equal(new Set(numbers).size, numbers.length)
+      assert.equal((await behaviors.status(id, version)).version.values.name, 'Ana')
+    }
+  })
+
+  test('one that could not be created leaves nothing', async () => {
+    const fail = async () => Promise.reject(new Error('connection lost'))
+    Object.defineProperty(repositories.versions, 'create', { value: fail, configurable: true })
+    const metadata = { teamId: 'unlucky' }
+    await assert.rejects(create({ metadata }), /connection lost/)
+    delete (repositories.versions as any).create
+    assert.deepEqual(await repositories.behaviors.findByMetadata(metadata), [])
+  })
+
+  test('refuses a text that Postgres does not keep', async () => {
+    const { id } = await create()
+    for (const name of ['a\0b', '👋'.slice(0, 1)]) {
+      await assert.rejects(
+        behaviors.save(id, { values: { ...values, name } }),
+        code('BEHAVIOR_INVALID'),
+      )
+      const cases = [{ name, caller: 'EVA', expect: 'x' }]
+      await assert.rejects(behaviors.save(id, { cases }), code('BEHAVIOR_CASES_INVALID'))
+    }
+    assert.equal((await behaviors.save(id, { values: { ...values, name: 'Eva 👋' } })).version, 2)
+  })
+
+  test('what a form leaves out comes as undefined', async () => {
+    const { id } = await create({ tools: undefined, cases: undefined })
+    assert.deepEqual((await behaviors.version(id, 1)).tools, [])
+    const cases = [{ name: 'x', caller: 'EVA', calls: [null] as any }]
+    await assert.rejects(behaviors.save(id, { cases }), code('BEHAVIOR_CASES_INVALID'))
+  })
+
   test('is published only after it passes, and goes back at once', async () => {
     const { id } = await create()
     const notPassed = code('BEHAVIOR_NOT_PASSED')
@@ -662,6 +709,31 @@ test.describe('the tests of a behavior', () => {
     }
     const result = await behaviors.testNow(id, 1)
     assert.equal(caseOf(result, 'books').conversations[0].error, 'The key was revoked')
+  })
+
+  test('shutting down does not wait for who plays the caller, nor for the judge', async () => {
+    const { id } = await create()
+    const { nextItems } = adapter
+    for (const waitsFor of ['hangUp', 'submitVerdict']) {
+      let asked = () => {}
+      const waiting = new Promise<void>((resolve) => (asked = resolve))
+      adapter.nextItems = async (req) => {
+        if (req.tools[0]?.name !== waitsFor) return nextItems(req)
+        asked()
+        return new Promise<never>(() => {})
+      }
+      try {
+        const { id: testId } = await behaviors.test(id, 1)
+        await waiting
+        await tester.stop()
+        const result = await repositories.tests.findOrThrow(testId)
+        assert.equal(result.status, 'error')
+        assert.ok(result.cases.every(({ status }) => status !== 'running'))
+      } finally {
+        adapter.nextItems = nextItems
+      }
+    }
+    assert.equal((await behaviors.testNow(id, 1)).status, 'passed')
   })
 
   test('one at a time for each behavior', async () => {

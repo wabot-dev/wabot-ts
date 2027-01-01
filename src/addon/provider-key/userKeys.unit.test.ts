@@ -10,6 +10,7 @@ import {
 import { Env } from '@/core/env'
 import { container } from '@/core/injection'
 import { Secret } from '@/core/secrets'
+import { keyProblem } from '@/feature/provider-key/keyProblem'
 import { IChatAdapterNextItemsReq } from '@/feature/chat-bot'
 import { ProviderKeyKindStore, ProviderKeyRejectedError } from '@/feature/provider-key'
 import { anthropicKey } from './anthropicKey'
@@ -81,6 +82,14 @@ describe('a request with the key of a user', () => {
       assert.equal(headers.get('authorization'), 'Bearer sk-of-ana-1234')
       assert.doesNotMatch(JSON.stringify([...headers]), /of-the-app|sk-app/)
     }
+  })
+
+  test('a voice that fails says if it is for the key', async () => {
+    answer = () =>
+      Response.json({ error: { message: 'no', code: 'invalid_api_key' } }, { status: 401 })
+    const speech = { model: 'm', apiKey, voice: 'alloy', text: 'hola' }
+    const error = await new OpenaiAudioSpeechSynthesizer().synthesize(speech).catch((e) => e)
+    assert.ok(keyProblem(error))
   })
 
   test('to Anthropic carries nothing of the account of the app', async () => {

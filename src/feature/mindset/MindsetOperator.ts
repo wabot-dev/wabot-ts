@@ -56,6 +56,7 @@ export class MindsetOperator {
     this.metadata = metadataStore.getMindsetInfo(this.mindset.constructor as any)
     this.cacheConfig = normalizeMindsetCache(this.metadata.config?.cache)
     if (this.metadata.config?.behavior) this.behavior = container.resolve(CurrentBehavior)
+    this.checkCache()
 
     const toolClasses = mindsetToolClasses(this.metadata.config)
     const { agents = [], optionalTools = [], optionalAgents = [] } = this.metadata.config ?? {}
@@ -122,6 +123,18 @@ export class MindsetOperator {
     const loaded: ILoadedMindset = { description, models, enabledTools, generatedAt: Date.now() }
     if (this.cacheConfig) this.cache.set(cls, loaded, key)
     return loaded
+  }
+
+  /** What a user chose must not be given to another: whose it is, only the app knows. */
+  private checkCache(): void {
+    const { userKeys = [], optionalTools = [], optionalAgents = [] } = this.metadata.config ?? {}
+    const isChosen = userKeys.length + optionalTools.length + optionalAgents.length > 0
+    if (!this.cacheConfig || !isChosen || this.behavior) return
+    if ((this.mindset as IMindset).cacheKey) return
+    throw new Error(
+      `${this.mindset.constructor.name}: with cache, and keys or tools that each user chooses, ` +
+        'it needs cacheKey(): without it, the ones of the first user would serve everybody',
+    )
   }
 
   private async cacheKey(): Promise<string | undefined> {

@@ -33,7 +33,7 @@ export class ReceptionMindset implements IMindset {
 - **Without `keyId` the app's key is used, and the app pays.** If a team must bring its key, do not leave it `undefined`: throw an error that says so, or do not let the team turn the bot on until it has one.
 - It works for everything that goes through `models()`: `llm`, `visionLlm`, `realtime`, `speechToText` and `textToSpeech`, in mindsets and in agents (`@agent({ userKeys })`).
 - The voice of a call has its own: `realtime: [{ model, keyId: openaiKeyId, voice: { model: 'eleven_flash_v2_5', voice, keyId: elevenLabsKeyId } }]` (`wabot-voice`).
-- With `@mindset({ cache })`, `keyId` is cached with the rest: `mindsets.invalidate(ReceptionMindset, key)` when it changes. `replace` keeps the id, so it needs nothing.
+- `@mindset({ cache })` with `userKeys` needs `cacheKey()` (`wabot-mindset`), and throws without it: the key of the first team would pay for everybody. `keyId` is cached with the rest: `mindsets.invalidate(ReceptionMindset, key)` when it changes. `replace` keeps the id, so it needs nothing.
 
 | Kind                       | Its models                           | How the key is checked                                                    |
 | -------------------------- | ------------------------------------ | ------------------------------------------------------------------------- |

@@ -143,15 +143,17 @@ export class BehaviorTester {
     const lines: IBehaviorTestLine[] = []
     let session: IRealtimeVoiceEngineSession | undefined
     let call: TextCall | undefined
-    const late = setTimeout(
-      () => call?.fail(new Error('The conversation lasted too long')),
-      CONVERSATION_TIMEOUT_MS,
-    )
-    const stop = () => call?.fail(new Error(INTERRUPTED))
+    const halt = new AbortController()
+    const end = (why: string) => {
+      halt.abort(new Error(why))
+      call?.fail(halt.signal.reason)
+    }
+    const late = setTimeout(() => end('The conversation lasted too long'), CONVERSATION_TIMEOUT_MS)
+    const stop = () => end(INTERRUPTED)
     stopped.addEventListener('abort', stop)
     try {
       const count = (used: ILanguageModelUsage) => addUsage(usage, used)
-      const adapter = counted(this.adapter(), count)
+      const adapter = until(halt.signal, counted(this.adapter(), count))
       const trial = await openTrial(this.baseContainer, metadata, behavior, [
         ...this.register,
         [ChatAdapter, adapter], // for the agents that it asks
@@ -301,6 +303,23 @@ function counted(adapter: IChatAdapter, count: (usage: ILanguageModelUsage) => v
       const res = await adapter.nextItems(req)
       count(res.usage)
       return res
+    },
+  }
+}
+
+/** The adapter, without waiting for an answer once the signal is aborted. */
+function until(signal: AbortSignal, adapter: IChatAdapter): IChatAdapter {
+  return {
+    nextItems: async (req) => {
+      signal.throwIfAborted()
+      let stop = () => {}
+      const aborted = new Promise<never>((_, reject) => (stop = () => reject(signal.reason)))
+      signal.addEventListener('abort', stop)
+      try {
+        return await Promise.race([adapter.nextItems(req), aborted])
+      } finally {
+        signal.removeEventListener('abort', stop)
+      }
     },
   }
 }

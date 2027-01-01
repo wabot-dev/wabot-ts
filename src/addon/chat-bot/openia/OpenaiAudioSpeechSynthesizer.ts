@@ -56,6 +56,7 @@ export class OpenaiAudioSpeechSynthesizer implements IAudioSpeechSynthesizer {
       )
       throw new Error(
         `Audio synthesis failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        { cause: error }, // which says if it is the key that fails
       )
     }
   }

@@ -1,5 +1,5 @@
 import { description } from '@/core/description'
-import { isArray, isNotEmpty, isOptional, maxLength } from '@/core/validation'
+import { isArray, isNotEmpty, isOptional, isString, maxLength } from '@/core/validation'
 import { type IBehaviorCase } from './behaviorTests'
 
 /** A case that a user adds to the tests of their behavior. Use it in the request of your page. */
@@ -21,11 +21,13 @@ export class BehaviorUserCase implements IBehaviorCase {
 
   @isOptional()
   @isArray({ maxLength: 20 })
+  @isString()
   @description('Names of the tools that must run')
   calls?: string[]
 
   @isOptional()
   @isArray({ maxLength: 20 })
+  @isString()
   @description('Names of the tools that must not be tried')
   neverCalls?: string[]
 }

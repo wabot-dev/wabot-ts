@@ -60,7 +60,7 @@ By default `describe()` + `models()` run once per message (memoized across a mes
 @mindset({ tools: [...], cache: { revalidate: 300 } }) // recompute after 300s
 ```
 
-If one class builds **several personas** from stored records (an assistant each user configures), add `cacheKey()`: each key is cached apart. It runs on every message, so return an id you already have. Without it, the first persona loaded answers for all.
+If one class builds **several personas** from stored records (an assistant each user configures), add `cacheKey()`: each key is cached apart. It runs on every message, so return an id you already have. Without it, the first persona loaded answers for all; with `userKeys`, `optionalTools` or `optionalAgents` it is required.
 
 ```typescript
 @mindset({ tools: [...], cache: { revalidate: 300 } })

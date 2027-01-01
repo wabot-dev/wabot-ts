@@ -142,6 +142,12 @@ test.describe('mindset describe() caching', () => {
     assert.equal(describeCalls, 2) // each one computed once
   })
 
+  test('what each user chooses is not cached for everybody', async () => {
+    @mindset({ cache: true, userKeys: [{ provider: 'x', title: 'X' } as any] })
+    class WithKeys extends CachedMindset {}
+    await assert.rejects(runOnce(WithKeys), /WithKeys: .*needs cacheKey\(\)/)
+  })
+
   test('invalidate with a key drops only that persona', async () => {
     await promptFor(new Assistant('a', 'Ada'))
     await promptFor(new Assistant('b', 'Bob'))

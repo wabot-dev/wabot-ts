@@ -47,8 +47,8 @@ export class Behavior extends Entity<IBehaviorData> {
   }
 
   /** @internal */
-  nextVersion(): number {
-    return ++this.data.latestVersion
+  setLatestVersion(version: number): void {
+    this.data.latestVersion = version
   }
 
   /** @internal */
