@@ -137,13 +137,13 @@ const toDto = ({ id, kind, name, label, status, lastError }: ConnectedChannel) =
 - **Never ask for a token in the chat**, where the LLM and the history would keep it: ask in a page of the app (from an MCP tool, with `elicitUrl`, see `wabot-mcp`).
 - `channel.config` has what the user gave **without the secrets**, to fill the form again.
 
-| Method                              | What it does                                                                                                                                          |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connect(...)`                      | Checks with the provider, stores, starts to receive                                                                                                   |
-| `configure(id, { botToken })`       | A new token. What is left out stays. It must be the same bot or number                                                                                |
-| `pause(id)` / `resume(id)`          | What arrives while it is paused is ignored for good. `resume` also sets the provider up again: after a failure, or when the app moves to a new domain |
-| `remove(id)`                        | Undoes the webhook and forgets the credentials. The conversations stay stored, but one connected again starts new ones                                |
-| `send({ ...connection }, { text })` | Writes without a message to answer. `connection` is the chat's, with its `channelId`                                                                  |
+| Method                              | What it does                                                                                                                                                                                                                                    |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connect(...)`                      | Checks with the provider, stores, starts to receive                                                                                                                                                                                             |
+| `configure(id, { botToken })`       | A new token. What is left out stays. It must be the same bot or number                                                                                                                                                                          |
+| `pause(id)` / `resume(id)`          | What arrives while it is paused is ignored for good. `resume` also sets the provider up again: after a failure, or when the app moves to a new domain                                                                                           |
+| `remove(id)`                        | Undoes the webhook and forgets the credentials. The conversations stay stored, but one connected again starts new ones. If the provider does not answer nothing is removed (`CHANNEL_NOT_REMOVED`): try again, or `remove(id, { force: true })` |
+| `send({ ...connection }, { text })` | Writes without a message to answer. `connection` is the chat's, with its `channelId`                                                                                                                                                            |
 
 To rename a channel or change its links: `channel.rename(name)`, `channel.setMetadata({...})` and `repository.update(channel)`. Everything else goes through `ConnectedChannels`.
 
@@ -158,6 +158,7 @@ They are `CustomError`s with a message for the user, so a REST controller answer
 | `CHANNEL_KIND_NOT_OFFERED`  | 400  | That kind is not in the `@connectable`                                   |
 | `CHANNEL_REJECTED`          | 422  | The provider does not accept the credentials                             |
 | `CHANNEL_NOT_VERIFIED`      | 502  | The provider did not answer                                              |
+| `CHANNEL_NOT_REMOVED`       | 502  | The provider did not answer, so the channel stays as it was              |
 | `CHANNEL_ALREADY_CONNECTED` | 409  | That bot or number is connected already, by this user **or another**     |
 | `CHANNEL_IN_USE`            | 409  | That number already answers something else; `info.inUse` says what       |
 | `CHANNEL_ACCOUNT_CHANGED`   | 409  | `configure` got the token of another bot                                 |
@@ -171,6 +172,8 @@ They are `CustomError`s with a message for the user, so a REST controller answer
 `connect` can also succeed with `status: 'failing'`: the credentials are right and the channel is stored, but the provider could not be set up. Show `lastError` and a button that calls `resume`.
 
 A channel in use becomes `failing` when the provider refuses its credentials, and `active` again once something is sent well. A `failing` channel still receives.
+
+The messages of one chat are handled one after the other, in the order they came, so a question does not overtake the photo it is about. With several instances of the app the order is only kept within each one.
 
 ## 3. Use the channel in the bot
 

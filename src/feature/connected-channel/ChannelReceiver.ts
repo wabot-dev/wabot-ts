@@ -5,7 +5,7 @@ import { Env } from '@/core/env'
 import { container, Container, DependencyContainer, singleton } from '@/core/injection'
 import { Logger } from '@/core/logger'
 import { IChatMessage, isChatMessageEmpty } from '@/feature/chat-bot'
-import { handleAfterAnswering } from '@/feature/chat-controller/chatTurns'
+import { handleAfterAnswering, inChatOrder } from '@/feature/chat-controller/chatTurns'
 import { IChannelMessage } from '@/feature/chat-controller'
 import {
   IConnection,
@@ -210,15 +210,26 @@ export class ChannelReceiver {
   ): void {
     if (messages.length === 0) return
     handleAfterAnswering(async () => {
-      for (const inbound of messages) {
-        try {
-          const turn = await this.prepare(channel, kind, inbound)
-          if (turn) await runChatTurn(turn.target, turn.message)
-        } catch (error) {
-          logger.error(`Could not handle a message of the channel ${channel.id}:`, error)
-        }
-      }
+      const turns = messages.map((inbound) =>
+        inChatOrder(`${channel.id}:${inbound.connection.id}`, () =>
+          this.handle(channel, kind, inbound),
+        ),
+      )
+      await Promise.all(turns)
     }).catch((error) => logger.error(`The channel ${channel.id} failed:`, error))
+  }
+
+  private async handle(
+    channel: ConnectedChannel,
+    kind: IChannelKind,
+    inbound: IInboundMessage,
+  ): Promise<void> {
+    try {
+      const turn = await this.prepare(channel, kind, inbound)
+      if (turn) await runChatTurn(turn.target, turn.message)
+    } catch (error) {
+      logger.error(`Could not handle a message of the channel ${channel.id}:`, error)
+    }
   }
 }
 

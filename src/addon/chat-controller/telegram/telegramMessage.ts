@@ -1,4 +1,4 @@
-import { type Api, InputFile } from 'grammy'
+import { type Api, BotError, GrammyError, HttpError, InputFile } from 'grammy'
 import type { Message } from 'grammy/types'
 
 import { Logger } from '@/core/logger'
@@ -23,6 +23,16 @@ export interface ITelegramBot {
   api: Api
   botToken: string
   apiRoot?: string
+}
+
+/**
+ * An error of Telegram without what it carries: the token in the address, the
+ * secret of the webhook, the bot itself. Logged as it comes, all of it is written.
+ */
+export function safeTelegramError(error: unknown): unknown {
+  const carries =
+    error instanceof HttpError || error instanceof GrammyError || error instanceof BotError
+  return carries ? new Error(error.message) : error
 }
 
 export function telegramConnection(message: Message): IChatConnection {

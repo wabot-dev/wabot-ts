@@ -12,6 +12,7 @@ import { buildModelSchema, IToolParameterSchema } from '@/feature/tool'
 import { VoiceBotMetadataStore } from '@/feature/voice-call'
 import {
   ActiveChannels,
+  ChannelNotOpenedError,
   CONNECTED_CHANNELS_ROUTE,
   POLLING,
   reasonOf,
@@ -248,19 +249,29 @@ export class ConnectedChannels {
     return this.activate(channel, this.offered(channel.to, channel.kind))
   }
 
-  /** Disconnect it and forget its credentials. Its conversations stay. */
-  async remove(id: string): Promise<void> {
+  /**
+   * Disconnect it and forget its credentials. Its conversations stay.
+   *
+   * Throws a 502 (`CHANNEL_NOT_REMOVED`) and leaves it as it was if the
+   * provider does not answer: it would go on calling the app, and what the
+   * number did before would be lost. With `force` it is removed all the same.
+   * One whose credentials no longer work is always removed.
+   */
+  async remove(id: string, { force = false }: { force?: boolean } = {}): Promise<void> {
     const channel = await this.repository.findOrThrow(id)
     const kind = this.connectables.getKind(channel.to, channel.kind)
-    await this.receiver.stopPolling(id)
     if (kind?.deactivate && channel.receivesAt && channel.receivesAt !== POLLING) {
       try {
         await kind.deactivate(this.active.open(channel, kind), this.active.replaced(channel))
       } catch (error) {
         // Often why it is being removed: its token no longer works.
+        const isOver =
+          error instanceof ChannelRejectedError || error instanceof ChannelNotOpenedError
+        if (!isOver && !force) throw notRemoved(kind, error)
         logger.warn(`Could not tell the provider that the channel ${id} is removed:`, error)
       }
     }
+    await this.receiver.stopPolling(id)
     await this.repository.delete(channel)
   }
 
@@ -378,6 +389,16 @@ export class ConnectedChannels {
     if (origin === POLLING && !isVoiceKind(kind)) await this.receiver.startPolling(updated, kind)
     return updated
   }
+}
+
+function notRemoved(kind: IConnectableKind, error: unknown): CustomError {
+  return new CustomError({
+    httpCode: 502,
+    code: 'CHANNEL_NOT_REMOVED',
+    message: `Could not undo the channel in ${kind.title}: ${reasonOf(error)}`,
+    humanMessage: `${kind.title} did not answer, so nothing was removed. Try again in a moment.`,
+    cause: error instanceof Error ? error : undefined,
+  })
 }
 
 function newWebhookSecret(): string {

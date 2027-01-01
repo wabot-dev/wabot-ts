@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { createServer, Server } from 'node:http'
 import { AddressInfo } from 'node:net'
 import test from 'node:test'
+import { inspect } from 'node:util'
 
+import { errorToPlainObject } from '@/core/error'
 import { Secret } from '@/core/secrets'
 import { ChannelRejectedError, IActiveChannel, IInboundMessage } from '@/feature/connected-channel'
 import { waitUntil } from '@/testing'
@@ -15,6 +17,8 @@ const URL_PATH = 'https://app.test/_channels/telegram/k1'
 const telegram = {
   calls: [] as { method: string; body: any }[],
   refused: [] as string[],
+  /** What it does instead of answering. */
+  trouble: undefined as 'cut' | 'busy' | undefined,
   webhookUrl: '',
   updates: [] as any[],
   answer(method: string, body: any): unknown {
@@ -51,6 +55,11 @@ test.describe('telegramChannel', () => {
         res.statusCode = 401
         return res.end(JSON.stringify({ ok: false, error_code: 401, description: 'Unauthorized' }))
       }
+      if (telegram.trouble === 'cut') return req.socket.destroy()
+      if (telegram.trouble === 'busy') {
+        res.statusCode = 429
+        return res.end(JSON.stringify({ ok: false, error_code: 429, description: 'Too Many' }))
+      }
       const text = Buffer.concat(chunks).toString()
       const body = text ? JSON.parse(text) : {}
       if (method !== 'getUpdates') telegram.calls.push({ method, body })
@@ -68,6 +77,7 @@ test.describe('telegramChannel', () => {
   })
   test.beforeEach(() => {
     telegram.calls.length = 0
+    telegram.trouble = undefined
   })
 
   const configOf = (token: string): TelegramConnectConfig => ({ botToken: new Secret(token) })
@@ -113,6 +123,20 @@ test.describe('telegramChannel', () => {
     telegram.webhookUrl = URL_PATH
     await kind.deactivate!(channel())
     assert.ok(telegram.calls.some(({ method }) => method === 'deleteWebhook'))
+  })
+
+  test('its errors carry neither the token nor the secret, which would be logged', async () => {
+    for (const trouble of ['cut', 'busy'] as const) {
+      telegram.trouble = trouble
+      const error = await kind.activate!(channel()).then(
+        () => undefined,
+        (e) => e,
+      )
+      assert.match(error.message, /setWebhook/)
+      const logged =
+        inspect(errorToPlainObject(error), { depth: 10 }) + inspect(error, { depth: 10 })
+      assert.doesNotMatch(logged, /ABC-DEF|'hook'|_channels/)
+    }
   })
 
   test('reads a message, and downloads its photo only when it is asked for', async () => {

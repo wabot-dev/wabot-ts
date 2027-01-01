@@ -7,7 +7,12 @@ import { IChatMessage } from '@/feature/chat-bot'
 import { ITelegramChannelMessage } from './ITelegramChannelMessage'
 import { markdownToTelegramHtml } from './markdownToTelegramHtml'
 import { telegramChannelName } from './telegramChannelName'
-import { readTelegramMessage, telegramAudio, telegramConnection } from './telegramMessage'
+import {
+  readTelegramMessage,
+  safeTelegramError,
+  telegramAudio,
+  telegramConnection,
+} from './telegramMessage'
 
 @injectable()
 export class TelegramChannel implements IChatChannel {
@@ -30,16 +35,20 @@ export class TelegramChannel implements IChatChannel {
         chatConnection: telegramConnection(ctx.message),
         message,
         reply: async (replyMessage: IChatMessage) => {
-          if (replyMessage.text) {
-            await ctx.reply(markdownToTelegramHtml(replyMessage.text), {
-              parse_mode: 'HTML',
-            })
+          try {
+            if (replyMessage.text) {
+              await ctx.reply(markdownToTelegramHtml(replyMessage.text), {
+                parse_mode: 'HTML',
+              })
+            }
+            const audio = replyMessage.audios?.[0]
+            if (!audio) return
+            const { input, asVoice } = telegramAudio(audio)
+            if (asVoice) await ctx.replyWithVoice(input)
+            else await ctx.replyWithAudio(input)
+          } catch (error) {
+            throw safeTelegramError(error)
           }
-          const audio = replyMessage.audios?.[0]
-          if (!audio) return
-          const { input, asVoice } = telegramAudio(audio)
-          if (asVoice) await ctx.replyWithVoice(input)
-          else await ctx.replyWithAudio(input)
         },
       })
     })
@@ -47,8 +56,12 @@ export class TelegramChannel implements IChatChannel {
 
   // Polls until disconnect(). Rejects when Telegram refuses the token, or when
   // another process is polling with it.
-  connect(): Promise<void> {
-    return this.bot.start()
+  async connect(): Promise<void> {
+    try {
+      await this.bot.start()
+    } catch (error) {
+      throw safeTelegramError(error)
+    }
   }
 
   disconnect(): Promise<void> {

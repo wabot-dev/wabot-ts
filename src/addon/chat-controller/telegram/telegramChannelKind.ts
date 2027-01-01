@@ -14,6 +14,7 @@ import {
 import {
   type ITelegramBot,
   readTelegramMessage,
+  safeTelegramError,
   sendTelegramMessage,
   TELEGRAM_API,
   telegramConnection,
@@ -122,8 +123,8 @@ async function accepted<T>(call: Promise<T>): Promise<T> {
     return await call
   } catch (error) {
     if (error instanceof GrammyError && (error.error_code === 401 || error.error_code === 404)) {
-      throw new ChannelRejectedError('Telegram does not accept the token of the bot', error)
+      throw new ChannelRejectedError('Telegram does not accept the token of the bot')
     }
-    throw error
+    throw safeTelegramError(error)
   }
 }

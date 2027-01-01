@@ -98,10 +98,13 @@ class PigeonPost {
         if (!secret || !channel.webhook.secret.equals(secret)) {
           throw new CustomError({ httpCode: 401, message: 'Not a pigeon' })
         }
-        return request.json<any[]>().map(({ id, from, text }) => ({
+        return request.json<any[]>().map(({ id, from, text, photo }) => ({
           id,
           connection: { id: from, chatType: 'PRIVATE', channelName: 'PigeonChannel' },
-          message: async () => ({ text }),
+          message: async () => {
+            if (photo) await new Promise((resolve) => setTimeout(resolve, 60)) // to download it
+            return { text }
+          },
         }))
       },
       ...(polls
@@ -369,6 +372,15 @@ test.describe('ConnectedChannels', () => {
     await channels.connect(pigeon({ token }))
   })
 
+  test('is not removed while the provider is down, unless it is forced', async () => {
+    const { id } = await channels.connect(pigeon({ token: `${newAccount()}:1` }))
+    post.down = true
+    await assert.rejects(channels.remove(id), failsWith('CHANNEL_NOT_REMOVED', 502))
+    assert.equal((await repository.findOrThrow(id)).status, 'active')
+    await channels.remove(id, { force: true })
+    assert.equal(await repository.find(id), null)
+  })
+
   test('sends to a chat, and follows whether the provider accepts it', async () => {
     const token = `${newAccount()}:1`
     const { id } = await channels.connect(pigeon({ token }))
@@ -455,6 +467,18 @@ test.describe('the webhook of the connected channels', () => {
     const chatOne = await chats.findByConnection({ ...connection, channelId: one.id })
     const chatTwo = await chats.findByConnection({ ...connection, channelId: two.id })
     assert.ok(chatOne && chatTwo && chatOne.id !== chatTwo.id)
+  })
+
+  test('a question does not overtake the photo it is about', async () => {
+    const channel = await connect()
+    await deliver(channel, [{ id: 'm1', from: 'ann', text: 'photo', photo: true }])
+    await deliver(channel, [{ id: 'm2', from: 'ann', text: 'what is it?' }])
+    await deliver(channel, [{ id: 'm3', from: 'bob', text: 'hi' }]) // he does not wait for her
+    await drainChatControllers()
+    assert.deepEqual(
+      handled.map(({ text }) => text),
+      ['hi', 'photo', 'what is it?'],
+    )
   })
 
   test('handles once a message that comes twice', async () => {

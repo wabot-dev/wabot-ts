@@ -2,7 +2,7 @@ import { IncomingMessage } from 'node:http'
 
 import { CustomError } from '@/core/error'
 import { Logger } from '@/core/logger'
-import { handleAfterAnswering } from '@/feature/chat-controller/chatTurns'
+import { handleAfterAnswering, inChatOrder } from '@/feature/chat-controller/chatTurns'
 import { publicUrl } from '@/feature/http'
 import { onPost } from '@/feature/rest-controller/metadata'
 
@@ -145,13 +145,16 @@ export class HubSpotWebhookController {
     incoming: IIncoming[],
     receiver: IHubSpotWebhookReceiver,
   ): Promise<void> {
-    for (const { event, message } of incoming) {
-      try {
-        await receiver.listener(await this.toPayload(event, message, receiver))
-      } catch (err) {
-        this.logger.error(`failed to handle the HubSpot message '${message.id}'`, err)
-      }
-    }
+    const turns = incoming.map(({ event, message }) =>
+      inChatOrder(`${receiver.channelName}:${event.objectId}`, async () => {
+        try {
+          await receiver.listener(await this.toPayload(event, message, receiver))
+        } catch (err) {
+          this.logger.error(`failed to handle the HubSpot message '${message.id}'`, err)
+        }
+      }),
+    )
+    await Promise.all(turns)
   }
 
   private async toPayload(
