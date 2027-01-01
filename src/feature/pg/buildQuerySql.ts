@@ -62,19 +62,29 @@ function operatorArity(op: QueryOperator): number {
   return 1
 }
 
-function fieldExpr(field: string, op: QueryOperator, res: IFieldResolver): string {
+/** A text that is not a number, such as the day `2027-01-31`, is compared as text. */
+function isText(arg: unknown): boolean {
+  return typeof arg === 'string' && (arg.trim() === '' || Number.isNaN(Number(arg)))
+}
+
+function fieldExpr(field: string, op: QueryOperator, res: IFieldResolver, arg: unknown): string {
   const ref = res.ref(field)
   if (op === 'Gt' || op === 'Gte' || op === 'Lt' || op === 'Lte') {
     if (res.isNative(field)) return ref
-    return `(${ref})::numeric`
+    return isText(arg) ? `(${ref})` : `(${ref})::numeric`
   }
   return ref
 }
 
-function renderCondition(cond: IQueryCondition, paramIndex: number, res: IFieldResolver): string {
-  const lhs = fieldExpr(cond.field, cond.operator, res)
+function renderCondition(
+  cond: IQueryCondition,
+  paramIndex: number,
+  res: IFieldResolver,
+  arg: unknown,
+): string {
+  const lhs = fieldExpr(cond.field, cond.operator, res, arg)
   const native = res.isNative(cond.field)
-  const numCast = native ? '' : '::numeric'
+  const numCast = native ? '' : isText(arg) ? '::text' : '::numeric'
   // Note: for JSON fields In/NotIn cast the param to text[]; passing non-text
   // JSON values (numbers, booleans) relies on pg's TEXT serialization. Native
   // columns compare against the param directly with no cast.
@@ -112,12 +122,13 @@ function renderCondition(cond: IQueryCondition, paramIndex: number, res: IFieldR
 function renderWhere(
   conditions: IQueryCondition[],
   res: IFieldResolver,
+  args: unknown[],
 ): { sql: string; argCount: number } {
   if (conditions.length === 0) return { sql: '', argCount: 0 }
   const parts: string[] = []
   let paramIndex = 1
   conditions.forEach((cond, i) => {
-    const piece = renderCondition(cond, paramIndex, res)
+    const piece = renderCondition(cond, paramIndex, res, args[paramIndex - 1])
     paramIndex += operatorArity(cond.operator)
     if (i === 0) {
       parts.push(piece)
@@ -145,8 +156,9 @@ function buildSelectSql(
   table: string,
   columns: string,
   res: IFieldResolver,
+  args: unknown[],
 ): { sql: string; argCount: number } {
-  const where = renderWhere(ast.conditions, res)
+  const where = renderWhere(ast.conditions, res, args)
   const order = renderOrderBy(ast, res)
   const limit = renderLimit(ast)
   const sql = `SELECT ${columns} FROM ${table}${where.sql}${order}${limit}`
@@ -157,8 +169,9 @@ function buildCountSql(
   ast: IQueryAst,
   table: string,
   res: IFieldResolver,
+  args: unknown[],
 ): { sql: string; argCount: number } {
-  const where = renderWhere(ast.conditions, res)
+  const where = renderWhere(ast.conditions, res, args)
   const sql = `SELECT COUNT(*)::int AS count FROM ${table}${where.sql}`
   return { sql, argCount: where.argCount }
 }
@@ -167,8 +180,9 @@ function buildExistsSql(
   ast: IQueryAst,
   table: string,
   res: IFieldResolver,
+  args: unknown[],
 ): { sql: string; argCount: number } {
-  const where = renderWhere(ast.conditions, res)
+  const where = renderWhere(ast.conditions, res, args)
   const sql = `SELECT EXISTS(SELECT 1 FROM ${table}${where.sql} LIMIT 1) AS "exists"`
   return { sql, argCount: where.argCount }
 }
@@ -177,8 +191,9 @@ function buildDeleteSql(
   ast: IQueryAst,
   table: string,
   res: IFieldResolver,
+  args: unknown[],
 ): { sql: string; argCount: number } {
-  const where = renderWhere(ast.conditions, res)
+  const where = renderWhere(ast.conditions, res, args)
   const sql = `DELETE FROM ${table}${where.sql}`
   return { sql, argCount: where.argCount }
 }
@@ -187,15 +202,18 @@ function buildDeleteSql(
 export function buildWhereClause(
   conditions: IQueryCondition[],
   promotedColumns: IPromotedColumns = [],
+  args: unknown[] = [],
 ): { sql: string; argCount: number } {
-  return renderWhere(conditions, resolverFor(promotedColumns))
+  return renderWhere(conditions, resolverFor(promotedColumns), args)
 }
 
+/** `args` are those of the call: whether they are text decides how JSON fields are compared. */
 export function buildQuerySql(
   ast: IQueryAst,
   table: string,
   columns: string,
   promotedColumns: IPromotedColumns = [],
+  args: unknown[] = [],
 ): IBuiltQuery {
   const res = resolverFor(promotedColumns)
   let sql: string
@@ -204,25 +222,25 @@ export function buildQuerySql(
   switch (ast.prefix) {
     case 'find':
     case 'findOne': {
-      const r = buildSelectSql(ast, table, columns, res)
+      const r = buildSelectSql(ast, table, columns, res, args)
       sql = r.sql
       argCount = r.argCount
       break
     }
     case 'count': {
-      const r = buildCountSql(ast, table, res)
+      const r = buildCountSql(ast, table, res, args)
       sql = r.sql
       argCount = r.argCount
       break
     }
     case 'exists': {
-      const r = buildExistsSql(ast, table, res)
+      const r = buildExistsSql(ast, table, res, args)
       sql = r.sql
       argCount = r.argCount
       break
     }
     case 'delete': {
-      const r = buildDeleteSql(ast, table, res)
+      const r = buildDeleteSql(ast, table, res, args)
       sql = r.sql
       argCount = r.argCount
       break

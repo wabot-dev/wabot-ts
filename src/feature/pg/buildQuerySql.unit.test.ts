@@ -7,8 +7,8 @@ import { parseQueryMethodName } from '@/feature/repository'
 const TABLE = '"public"."job"'
 const COLUMNS = '"id", "created_at", "data"'
 
-function build(methodName: string) {
-  return buildQuerySql(parseQueryMethodName(methodName), TABLE, COLUMNS)
+function build(methodName: string, args?: unknown[]) {
+  return buildQuerySql(parseQueryMethodName(methodName), TABLE, COLUMNS, [], args)
 }
 
 function squash(sql: string) {
@@ -72,6 +72,19 @@ test.describe('buildQuerySql', () => {
     test('findByAgeLessThanEqual → ::numeric <=', () => {
       const r = build('findByAgeLessThanEqual')
       assert.match(r.sql, /\(data->>'age'\)::numeric <= \$1::numeric/)
+    })
+
+    test('a range of texts is compared as text, and one of numbers as numbers', () => {
+      const name = 'findByEmailIsNullAndDayGteAndDayLtAndAgeGt'
+      const r = build(name, ['2027-01-01', '2027-02-01', 18])
+      assert.match(
+        squash(r.sql),
+        /\(data->>'day'\) >= \$1::text AND \(data->>'day'\) < \$2::text AND \(data->>'age'\)::numeric > \$3::numeric$/,
+      )
+    })
+
+    test('a number written as text is still a number', () => {
+      assert.match(build('findByAgeGt', ['18']).sql, /::numeric > \$1::numeric/)
     })
 
     test('findByEmailIsNull → IS NULL, no params', () => {
