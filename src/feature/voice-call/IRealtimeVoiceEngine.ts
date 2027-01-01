@@ -73,8 +73,12 @@ export interface IRealtimeVoiceEngineSession {
   appendAudio(audioBase64: string): void
   /** Return the result of a function/tool call to the model. */
   submitToolResult(callId: string, output: string): void
-  /** Ask the model to produce a response now (greeting, or after a tool result). */
-  createResponse(instructions?: string): void
+  /**
+   * Ask the model to produce a response now (greeting, or after a tool result).
+   * `instructions` replace those of the session in this response only, and with
+   * `tools: false` it can only speak.
+   */
+  createResponse(instructions?: string, options?: { tools?: false }): void
   /** Cancel the model's in-progress response (used for barge-in). */
   cancelResponse(): void
   /** Inject a user turn and request a response (e.g. DTMF or a system note). */

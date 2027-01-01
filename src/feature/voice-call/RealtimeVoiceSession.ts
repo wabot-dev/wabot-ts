@@ -4,7 +4,14 @@ import { ICallVoiceRef, IRealtimeModelRef } from '@/feature/mindset'
 import { IToolSchema } from '@/feature/tool'
 import { audioMs, CallerVoice, PAUSE_MS } from './CallerVoice'
 import { CallVoices } from './CallVoices'
-import { END_CALL_TOOL, END_CALL_TOOL_NAME, EndCall, WAIT_TOOL, WAIT_TOOL_NAME } from './EndCall'
+import {
+  END_CALL_TOOL,
+  END_CALL_TOOL_NAME,
+  ENDING,
+  lastWords,
+  WAIT_TOOL,
+  WAIT_TOOL_NAME,
+} from './EndCall'
 import {
   IRealtimeFunctionCall,
   IRealtimeVoiceEngine,
@@ -14,6 +21,7 @@ import {
 } from './IRealtimeVoiceEngine'
 import { IVoiceCallConnection } from './IVoiceCallConnection'
 import { IVoiceMediaStream } from './IVoiceMediaStream'
+import { askIfThere, Silence, SILENCE_SECONDS } from './Silence'
 import { SpokenVoiceEngineSession } from './SpokenVoiceEngineSession'
 
 export interface IRealtimeVoiceSessionOptions {
@@ -37,6 +45,12 @@ export interface IRealtimeVoiceSessionOptions {
   greeting?: string
   /** Tune how long the bot waits for the caller to finish before it replies. */
   turnDetection?: ITurnDetectionConfig
+  /**
+   * After so many seconds in which nobody speaks, the bot asks if they are still
+   * there. If they do not answer, it says goodbye and hangs up. Default 10 (none
+   * without `endCall`); with `false`, only the limit of the call ends it.
+   */
+  silenceSeconds?: number | false
   /** Expose a built-in `end_call` tool so the bot can hang up (default true). */
   endCall?: boolean
 }
@@ -45,14 +59,23 @@ export interface IRealtimeVoiceSessionOptions {
  * caller's mic hostage — after this the session resumes full duplex. */
 const GREETING_GUARD_TIMEOUT_MS = 15000
 
-/** Safety cap on waiting for the goodbye to finish generating before hangup, so
- * a missing `response.done` can't leave the call open indefinitely. */
-const HANGUP_RESPONSE_TIMEOUT_MS = 5000
+/** Safety cap on waiting for the response that called a tool to end, so a missing
+ * `response.done` can't leave the bot silent. */
+const RESPONSE_DONE_TIMEOUT_MS = 5000
 
 /** How much voice stops the bot when the app does not say. A noise lasts less. */
 const INTERRUPT_AFTER_MS = 250
 /** Up to here there was no voice, only a click: nobody says anything so short. */
 const CLICK_MS = 80
+const WATCH_EVERY_MS = 500
+/** What stops the last words of the bot: a "bye, thanks" over them does not. */
+const INTERRUPT_GOODBYE_AFTER_MS = 1000
+/** In a noisy line, where the caller seems to speak all the time, the bot can still hang up. */
+const MAX_GOODBYES = 3
+/** After its last words, in case they say something. */
+const AFTER_GOODBYE_MS = 1000
+/** They said something, and it is not known if they finished. */
+const AFTER_GOODBYE_HEARING_MS = 5000
 
 /**
  * Bridges a telephony media stream to a realtime speech engine: pumps audio
@@ -67,12 +90,20 @@ export class RealtimeVoiceSession {
    * is held back and barge-in is suppressed so line echo/noise can't clip it. */
   private greetingActive = false
   private greetingTimer?: ReturnType<typeof setTimeout>
-  /** One-shot callbacks released on the next `response.done` — lets the hangup
-   * flow wait for the goodbye to finish generating before draining playback. */
+  /** One-shot callbacks released on the next `response.done`. */
   private responseDoneWaiters: (() => void)[] = []
   /** Tools running, or done and waiting for the response that called them to end. */
   private callsInProgress = 0
-  private endCall = new EndCall()
+  /** The call ends once the bot says its last words: why. */
+  private leaving?: 'bot-ended' | 'silence'
+  /** If the bot ends the call now, it has nothing else to say. */
+  private saidGoodbye = false
+  private goodbyes = 0
+  private hangingUp = false
+  /** Since when nobody has the turn. */
+  private idleSince = 0
+  private silence: Silence
+  private watch?: ReturnType<typeof setInterval>
   /** When the audio given to the caller will have sounded. */
   private soundsUntil = 0
   /** An answer was asked for, and nothing of it has been heard. */
@@ -91,6 +122,11 @@ export class RealtimeVoiceSession {
     private options: IRealtimeVoiceSessionOptions,
   ) {
     this.voice = new CallerVoice(media.format)
+    const { silenceSeconds = options.endCall !== false && SILENCE_SECONDS } = options
+    if (silenceSeconds !== false && !(silenceSeconds > 0)) {
+      throw new Error(`silenceSeconds must be more than 0, or false (got ${silenceSeconds})`)
+    }
+    this.silence = new Silence(silenceSeconds === false ? Infinity : silenceSeconds * 1000)
   }
 
   static async start(options: IRealtimeVoiceSessionOptions): Promise<RealtimeVoiceSession> {
@@ -116,6 +152,8 @@ export class RealtimeVoiceSession {
 
   private wire() {
     const engine = this.engineSession
+    this.watch = setInterval(() => this.watchSilence(), WATCH_EVERY_MS)
+    this.watch.unref?.()
 
     this.media.onAudio((audio) => {
       this.voice.heard(audio)
@@ -127,10 +165,9 @@ export class RealtimeVoiceSession {
     })
     this.media.onDtmf((digit) => {
       this.logger.debug('caller dtmf', { digit })
-      this.endCall.callerSpoke()
+      this.callerSpoke()
       // Surface keypad input to the model so it can react (IVR-style flows).
-      this.awaitingAnswer = true
-      engine.sendUserText(`The caller pressed the keypad digit "${digit}".`)
+      this.tell(`The caller pressed the keypad digit "${digit}".`)
     })
     this.media.onClose(() => this.close('caller-hangup'))
 
@@ -147,7 +184,7 @@ export class RealtimeVoiceSession {
       if (!engine.onSpeechStopped) return this.interrupt()
       this.hearing = true
       this.voice.begin()
-      if (this.botHasTheTurn && this.interruptAfterMs > 0) this.listen()
+      if (this.botIsHeard && this.interruptAfterMs > 0) this.listen()
       else this.interrupt()
     })
     engine.onSpeechStopped?.(() => {
@@ -155,13 +192,13 @@ export class RealtimeVoiceSession {
       const { turnMs: voiceMs } = this.voice
       const wasOnlyAClick = this.hearing && voiceMs <= CLICK_MS
       // It was noise, or an "aha": the bot goes on.
-      const wasNotForTheBot = !this.callerSpeaking && this.botHasTheTurn
+      const wasNotForTheBot = !this.callerSpeaking && this.botHasTheTurn && !this.leaving
       this.hearing = this.callerSpeaking = false
       this.duck(false)
       const isAnswered = !wasOnlyAClick && !wasNotForTheBot
       this.logger.debug('the caller finished', { callId, voiceMs, isAnswered })
       if (!isAnswered) return
-      this.endCall.callerSpoke()
+      this.callerSpoke()
       this.answer()
     })
     // The greeting turn is over once its response finishes generating AND has
@@ -169,8 +206,7 @@ export class RealtimeVoiceSession {
     // echo of the tail trip barge-in and clip it. Fall back to the guard timeout.
     engine.onResponseDone?.(() => {
       this.awaitingAnswer = false
-      // Release anyone waiting for the model to finish generating (e.g. the
-      // hangup flow, which drains playback only once the goodbye is complete).
+      // Release anyone waiting for the model to finish generating.
       const waiters = this.responseDoneWaiters
       this.responseDoneWaiters = []
       for (const waiter of waiters) waiter()
@@ -189,6 +225,7 @@ export class RealtimeVoiceSession {
         this.logger.debug('realtime cancel raced response completion')
         return
       }
+      this.awaitingAnswer = false
       this.logger.error(
         'realtime engine error',
         error instanceof Error ? { message: error.message } : { error },
@@ -198,7 +235,9 @@ export class RealtimeVoiceSession {
   }
 
   private get interruptAfterMs(): number {
-    return this.options.turnDetection?.interruptAfterMs ?? INTERRUPT_AFTER_MS
+    const ms = this.options.turnDetection?.interruptAfterMs ?? INTERRUPT_AFTER_MS
+    if (!this.leaving) return ms
+    return this.goodbyes > MAX_GOODBYES ? Infinity : Math.max(ms, INTERRUPT_GOODBYE_AFTER_MS)
   }
 
   /** It speaks, or is about to: a sound now may not be for it. */
@@ -206,16 +245,73 @@ export class RealtimeVoiceSession {
     return this.awaitingAnswer || this.callsInProgress > 0 || this.soundsUntil > Date.now()
   }
 
+  /** A short sound does not take the turn from it. */
+  private get botIsHeard(): boolean {
+    return this.botHasTheTurn || this.leaving !== undefined
+  }
+
   private answer(instructions?: string) {
     this.awaitingAnswer = true
     this.engineSession.createResponse(instructions)
+  }
+
+  /** They said something, that nobody has answered yet. */
+  private callerSpoke() {
+    // To its goodbye: a "bye" too, or one more thing. The model knows which.
+    this.saidGoodbye = this.leaving !== undefined
+    this.leaving = undefined
+    this.silence.callerSpoke()
+  }
+
+  private sayGoodbye(reason: 'bot-ended' | 'silence') {
+    this.leaving = reason
+    this.goodbyes++
+    this.awaitingAnswer = true
+    const instructions = lastWords(this.options.instructions, reason !== 'silence')
+    this.engineSession.createResponse(instructions, { tools: false })
+    // Whatever happens with it, the call ends.
+    void this.waitForResponseDone().then(() => (this.awaitingAnswer = false))
+  }
+
+  /** Something that happened, for the model to answer. */
+  private tell(event: string) {
+    this.awaitingAnswer = true
+    this.engineSession.sendUserText(event)
+  }
+
+  private watchSilence() {
+    const callerSpeaks = this.callerSpeaking && this.voice.turnMs > CLICK_MS
+    if (this.greetingActive || callerSpeaks || this.botHasTheTurn) {
+      this.idleSince = Date.now()
+      return this.silence.isBroken()
+    }
+    if (this.leaving) return this.hangUp(this.leaving)
+    const next = this.silence.next()
+    if (!next) return
+    this.logger.debug('nobody speaks', { callId: this.options.connection.callId, next })
+    if (next === 'goodbye') return this.sayGoodbye('silence')
+    this.saidGoodbye = true // or it is asked to say so, by not ending the call
+    this.tell(askIfThere(this.options.silenceSeconds || SILENCE_SECONDS))
+  }
+
+  /** The bot has said its last words: they have a moment to say something. */
+  private hangUp(reason: string) {
+    const isHeard = this.hearing && this.voice.turnMs > CLICK_MS
+    const waitMs = isHeard ? AFTER_GOODBYE_HEARING_MS : AFTER_GOODBYE_MS
+    if (this.hangingUp || Date.now() - this.idleSince < waitMs) return
+    this.hangingUp = true
+    // By now all should have sounded, unless the line is slow.
+    void Promise.resolve(this.media.waitForDrain?.()).then(() => {
+      this.hangingUp = false
+      if (this.leaving) this.close(reason)
+    })
   }
 
   /** Something is heard as the bot speaks: stop when it proves to be the caller. */
   private listen() {
     if (this.callerSpeaking) return
     const { soundMs, quietMs } = this.voice
-    if (this.botHasTheTurn && soundMs >= this.interruptAfterMs) return this.interrupt()
+    if (this.botIsHeard && soundMs >= this.interruptAfterMs) return this.interrupt()
     this.duck(this.botHasTheTurn && quietMs < PAUSE_MS)
   }
 
@@ -232,7 +328,8 @@ export class RealtimeVoiceSession {
   private interrupt() {
     const engine = this.engineSession
     this.callerSpeaking = engine.onSpeechStopped !== undefined
-    this.endCall.callerSpoke()
+    this.leaving = undefined
+    this.saidGoodbye = false
     const unheardMs = Math.round(this.soundsUntil - Date.now())
     this.soundsUntil = 0
     this.awaitingAnswer = false
@@ -274,67 +371,65 @@ export class RealtimeVoiceSession {
         clearTimeout(timer)
         resolve()
       }
-      const timer = setTimeout(done, HANGUP_RESPONSE_TIMEOUT_MS)
+      const timer = setTimeout(done, RESPONSE_DONE_TIMEOUT_MS)
       timer.unref?.()
       this.responseDoneWaiters.push(done)
     })
   }
 
   private async handleFunctionCall(call: IRealtimeFunctionCall) {
+    this.awaitingAnswer = false
     if (call.name === WAIT_TOOL_NAME) {
       // Nothing is asked for after it: the turn is still of the caller.
       this.engineSession.submitToolResult(call.callId, 'Listening.')
+      this.silence.botWaits()
       this.logger.debug('the bot waits for the caller to go on')
-      return
-    }
-    const notYet = call.name === END_CALL_TOOL_NAME ? this.endCall.check() : undefined
-    if (call.name === END_CALL_TOOL_NAME && !notYet) {
-      this.engineSession.submitToolResult(call.callId, 'Call ended.')
-      // Wait for the goodbye to finish *generating* before we drain and hang up.
-      // end_call can fire while the model is still streaming the goodbye audio;
-      // draining then would only flush the part queued so far and clip the last
-      // words. `response.done` means the goodbye is fully queued to Twilio, so
-      // the drain that follows can wait for it to actually play out.
-      await this.waitForResponseDone()
-      await this.media.waitForDrain?.()
-      this.close('bot-ended')
-      return
-    }
-
-    const callFunction = notYet ? async () => notYet : this.options.callFunction
-    if (!callFunction) {
-      this.engineSession.submitToolResult(call.callId, 'No tool handler is configured')
-      this.answer()
       return
     }
     // The model may still be generating the response that made this call, and
     // providers reject a new one until it ends: the bot would stay silent.
     const generated = this.waitForResponseDone()
     this.callsInProgress++
-    try {
-      const result = await callFunction(call.name, call.arguments || '{}')
-      this.engineSession.submitToolResult(call.callId, result)
-    } catch (error) {
-      this.logger.error(
-        `tool '${call.name}' failed`,
-        error instanceof Error ? { message: error.message } : { error },
-      )
-      this.engineSession.submitToolResult(
-        call.callId,
-        `Error: ${error instanceof Error ? error.message : 'unknown error'}`,
-      )
-    }
+    if (call.name === END_CALL_TOOL_NAME) this.endCall(call.callId)
+    else this.engineSession.submitToolResult(call.callId, await this.runTool(call))
     await generated
     // Several calls of one response get one answer, with all their results.
     if (--this.callsInProgress > 0 || this.closed) return
     // Not over the caller: they are answered, with this too, when they finish.
-    if (!this.callerSpeaking) this.answer()
+    if (this.callerSpeaking) return
+    if (!this.leaving) this.answer()
+    else if (!this.saidGoodbye) this.sayGoodbye(this.leaving)
+  }
+
+  /** The bot wants to end the call: after all that it was doing, and its last words. */
+  private endCall(callId: string) {
+    this.engineSession.submitToolResult(callId, ENDING)
+    const { saidGoodbye } = this
+    this.logger.debug('the bot wants to hang up', {
+      callId: this.options.connection.callId,
+      saidGoodbye,
+    })
+    // An engine without `tools: false` can use it in the last words.
+    if (this.leaving) this.saidGoodbye = true
+    else if (!this.callerSpeaking) this.leaving = 'bot-ended'
+  }
+
+  private async runTool({ name, arguments: args }: IRealtimeFunctionCall): Promise<string> {
+    if (!this.options.callFunction) return 'No tool handler is configured'
+    try {
+      return await this.options.callFunction(name, args || '{}')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : undefined
+      this.logger.error(`tool '${name}' failed`, message ? { message } : { error })
+      return `Error: ${message ?? 'unknown error'}`
+    }
   }
 
   /** Ends the call and tears down both the engine and the media stream. */
   close(reason?: string) {
     if (this.closed) return
     this.closed = true
+    clearInterval(this.watch)
     this.hearing = false
     this.endGreeting()
     // Release anyone still awaiting response completion so their wait unwinds

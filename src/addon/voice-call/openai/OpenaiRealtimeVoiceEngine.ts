@@ -165,7 +165,7 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   /** The message that the text arriving now is part of. */
   private textItem?: string
   /** A response asked for while another was active: OpenAI takes one at a time. */
-  private queuedResponse?: { instructions?: string }
+  private queuedResponse?: { instructions?: string; options?: { tools?: false } }
 
   constructor(
     private socket: IRealtimeSocket,
@@ -215,14 +215,16 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
     )
   }
 
-  createResponse(instructions?: string) {
+  createResponse(instructions?: string, options?: { tools?: false }) {
     if (this.responseActive) {
-      this.queuedResponse = { instructions }
+      this.queuedResponse = { instructions, options }
       return
     }
-    this.socket.send(
-      JSON.stringify({ type: 'response.create', response: instructions ? { instructions } : {} }),
-    )
+    const response = {
+      ...(instructions ? { instructions } : {}),
+      ...(options?.tools === false ? { tool_choice: 'none' } : {}),
+    }
+    this.socket.send(JSON.stringify({ type: 'response.create', response }))
   }
 
   cancelResponse() {
@@ -315,7 +317,7 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   private sendQueuedResponse() {
     const queued = this.queuedResponse
     this.queuedResponse = undefined
-    if (queued) this.createResponse(queued.instructions)
+    if (queued) this.createResponse(queued.instructions, queued.options)
   }
 
   private handleMessage(raw: string) {

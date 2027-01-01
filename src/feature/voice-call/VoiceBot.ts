@@ -16,6 +16,12 @@ export interface IVoiceAnswerOptions {
   /** Tune how long the bot waits for the caller to finish before it replies. */
   turnDetection?: ITurnDetectionConfig
   /**
+   * After so many seconds in which nobody speaks, the bot asks if they are still
+   * there. If they do not answer, it says goodbye and hangs up. Default 10; with
+   * `false`, only the limit of the call ends it.
+   */
+  silenceSeconds?: number | false
+  /**
    * Record the call, to play it with `CallRecordings`. The person is not told:
    * say it in the `greeting`, as the law of many places asks.
    */
@@ -61,6 +67,7 @@ export class VoiceBot {
       defaultVoice: call.voice,
       greeting: options.greeting ?? call.greeting,
       turnDetection: options.turnDetection,
+      silenceSeconds: options.silenceSeconds,
     })
   }
 

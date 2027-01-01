@@ -337,10 +337,11 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     const socket = new FakeSocket()
     const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
     socket.emitMessage({ type: 'response.created' })
-    session.createResponse('next')
+    session.createResponse('next', { tools: false })
     assert.equal(socket.sent.length, 0)
     socket.emitMessage({ type: 'response.done' })
-    assert.deepEqual(socket.last(), { type: 'response.create', response: { instructions: 'next' } })
+    const response = { instructions: 'next', tool_choice: 'none' } // it can only speak
+    assert.deepEqual(socket.last(), { type: 'response.create', response })
     socket.emitMessage({ type: 'response.done' })
     assert.equal(socket.sent.length, 1)
   })

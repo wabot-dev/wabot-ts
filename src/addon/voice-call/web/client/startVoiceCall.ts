@@ -20,6 +20,7 @@ export type VoiceCallState = 'connecting' | 'listening' | 'speaking' | 'ended'
  *
  * - `hung-up`: the page did, with `hangUp()` or its `signal`.
  * - `bot-ended`: the bot said goodbye.
+ * - `silence`: nobody spoke, and the bot hung up.
  * - `time-limit`: it reached the `maxSeconds` of its link.
  * - `failed`: the app could not go on with it.
  * - `shutdown`: the app is restarting.
@@ -31,6 +32,7 @@ export type VoiceCallState = 'connecting' | 'listening' | 'speaking' | 'ended'
 export type VoiceCallEnd =
   | 'hung-up'
   | 'bot-ended'
+  | 'silence'
   | 'time-limit'
   | 'failed'
   | 'shutdown'

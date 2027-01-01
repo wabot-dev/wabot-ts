@@ -3,12 +3,33 @@ import type { IToolSchema } from '@/feature/tool'
 /** Name of the built-in tool the model can call to end the call. */
 export const END_CALL_TOOL_NAME = 'end_call'
 
+/**
+ * It does not hang up at once. Some models say what they are about to do before
+ * using any tool ("I will end the call with a short goodbye"), or announce an
+ * answer that they would give after it. So they use it without a word, and then
+ * they are asked for their last words, without tools to announce.
+ */
 export const END_CALL_TOOL: IToolSchema = {
   language: 'english',
   name: END_CALL_TOOL_NAME,
   description:
-    'End the phone call. Only call this after you have answered the caller and said goodbye: nothing that you say later is heard.',
+    'End the call. Call it as soon as the conversation is over: they say goodbye, or need nothing else. Say nothing before it, not even goodbye: right after it you say your last words, and then the line is cut.',
   parameters: [],
+}
+
+/** What the model gets from it. */
+export const ENDING = '{"status":"ending"}'
+
+/** The instructions of the answer that says the last words, after those of the bot. */
+export function lastWords(instructions: string, isSomebodyThere = true): string {
+  const why = isSomebodyThere
+    ? 'These are the last words that the caller hears from you. Only if they asked something that you have not answered, answer it. Then say goodbye'
+    : 'Nobody has said anything for a while. In case they still hear you, say goodbye'
+  return `${instructions}
+
+# The call ends after this
+
+${why} as people do on the phone: in one short sentence, in the language of the call, without repeating what you already said. Ask nothing, and do not say that you are going to say goodbye or to end the call.`
 }
 
 /** Name of the built-in tool the model calls to go on listening, without saying anything. */
@@ -20,34 +41,4 @@ export const WAIT_TOOL: IToolSchema = {
   description:
     'Say nothing and keep listening. Call it, without a word before or after, when the caller has not finished: they only hesitated ("umm", "let me think"), or what was heard is silence, noise or speech that is not for you. Not for a request that you did not understand: ask about it.',
   parameters: [],
-}
-
-const CHECK =
-  'Not yet: the caller is still on the line. If you have not answered what they asked, or not said goodbye, do it now. If you did both, call end_call again without saying anything.'
-
-/** In a noisy line, where the caller seems to speak all the time, the bot can still hang up. */
-const MAX_CHECKS = 3
-
-/**
- * When the bot may hang up. Some models use a tool right after announcing what
- * they are going to say ("Let me answer that carefully"), and say it once they
- * have its result. With this tool there is no later: the caller, maybe asking
- * for help, would hear the line go dead. So the first time they are asked.
- */
-export class EndCall {
-  private asked = false
-  private checks = 0
-
-  /** The model wants to end the call. Returns what to tell it, or nothing if the call ends. */
-  check(): string | undefined {
-    if (this.asked || this.checks >= MAX_CHECKS) return undefined
-    this.asked = true
-    this.checks++
-    return CHECK
-  }
-
-  /** The caller said something else, that nobody has answered yet. */
-  callerSpoke(): void {
-    this.asked = false
-  }
 }

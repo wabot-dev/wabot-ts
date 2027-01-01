@@ -54,8 +54,8 @@ export class SpokenVoiceEngineSession implements IRealtimeVoiceEngineSession {
   submitToolResult(callId: string, output: string) {
     this.session.submitToolResult(callId, output)
   }
-  createResponse(instructions?: string) {
-    this.session.createResponse(instructions)
+  createResponse(instructions?: string, options?: { tools?: false }) {
+    this.session.createResponse(instructions, options)
   }
   sendUserText(text: string) {
     this.session.sendUserText(text)

@@ -48,6 +48,7 @@ useMemoryRepositories()
 class FakeSession {
   heard: string[] = []
   results: string[] = []
+  lastWords = 0
   closed = false
   audio = (_: string) => {}
   speech = () => {}
@@ -59,7 +60,9 @@ class FakeSession {
   submitToolResult(_id: string, output: string) {
     this.results.push(output)
   }
-  createResponse() {}
+  createResponse(_?: string, options?: { tools?: false }) {
+    if (options?.tools === false) this.lastWords++
+  }
   cancelResponse() {}
   sendUserText() {}
   close() {
@@ -344,10 +347,10 @@ test.describe('WebVoiceChannel', () => {
     const page = await connect((await create()).url)
     await until(() => sessions.length === 1)
     const { session } = sessions[0]
-    for (const callId of ['c1', 'c2']) {
-      session.call({ callId, name: 'end_call', arguments: '{}' })
-      session.done()
-    }
+    session.call({ callId: 'c1', name: 'end_call', arguments: '{}' })
+    session.done()
+    await until(() => session.lastWords > 0)
+    session.done()
     await until(() => page.messages.some((m) => m.type === 'drain'))
     assert.equal(page.ws.readyState, WebSocket.OPEN)
     const { id } = page.messages.find((m) => m.type === 'drain')

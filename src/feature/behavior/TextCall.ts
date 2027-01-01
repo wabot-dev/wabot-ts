@@ -1,5 +1,5 @@
 import type { IRealtimeFunctionCall, IRealtimeVoiceEngineSession } from '@/feature/voice-call'
-import { END_CALL_TOOL_NAME, EndCall, WAIT_TOOL_NAME } from '@/feature/voice-call/EndCall'
+import { END_CALL_TOOL_NAME, ENDING, lastWords, WAIT_TOOL_NAME } from '@/feature/voice-call/EndCall'
 import { withoutTokens } from '@/feature/voice-call/SpeechText'
 import type { IBehaviorTestLine } from './BehaviorTest'
 
@@ -16,12 +16,14 @@ export class TextCall {
   private answered = false
   private running: Promise<void>[] = []
   private rounds = 0
-  private endCall = new EndCall()
+  /** It wants to hang up, and then it is asked for its last words. */
+  private goodbye?: 'wanted' | 'asked'
   private waiting?: { resolve: () => void; reject: (error: Error) => void }
   private broken?: Error
 
   constructor(
     private session: IRealtimeVoiceEngineSession,
+    private instructions: string,
     private lines: IBehaviorTestLine[],
     private callTool: (name: string, args: string) => Promise<string>,
   ) {
@@ -49,7 +51,6 @@ export class TextCall {
   async say(text: string): Promise<void> {
     this.lines.push({ who: 'caller', text })
     this.answered = false
-    this.endCall.callerSpoke()
     await this.wait(() => this.session.sendUserText(text))
     // Some models give an empty answer now and then. On the phone they ask again.
     if (!this.answered) await this.wait(() => this.session.createResponse())
@@ -83,6 +84,7 @@ export class TextCall {
     this.note()
     const running = this.running.splice(0)
     await Promise.all(running)
+    if (this.goodbye === 'asked') this.ended = this.answered = true
     if (running.length === 0 || this.ended) {
       this.waiting?.resolve()
       this.waiting = undefined
@@ -91,19 +93,17 @@ export class TextCall {
     if (++this.rounds > MAX_TOOL_ROUNDS) {
       throw new Error(`The model used tools ${MAX_TOOL_ROUNDS} times in a row without answering`)
     }
+    if (this.broken) return
     // Several calls of one response get one answer, with all their results.
-    if (!this.broken) this.session.createResponse()
+    if (!this.goodbye) return this.session.createResponse()
+    this.goodbye = 'asked'
+    this.session.createResponse(lastWords(this.instructions), { tools: false })
   }
 
   private async run({ callId, name, arguments: args }: IRealtimeFunctionCall): Promise<void> {
     if (name === END_CALL_TOOL_NAME) {
-      const notYet = this.endCall.check()
-      if (notYet) {
-        this.session.submitToolResult(callId, notYet)
-        return
-      }
-      this.ended = this.answered = true
-      this.session.submitToolResult(callId, 'Call ended.')
+      this.goodbye ??= 'wanted'
+      this.session.submitToolResult(callId, ENDING)
       return
     }
     const line = { who: 'tool' as const, tool: name, args: args || '{}', result: '' }

@@ -157,8 +157,9 @@ export class BehaviorTester {
         [ChatAdapter, adapter], // for the agents that it asks
       ])
       const models = await trial.bot.resolveModels('llm')
-      session = await this.openSession(trial, count)
-      call = new TextCall(session, lines, this.toolCaller(trial, metadata))
+      const instructions = await trial.bot.systemPrompt()
+      session = await this.openSession(trial, instructions, count)
+      call = new TextCall(session, instructions, lines, this.toolCaller(trial, metadata))
       const caller = new SimulatedCaller(adapter, models, kase.caller)
 
       let endedBy: IBehaviorConversation['endedBy'] = 'limit'
@@ -192,6 +193,7 @@ export class BehaviorTester {
 
   private async openSession(
     { bot }: ITrial,
+    instructions: string,
     count: (usage: ILanguageModelUsage) => void,
   ): Promise<IRealtimeVoiceEngineSession> {
     // Only the first: another one would answer for a model that nobody tested.
@@ -200,7 +202,7 @@ export class BehaviorTester {
       provider,
       model,
       keyId,
-      instructions: await bot.systemPrompt(),
+      instructions,
       tools: withCallTools(await bot.offeredTools(), true),
       audioFormat: 'g711_ulaw',
       output: 'text',
