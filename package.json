@@ -1,6 +1,6 @@
 {
   "name": "@wabot-dev/framework",
-  "version": "3.0.0-beta.0",
+  "version": "3.0.0-beta.1",
   "description": "The TypeScript framework your coding agent builds with: chat and voice bots, MCP servers, APIs and web apps",
   "type": "module",
   "main": "dist/src/index.js",
