@@ -6,6 +6,9 @@ export interface ITwilioMediaSocket {
   close(): void
 }
 
+/** Audio kept while the engine connects: 15 seconds, in base64. */
+const MAX_BUFFERED_LENGTH = (15 * 8000 * 4) / 3
+
 export interface ITwilioStreamStart {
   streamSid: string
   callSid?: string
@@ -20,14 +23,17 @@ export interface ITwilioStreamStart {
  *
  * The `streamSid` needed to send audio back only arrives with the `start`
  * event, so `onStart` fires once it's known (that's when a session should be
- * started). Inbound audio that arrives before a listener is attached is buffered.
+ * started). Inbound audio that arrives after it, and before a listener is attached,
+ * is buffered.
  */
 export class TwilioVoiceMediaStream implements IVoiceMediaStream {
   readonly format: VoiceAudioFormat = 'g711_ulaw'
 
   private streamSid?: string
+  private started = false
   private closed = false
   private audioBuffer: string[] = []
+  private bufferedLength = 0
   private audioListeners: ((audioBase64: string) => void)[] = []
   private dtmfListeners: ((digit: string) => void)[] = []
   private closeListeners: (() => void)[] = []
@@ -119,15 +125,16 @@ export class TwilioVoiceMediaStream implements IVoiceMediaStream {
 
   /** Feed a raw Twilio WebSocket text message. */
   handleMessage(raw: string) {
-    let msg: Record<string, any>
+    let msg: Record<string, any> | null
     try {
       msg = JSON.parse(raw)
     } catch {
       return
     }
 
-    switch (msg.event) {
+    switch (msg?.event) {
       case 'start': {
+        this.started = true
         const start = msg.start ?? {}
         this.streamSid = start.streamSid ?? msg.streamSid
         const info: ITwilioStreamStart = {
@@ -143,7 +150,9 @@ export class TwilioVoiceMediaStream implements IVoiceMediaStream {
         if (typeof payload !== 'string') break
         if (this.audioListeners.length > 0) {
           this.audioListeners.forEach((l) => l(payload))
-        } else {
+        } else if (this.started && this.bufferedLength + payload.length <= MAX_BUFFERED_LENGTH) {
+          // Before the start it is not known if it is a call, and it could be anybody.
+          this.bufferedLength += payload.length
           this.audioBuffer.push(payload)
         }
         break

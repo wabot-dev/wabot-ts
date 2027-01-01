@@ -81,14 +81,14 @@ interface IVoiceCallConnection {
 })
 ```
 
-| Option                      | Type                                    | Notes                                                                                                                                                                 |
-| --------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `publicBaseUrl`             | `string \| ConfigReference<string>`     | Builds the webhook + `wss://` media URL.                                                                                                                              |
-| `webhookPath` / `mediaPath` | `string \| ConfigReference<string>`     | Default `/voice/twilio/incoming` and `/voice/twilio/media`. Give each channel distinct paths if you register more than one.                                           |
-| `voice`                     | `string \| ConfigReference<string>`     | Provider voice name.                                                                                                                                                  |
-| `verifySignature`           | `boolean \| ConfigReference<boolean>`   | Validate `X-Twilio-Signature`; invalid/missing → 403, no stream.                                                                                                      |
-| `authToken`                 | `string \| ConfigReference<string>`     | Token used to verify; multi-account routes also try the token of the account owning `To` (see below).                                                                 |
-| `numbers`                   | `string[] \| ConfigReference<string[]>` | Caller-ID numbers Twilio routes to this webhook. Lets **outbound** calls pick this channel by `from` — only needed to disambiguate when you declare several channels. |
+| Option                      | Type                                    | Notes                                                                                                                                                                                                            |
+| --------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publicBaseUrl`             | `string \| ConfigReference<string>`     | Builds the webhook + `wss://` media URL.                                                                                                                                                                         |
+| `webhookPath` / `mediaPath` | `string \| ConfigReference<string>`     | Default `/voice/twilio/incoming` and `/voice/twilio/media`. Give each channel distinct paths if you register more than one.                                                                                      |
+| `voice`                     | `string \| ConfigReference<string>`     | Provider voice name.                                                                                                                                                                                             |
+| `verifySignature`           | `boolean \| ConfigReference<boolean>`   | Validate `X-Twilio-Signature` (invalid/missing → 403) and accept only audio streams of calls Twilio announced. Off by default: **turn it on in production**, or anyone can talk to the bot as any caller number. |
+| `authToken`                 | `string \| ConfigReference<string>`     | Token used to verify; multi-account routes also try the token of the account owning `To` (see below).                                                                                                            |
+| `numbers`                   | `string[] \| ConfigReference<string[]>` | Caller-ID numbers Twilio routes to this webhook. Lets **outbound** calls pick this channel by `from` — only needed to disambiguate when you declare several channels.                                            |
 
 Config values may be literals or **core config references** (`str`/`bool`/`strArr` from `@wabot-dev/framework`, resolved from env like the chat decorators — `twilio.verify.signature` → `TWILIO_VERIFY_SIGNATURE`, `:` gives the default). Point each Twilio number's Voice webhook (HTTP POST) at the channel's `webhookPath`. One route serves any number of numbers/accounts — Twilio always sends `To`.
 
@@ -172,7 +172,7 @@ A **chat** mindset that declares `speechToText` / `textToSpeech` in `models()` w
 - Keep controllers thin: pick a bot (optionally by `call.connection.to`) and `await bot.answer(call, { greeting })`. Business logic lives in modules/services.
 - `@voiceBot(Mindset)` is a parameter decorator — constructors only. Prefer one controller routing between several `@voiceBot(...)` over many controllers.
 - Register more than one `@twilioVoice` only with **distinct** `webhookPath` and `mediaPath` (the media WS upgrade keys on `mediaPath`), and give each its own `numbers` so outbound calls can pick a channel by `from`.
-- Enable `verifySignature` in production; keep it off for local ngrok dev if you can't reproduce Twilio's signature.
+- Enable `verifySignature` in production: `connection.from` can only be trusted with it on. Keep it off for local ngrok dev if you can't reproduce Twilio's signature.
 - Consent is yours to enforce — check it before `initiate`, never assume the framework gates calls.
 - Multi-instance: outbound per-call greeting routing uses an in-process `OutboundCallIntents`, so dial from one instance or use sticky routing. Inbound has no such constraint.
 
