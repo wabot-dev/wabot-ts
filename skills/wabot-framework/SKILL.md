@@ -40,6 +40,8 @@ An integration's SDK is an optional dependency: the app installs it only if it u
 
 The app also owns its tooling as devDependencies — the framework does not install it: `typescript` (^7) and `@yucacodes/ts` (^0.2, the dev runtime; 0.1 does not support TypeScript 7), `esbuild` (`npm run build`), `@types/node`, and `socket.io-client` only to use the socket test harness. Keep them in `devDependencies` so `npm ci --omit=dev` leaves them out of production.
 
+Upgrading an app from 2.x: read [references/upgrade-3.md](references/upgrade-3.md) first. An app with calls stops answering them until its mindset says the realtime model.
+
 ## Production build
 
 `npm run build` bundles the app and the framework into one `dist/entry.js` (plus `dist/ui/` when there are islands). Only `pg` stays outside the bundle by default (`external` in `wabot.build.json` or `package.json#wabot` adds more). So the production image needs `dist/`, `package.json` and the production `node_modules` (`npm ci --omit=dev`) — never the sources or the dev tooling. The template's `Dockerfile` does this in stages: build with every dependency, install production dependencies apart, copy both into a slim runtime that runs `node dist/entry.js` with `WABOT_BUNDLED=1`.
