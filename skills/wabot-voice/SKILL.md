@@ -147,7 +147,7 @@ Add `InitiateCallTools` to a mindset's `tools` to let the bot place a call mid-c
 
 ## The realtime engine (providers)
 
-Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`, model `gpt-realtime`, override with `OPENAI_REALTIME_MODEL`), bridging Twilio Media Streams (G.711 μ-law 8 kHz) end to end.
+Engines carry `@realtimeVoiceEngine({ provider: 'name' })` and implement `IRealtimeVoiceEngine`. The framework ships `OpenaiRealtimeVoiceEngine` (`provider: 'openai'`, model `gpt-realtime-2.1`, override with `OPENAI_REALTIME_MODEL`; OpenAI retires `gpt-realtime` on 2027-01-20), bridging Twilio Media Streams (G.711 μ-law 8 kHz) end to end.
 
 `run()` selects it automatically when `OPENAI_API_KEY` is set. To wire manually (outside the runner):
 

@@ -13,7 +13,8 @@ import {
 import { IRealtimeSocket } from './IRealtimeSocket'
 import { openaiRealtimeWsSocket } from './openaiRealtimeWsSocket'
 
-const DEFAULT_MODEL = 'gpt-realtime'
+// `OPENAI_REALTIME_MODEL` says another. OpenAI retires `gpt-realtime` on 2027-01-20.
+const DEFAULT_MODEL = 'gpt-realtime-2.1'
 const DEFAULT_VOICE = 'alloy'
 /** Fallback so a missing `session.updated` ack can never hang the call. */
 const SESSION_READY_TIMEOUT_MS = 2000
