@@ -171,7 +171,7 @@ They are `CustomError`s with a message for the user, so a REST controller answer
 
 `connect` can also succeed with `status: 'failing'`: the credentials are right and the channel is stored, but the provider could not be set up. Show `lastError` and a button that calls `resume`.
 
-A channel in use becomes `failing` when the provider refuses its credentials, and `active` again once something is sent well. A `failing` channel still receives.
+A channel in use becomes `failing` when the provider refuses its credentials, and `active` again once something is sent well. A `failing` channel still receives. One that could not be set up goes on `failing` although it can send, until `resume` works or something arrives.
 
 The messages of one chat are handled one after the other, in the order they came, so a question does not overtake the photo it is about. With several instances of the app the order is only kept within each one.
 

@@ -94,7 +94,7 @@ describe('ConnectedChannelPgQueries', { skip: !url && 'DATABASE_URL is not set' 
 
     const stored = await repo.findOrThrow(id)
     assert.deepEqual([stored.status, stored.lastError], ['failing', 'Revoked'])
-    stored.markActive()
+    stored.markSetUp()
     await repo.update(stored)
     const { status, lastError, failingSince } = await repo.findOrThrow(id)
     assert.deepEqual([status, lastError, failingSince], ['active', undefined, undefined])

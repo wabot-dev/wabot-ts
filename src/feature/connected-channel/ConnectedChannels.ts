@@ -165,6 +165,7 @@ export class ConnectedChannels {
       // so that removing it also undoes what was set up of it.
       receivesAt: origin === POLLING ? undefined : origin,
       status: 'failing',
+      notSetUp: true,
       lastError: 'It was not set up',
       failingSince: Date.now(),
       behaviorId: req.behaviorId,
@@ -189,7 +190,7 @@ export class ConnectedChannels {
       }
       await this.repository.create(channel)
     })
-    return this.activate(channel, kind)
+    return this.activate(channel.id, kind, origin)
   }
 
   /**
@@ -225,7 +226,8 @@ export class ConnectedChannels {
     const updated = await this.active.update(id, (stored) => {
       stored.setConfig({ ...sealed, label, webhookSecret })
     })
-    return updated.status === 'paused' ? updated : this.activate(updated, kind)
+    if (updated.status === 'paused') return updated
+    return this.activate(id, kind, this.receiver.origin(kind))
   }
 
   /** Answer its calls with another behavior, from the next one on. */
@@ -246,7 +248,10 @@ export class ConnectedChannels {
    */
   async resume(id: string): Promise<ConnectedChannel> {
     const channel = await this.repository.findOrThrow(id)
-    return this.activate(channel, this.offered(channel.to, channel.kind))
+    const kind = this.offered(channel.to, channel.kind)
+    const origin = this.receiver.origin(kind)
+    await this.active.update(id, (stored) => stored.unpause())
+    return this.activate(id, kind, origin)
   }
 
   /**
@@ -257,7 +262,11 @@ export class ConnectedChannels {
    * number did before would be lost. With `force` it is removed all the same.
    * One whose credentials no longer work is always removed.
    */
-  async remove(id: string, { force = false }: { force?: boolean } = {}): Promise<void> {
+  remove(id: string, { force = false }: { force?: boolean } = {}): Promise<void> {
+    return this.settingUp(id, () => this.undo(id, force))
+  }
+
+  private async undo(id: string, force: boolean): Promise<void> {
     const channel = await this.repository.findOrThrow(id)
     const kind = this.connectables.getKind(channel.to, channel.kind)
     if (kind?.deactivate && channel.receivesAt && channel.receivesAt !== POLLING) {
@@ -371,23 +380,30 @@ export class ConnectedChannels {
     }
   }
 
-  private async activate(
-    channel: ConnectedChannel,
-    kind: IConnectableKind,
-  ): Promise<ConnectedChannel> {
-    const { id } = channel
-    const origin = this.receiver.origin(kind)
-    await this.receiver.stopPolling(id)
-    try {
-      channel.markActive(origin) // for its webhook's URL
-      if (origin !== POLLING) await kind.activate?.(this.active.open(channel, kind))
-    } catch (error) {
-      logger.error(`Could not set up the channel ${id} (${kind.title} ${channel.label}):`, error)
-      return this.active.update(id, (stored) => stored.markFailing(reasonOf(error)))
-    }
-    const updated = await this.active.update(id, (stored) => stored.markActive(origin))
-    if (origin === POLLING && !isVoiceKind(kind)) await this.receiver.startPolling(updated, kind)
-    return updated
+  /** Set up the provider. Paused meanwhile, it stays so. */
+  private activate(id: string, kind: IConnectableKind, origin: string): Promise<ConnectedChannel> {
+    return this.settingUp(id, async () => {
+      const channel = await this.repository.findOrThrow(id)
+      await this.receiver.stopPolling(id)
+      try {
+        channel.markSetUp(origin) // only this copy, for its webhook's URL
+        if (origin !== POLLING) await kind.activate?.(this.active.open(channel, kind))
+      } catch (error) {
+        logger.error(`Could not set up the channel ${id} (${kind.title} ${channel.label}):`, error)
+        return this.active.update(id, (stored) => stored.markNotSetUp(reasonOf(error)))
+      }
+      const updated = await this.active.update(id, (stored) => stored.markSetUp(origin))
+      if (origin === POLLING && !isVoiceKind(kind)) await this.receiver.startPolling(updated, kind)
+      return updated
+    })
+  }
+
+  /**
+   * One at a time for each channel: to remove it while it is being set up would
+   * leave the provider calling an address where nobody is.
+   */
+  private settingUp<T>(id: string, work: () => Promise<T>): Promise<T> {
+    return this.locker.withKey(`connected-channel-setup:${id}`).run(work)
   }
 }
 

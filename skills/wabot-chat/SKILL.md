@@ -89,12 +89,25 @@ interface IChatMessage {
   text?: string
   images?: IChatMessageImage[]
   documents?: IChatMessageDocument[]
+  audios?: IChatMessageAudio[]
   object?: object
   metadata?: Record<string, string>
 }
 ```
 
-The `reply` callback comes from the channel — for `@cmd` it writes to stdout of the connected `cmd:channel` client; for `@socket` it emits a Socket.IO event; for `@telegram`/`@whatsApp`/`@wasender` it calls the provider's send API. You always pass an `IChatMessage` (with `text`, `images`, or `documents`); never raw strings.
+The `reply` callback comes from the channel — for `@cmd` it writes to stdout of the connected `cmd:channel` client; for `@socket` it emits a Socket.IO event; for `@telegram`/`@whatsApp`/`@wasender` it calls the provider's send API. You always pass an `IChatMessage`, never raw strings.
+
+**Not every channel sends everything**, and what it does not send is lost without an error:
+
+| Channel                            | What `reply` sends             |
+| ---------------------------------- | ------------------------------ |
+| `@socket`                          | The whole message, as it is    |
+| `@hubspot`                         | `text`, `images`, `documents`  |
+| `@telegram`                        | `text`, and the first `audios` |
+| `@whatsApp`, `@kapso`, `@wasender` | `text`                         |
+| `@slack`, `@cmd`                   | `text`                         |
+
+For an image or a document in the others, put a link in `text`.
 
 A file comes as `base64Url` or as a `publicUrl`. The app only downloads it from public addresses, see `WABOT_PRIVATE_FILE_HOSTS` in `wabot-ops`.
 

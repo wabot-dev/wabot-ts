@@ -10,6 +10,7 @@ import {
   runVoiceCall,
   VoiceSocket,
 } from '@/feature/voice-call'
+import { limitCall } from '@/feature/voice-call/limitCall'
 import { ActiveChannels, CONNECTED_CHANNELS_ROUTE } from './ActiveChannels'
 import { channelInstances } from './channelInstances'
 import { ConnectableMetadataStore } from './ConnectableMetadataStore'
@@ -77,13 +78,14 @@ export class CallReceiver {
       }
       await channelInstances(channel)
       const answer = await kind.answer(this.open(channel, kind), request)
-      await this.active.noteWorking(channel)
+      await this.active.noteWorking(channel, { receives: true })
       return answer
     } catch (error) {
       if (error instanceof BehaviorNotPublishedError) {
         logger.warn(`The channel ${channel.id} cannot take calls yet: ${error.message}`)
         return kind.decline(this.unavailable(channel))
       }
+      if (error instanceof CustomError && error.httpCode === 401) throw error // not the provider
       await this.active.noteFailure(channel.id, error)
       const unavailable = this.unavailable(channel)
       // An error lets the provider do what it has for them, like another URL.
@@ -117,8 +119,7 @@ export class CallReceiver {
     const instances = await channelInstances(channel)
     const connectable = this.connectables.get(channel.to)!
     const { controllerConstructor, functionName, maxSeconds = DEFAULT_MAX_SECONDS } = connectable
-    const limit = setTimeout(() => call.media.hangup('time-limit'), maxSeconds * 1000)
-    call.media.onClose(() => clearTimeout(limit))
+    limitCall(call.media, maxSeconds)
     return [
       { controllerConstructor, functionName, container: this.baseContainer },
       {

@@ -26,6 +26,8 @@ export interface IConnectedChannelData extends IEntityData {
   status: ConnectedChannelStatus
   /** The app's address it was activated with, or `polling`. */
   receivesAt?: string
+  /** The provider was not set up to the end: it may not send anything to the app. */
+  notSetUp?: boolean
   lastError?: string
   failingSince?: number
   behaviorId?: string
@@ -125,14 +127,29 @@ export class ConnectedChannel extends Entity<IConnectedChannelData> {
     this.data.status = 'paused'
   }
 
+  /** @internal To set it up again. */
+  unpause(): void {
+    if (this.data.status !== 'paused') return
+    this.data.status = 'failing'
+    this.markNotSetUp()
+  }
+
   /** @internal */
-  markActive(receivesAt = this.data.receivesAt): void {
-    Object.assign(this.data, {
-      status: 'active',
-      receivesAt,
-      lastError: undefined,
-      failingSince: undefined,
-    })
+  get isSetUp(): boolean {
+    return !this.data.notSetUp
+  }
+
+  /** @internal The provider sends to the app, at this address. What is paused stays so. */
+  markSetUp(receivesAt = this.data.receivesAt): void {
+    Object.assign(this.data, { receivesAt, notSetUp: undefined })
+    if (this.data.status === 'paused') return
+    Object.assign(this.data, { status: 'active', lastError: undefined, failingSince: undefined })
+  }
+
+  /** @internal What is paused stays so. */
+  markNotSetUp(reason = 'It was not set up'): void {
+    this.data.notSetUp = true
+    if (this.data.status !== 'paused') this.markFailing(reason)
   }
 
   /** @internal */

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { Server } from 'node:http'
 import { AddressInfo } from 'node:net'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import express from 'express'
 
 import { InMemoryIdempotency } from '@/addon/idempotency'
@@ -192,6 +192,16 @@ const failsWith = (code: string, httpCode: number) => (error: unknown) => {
   return true
 }
 
+/** Set up the pigeons in another way, until what it returns is called. */
+function setUpWith(
+  setUp: (channel: any, activate: (channel: any) => Promise<void>) => Promise<void>,
+): () => void {
+  const kind = container.resolve(ConnectableMetadataStore).getKind('front-desk', 'pigeon')!
+  const activate = kind.activate!
+  kind.activate = (channel: any) => setUp(channel, activate)
+  return () => void (kind.activate = activate)
+}
+
 test.beforeEach(() => {
   post.calls.length = 0
   post.activated.length = 0
@@ -302,14 +312,10 @@ test.describe('ConnectedChannels', () => {
 
   test('comes back failing if the provider cannot be set up, and resume tries again', async () => {
     const token = `${newAccount()}:1`
-    const kind = container.resolve(ConnectableMetadataStore).getKind('front-desk', 'pigeon')!
-    const { activate } = kind
-    kind.activate = async () => {
+    const restore = setUpWith(async () => {
       throw new Error('the coop is closed')
-    }
-    const channel = await channels.connect(pigeon({ token })).finally(() => {
-      kind.activate = activate
     })
+    const channel = await channels.connect(pigeon({ token })).finally(restore)
     assert.equal(channel.status, 'failing')
     assert.match(channel.lastError!, /coop is closed/)
     assert.ok(channel.failingSince)
@@ -318,6 +324,70 @@ test.describe('ConnectedChannels', () => {
     assert.equal(resumed.status, 'active')
     assert.equal(resumed.lastError, undefined)
     assert.equal(resumed.failingSince, undefined)
+  })
+
+  /** The provider takes a while to set up a channel: until `finish`. */
+  function slowly(t: TestContext) {
+    let end: (() => void) | undefined
+    const restore = setUpWith(async (channel, activate) => {
+      await new Promise<void>((resolve) => (end = resolve))
+      end = undefined
+      await activate(channel)
+    })
+    t.after(restore)
+    return {
+      restore,
+      isSettingUp: () => waitUntil(async () => end !== undefined, 2000, 5),
+      finish: () => end!(),
+    }
+  }
+
+  test('paused while it is being set up, it stays paused', async (t) => {
+    const account = newAccount()
+    const { isSettingUp, finish, restore } = slowly(t)
+    const connecting = channels.connect(pigeon({ token: `${account}:1` }))
+    await isSettingUp()
+    const stored = await repository.findOneByKindAndExternalId('pigeon', account)
+    const { id } = stored!
+    assert.equal((await channels.pause(id)).status, 'paused')
+    finish()
+    assert.equal((await connecting).status, 'paused')
+
+    const resuming = channels.resume(id)
+    await isSettingUp()
+    await channels.pause(id)
+    finish()
+    assert.equal((await resuming).status, 'paused')
+
+    restore()
+    const resumed = await channels.resume(id)
+    assert.deepEqual([resumed.status, resumed.lastError], ['active', undefined])
+  })
+
+  test('removed while it is being set up, nothing is left at the provider', async (t) => {
+    const account = newAccount()
+    const { isSettingUp, finish } = slowly(t)
+    const connecting = channels.connect(pigeon({ token: `${account}:1` }))
+    await isSettingUp()
+    const { id } = (await repository.findOneByKindAndExternalId('pigeon', account))!
+    const removing = channels.remove(id)
+    finish()
+    await Promise.all([connecting, removing])
+    assert.deepEqual(post.calls, ['verify', 'activate', 'deactivate'])
+    assert.equal(await repository.find(id), null)
+  })
+
+  test('one that was not set up goes on failing though it can send', async () => {
+    const restore = setUpWith(async () => {
+      throw new Error('the coop is closed')
+    })
+    const connecting = channels.connect(pigeon({ token: `${newAccount()}:1` }))
+    const { id } = await connecting.finally(restore)
+    const to = { id: 'ana', chatType: 'PRIVATE' as const, channelName: 'x', channelId: id }
+    await channels.send(to, { text: 'hi' })
+    const stored = await repository.findOrThrow(id)
+    assert.deepEqual([stored.status, stored.lastError], ['failing', 'the coop is closed'])
+    assert.equal((await channels.resume(id)).status, 'active')
   })
 
   test('configure keeps what is not given, and the account', async () => {
@@ -467,6 +537,18 @@ test.describe('the webhook of the connected channels', () => {
     const chatOne = await chats.findByConnection({ ...connection, channelId: one.id })
     const chatTwo = await chats.findByConnection({ ...connection, channelId: two.id })
     assert.ok(chatOne && chatTwo && chatOne.id !== chatTwo.id)
+  })
+
+  test('what arrives says that it is set up, whatever the provider answered', async () => {
+    const restore = setUpWith(async (channel, activate) => {
+      await activate(channel)
+      throw new Error('the connection was lost')
+    })
+    const connecting = channels.connect(pigeon({ token: `${newAccount()}:1` }))
+    const channel = await connecting.finally(restore)
+    assert.equal(channel.status, 'failing')
+    await deliver(channel, [{ id: 'first', from: 'ana', text: 'hola' }])
+    await waitUntil(async () => (await repository.findOrThrow(channel.id)).status === 'active')
   })
 
   test('a question does not overtake the photo it is about', async () => {

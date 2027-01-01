@@ -446,6 +446,16 @@ test.describe('the calls of a connected Twilio number', () => {
     assert.equal(answered.length, 0)
   })
 
+  test('a request without the signature of Twilio says nothing of the channel', async () => {
+    const { id, key } = await connect(twilio.add())
+    const response = await realFetch(`http://${base}/_channels/twilio/${key}`, {
+      method: 'POST',
+      body: new URLSearchParams({ CallSid: CALL }),
+    })
+    assert.equal(response.status, 401)
+    assert.equal((await repository.findOrThrow(id)).status, 'active')
+  })
+
   test('tell the caller when nobody can answer, and show why', async () => {
     const { id, key } = await connect(twilio.add())
     const say = /<Say language="es-MX">Llame más tarde &amp; gracias<\/Say>/

@@ -59,7 +59,10 @@ export class KapsoApi {
   private async findWebhooks(mark: string): Promise<string[]> {
     const query = `/webhooks?url_contains=${encodeURIComponent(mark)}`
     const { data } = await this.request('list webhooks', 'GET', query)
-    return (data as { id: string }[]).map(({ id }) => id)
+    // Looked at here too: if the filter did not work, the ones of other apps would be changed.
+    return (data as { id: string; url: string }[])
+      .filter(({ url }) => url.includes(mark))
+      .map(({ id }) => id)
   }
 
   private async request(what: string, method: string, path: string, body?: object): Promise<any> {

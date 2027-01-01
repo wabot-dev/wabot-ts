@@ -1,4 +1,5 @@
 import { description } from '@/core/description'
+import { CustomError } from '@/core/error'
 import { Logger } from '@/core/logger'
 import { Secret } from '@/core/secrets'
 import { isSecret, matches } from '@/core/validation'
@@ -109,6 +110,8 @@ export function twilioVoiceChannel(): IVoiceChannelKind<TwilioConnectConfig> {
       const { config, webhook } = channel
       const call = Object.fromEntries(new URLSearchParams(request.rawBody))
       const signature = request.header('X-Twilio-Signature')
+      // Not of Twilio, which signs them all: it says nothing of the channel.
+      if (!signature) throw new CustomError({ httpCode: 401, message: 'Twilio did not sign this' })
       if (!isValidTwilioSignature(config.authToken.reveal(), signature, webhook.url, call)) {
         throw new ChannelRejectedError(
           'A call came that is not signed with this Auth Token. If it was changed in Twilio, give the new one',

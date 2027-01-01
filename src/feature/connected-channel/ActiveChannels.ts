@@ -12,6 +12,7 @@ import {
   IActiveChannel,
   IChannelKind,
   IConnectableKind,
+  IInboundMessage,
 } from './IChannelKind'
 
 /** `receivesAt` of the channels that receive without a webhook, in development. */
@@ -141,28 +142,33 @@ export class ActiveChannels {
     }
   }
 
-  /** Send a message, by default as the kind does, and note whether the provider refuses it. */
+  /** Send a message, which may answer another one, and note whether the provider refuses it. */
   async send(
     channel: ConnectedChannel,
     kind: IChannelKind,
     to: IChatConnection,
     message: IChatMessage,
-    reply?: (message: IChatMessage) => Promise<void>,
+    answered?: IInboundMessage,
   ): Promise<void> {
     try {
-      await (reply ? reply(message) : kind.send(this.open(channel, kind), to, message))
+      if (answered?.reply) await answered.reply(message)
+      else await kind.send(this.open(channel, kind), to, message)
     } catch (error) {
       await this.noteFailure(channel.id, error)
       throw error
     }
-    await this.noteWorking(channel)
+    await this.noteWorking(channel, { receives: answered !== undefined })
   }
 
-  /** The provider and the channel understand each other: it is not failing any more. Never rejects. */
-  async noteWorking(channel: ConnectedChannel): Promise<void> {
+  /**
+   * The provider and the channel understand each other: it is not failing any
+   * more. One that was not set up can send and not receive, so it goes on
+   * failing until something arrives. Never rejects.
+   */
+  async noteWorking(channel: ConnectedChannel, { receives }: { receives: boolean }): Promise<void> {
     if (channel.status !== 'failing') return
     await this.update(channel.id, (stored) => {
-      if (stored.status === 'failing') stored.markActive()
+      if (stored.status === 'failing' && (receives || stored.isSetUp)) stored.markSetUp()
     }).catch((error) => logger.error(`Could not update the channel ${channel.id}:`, error))
   }
 

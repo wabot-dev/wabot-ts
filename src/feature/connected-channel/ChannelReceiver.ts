@@ -198,7 +198,7 @@ export class ChannelReceiver {
         injectInstances: [[CurrentChannel, CurrentChannel.of(channel)]],
         message,
         reply: (reply: IChatMessage) =>
-          this.active.send(channel, kind, chatConnection, reply, inbound.reply),
+          this.active.send(channel, kind, chatConnection, reply, inbound),
       },
     }
   }

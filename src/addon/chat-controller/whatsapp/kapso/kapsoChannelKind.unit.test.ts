@@ -31,7 +31,7 @@ const kapso = {
       })
     }
     if (method === 'GET') {
-      const part = new URL(url).searchParams.get('url_contains')!
+      const part = new URL(url).searchParams.get('url_contains') ?? ''
       return Response.json({ data: kapso.webhooks.filter((item) => item.url.includes(part)) })
     }
     if (method === 'POST') {
@@ -111,6 +111,18 @@ test.describe('kapsoChannel', () => {
       kapso.webhooks.map(({ id }) => id),
       ['other'],
     )
+  })
+
+  test('does not touch the webhooks of others if Kapso does not filter them', async (t) => {
+    kapso.webhooks = [{ id: 'other', url: 'https://elsewhere.test/' }]
+    const fake = globalThis.fetch
+    t.after(() => (globalThis.fetch = fake))
+    globalThis.fetch = (url, init) => fake(String(url).replace(/url_contains=[^&]*/, ''), init)
+
+    await kind.activate!(channel())
+    assert.equal(kapso.requests.at(-1)!.method, 'POST')
+    await kind.deactivate!(channel())
+    assert.deepEqual(kapso.webhooks, [{ id: 'other', url: 'https://elsewhere.test/' }])
   })
 
   const receive = (body: object, signature?: string, event = 'whatsapp.message.received') => {
