@@ -10,6 +10,8 @@ export interface IPageSqlOptions {
   limit: number
   cursorCreatedAt?: Date
   cursorId?: string
+  /** Those of the conditions. */
+  args?: unknown[]
 }
 
 /**
@@ -25,12 +27,14 @@ export function buildPageSql(
   promotedColumns: IPromotedColumns,
   options: IPageSqlOptions,
 ): IBuiltPage {
-  const where = buildWhereClause(conditions, promotedColumns)
+  const where = buildWhereClause(conditions, promotedColumns, options.args)
   const hasCursor = options.cursorId !== undefined && options.cursorCreatedAt !== undefined
 
   let whereSql = where.sql
   if (hasCursor) {
     const keyset = `(created_at, id) < ($${where.argCount + 1}, $${where.argCount + 2})`
+    const either = conditions.some((condition) => condition.connector === 'Or')
+    if (either) whereSql = ` WHERE (${whereSql.slice(' WHERE '.length)})` // AND goes before OR
     whereSql = whereSql ? `${whereSql} AND ${keyset}` : ` WHERE ${keyset}`
   }
 

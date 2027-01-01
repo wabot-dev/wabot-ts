@@ -130,7 +130,7 @@ Examples that work:
 @query() declare findByUserIdOrderByAddedAtAscLimit10: (userId: string) => Promise<Game[]>
 ```
 
-Argument count and order must match the conditions left-to-right. `IsNull`/`IsNotNull` take no argument; `In`/`NotIn` take an array.
+Argument count and order must match the conditions left-to-right. `IsNull`/`IsNotNull` take no argument; `In`/`NotIn` take an array. `Gt`/`Gte`/`Lt`/`Lte` compare numbers as numbers and texts as text, so a day stored as `'YYYY-MM-DD'` works: `findByDayGteOrderByDayAsc(day: string)`.
 
 ### snake_case fields
 

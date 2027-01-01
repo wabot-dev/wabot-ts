@@ -65,6 +65,18 @@ test.describe('buildPageSql', () => {
     assert.deepEqual(built.buildParams(['active']), ['active', at, 'zzz'])
   })
 
+  test('with a cursor, conditions joined with Or go in parentheses', () => {
+    const built = buildPageSql(TABLE, COLUMNS, conditionsOf('findByStatusOrType'), [], {
+      cursorCreatedAt: new Date(0),
+      cursorId: 'x',
+      limit: 10,
+    })
+    assert.match(
+      built.sql,
+      /WHERE \(data->>'status' = \$1 OR data->>'type' = \$2\) AND \(created_at, id\) < \(\$3, \$4\)/,
+    )
+  })
+
   test('limit is clamped to a positive integer (LIMIT limit+1)', () => {
     const built = buildPageSql(TABLE, COLUMNS, [], [], { limit: 0 })
     assert.match(built.sql, /LIMIT 2$/)
