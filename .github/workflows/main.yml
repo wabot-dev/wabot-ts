@@ -1,7 +1,9 @@
+# This branch publishes the 2.x; `main` has the next major, with its own copy.
+# npm trusts this file by its name: renamed, it can no longer publish.
 name: main
 on:
   push:
-    branches: ['main']
+    branches: ['2.x']
 
 permissions:
   id-token: write
@@ -38,8 +40,8 @@ jobs:
     environment: production
     runs-on: ubuntu-latest
     outputs:
-      publishedVersion: ${{ steps.versions.outputs.publishedVersion }}
-      pushedVersion: ${{ steps.versions.outputs.pushedVersion }}
+      isPublished: ${{ steps.versions.outputs.isPublished }}
+      tag: ${{ steps.versions.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
         name: Checkout
@@ -50,26 +52,31 @@ jobs:
       - id: versions
         name: Query versions
         run: |
-          PUSHED_VERSION=$(cat package-lock.json | jq -r '.version')
-
-          if [[ "$PUSHED_VERSION" == *"beta"* ]]; then
-            PUBLISHED_VERSION=$(npm view @wabot-dev/framework dist-tags.beta)
-          else
-            PUBLISHED_VERSION=$(npm view @wabot-dev/framework version)
+          PUSHED_VERSION=$(jq -r '.version' package-lock.json)
+          if [[ ! "$PUSHED_VERSION" =~ ^2\.[0-9]+\.[0-9]+$ ]]; then
+            echo "This branch only publishes the 2.x, not $PUSHED_VERSION"
+            exit 1
           fi
 
-          echo "PUBLISHED_VERSION=$PUBLISHED_VERSION"
-          echo "PUSHED_VERSION=$PUSHED_VERSION"
+          PACKAGE=$(npm view @wabot-dev/framework versions dist-tags --json)
+          IS_PUBLISHED=$(jq --arg v "$PUSHED_VERSION" '.versions | index($v) != null' <<< "$PACKAGE")
 
-          echo "publishedVersion=$PUBLISHED_VERSION" >> "$GITHUB_OUTPUT"
-          echo "pushedVersion=$PUSHED_VERSION" >> "$GITHUB_OUTPUT"
+          # `latest` is what everybody installs: once it is a 3.x, a 2.x must
+          # not take its place.
+          LATEST=$(jq -r '."dist-tags".latest' <<< "$PACKAGE")
+          if [[ "$LATEST" == 2.* ]]; then TAG=latest; else TAG=latest-2; fi
+
+          echo "$PUSHED_VERSION | published: $IS_PUBLISHED | latest: $LATEST | tag: $TAG"
+
+          echo "isPublished=$IS_PUBLISHED" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   publish-lib:
     name: Publish Lib
     environment: production
     needs: [check-versions, quality]
     runs-on: ubuntu-latest
-    if: ${{ needs.check-versions.outputs.publishedVersion != needs.check-versions.outputs.pushedVersion }}
+    if: ${{ needs.check-versions.outputs.isPublished == 'false' }}
     steps:
       - uses: actions/checkout@v5
         name: Checkout
@@ -81,16 +88,10 @@ jobs:
 
       - name: Run publish
         run: |
-          VERSION_TO_PUBLISH=${{ needs.check-versions.outputs.pushedVersion }}
-
           # npm 11 supports OIDC trusted publishing and runs on the pinned Node
           # (.nvmrc 22.22.0); npm@latest (12+) now requires Node >=22.22.2.
           npm install -g npm@11
           npm ci
           npm run build
 
-          if [[ "$VERSION_TO_PUBLISH" == *"beta"* ]]; then
-            npm publish --access=public --tag beta
-          else
-            npm publish --access=public
-          fi
+          npm publish --access=public --tag ${{ needs.check-versions.outputs.tag }}
