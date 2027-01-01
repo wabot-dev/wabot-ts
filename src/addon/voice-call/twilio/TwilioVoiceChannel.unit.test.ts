@@ -34,6 +34,17 @@ class PhoneController {
   async onOpenCall(call: IVoiceCall) {
     calls.push(call)
   }
+
+  @twilioVoice({
+    publicBaseUrl: ORIGIN,
+    webhookPath: '/short',
+    mediaPath: '/short/media',
+    maxSeconds: 0.2,
+    voice: 'marin',
+  })
+  async onShortCall(call: IVoiceCall) {
+    calls.push(call)
+  }
 }
 
 test.describe('TwilioVoiceChannel', () => {
@@ -159,6 +170,31 @@ test.describe('TwilioVoiceChannel', () => {
     await new Promise((resolve) => setTimeout(resolve, 30))
     assert.equal(calls.length, 1)
     ws.terminate()
+  })
+
+  test('hangs up the calls that last what the channel says', async () => {
+    const startedAt = Date.now()
+    const { closed } = await stream({ from: '+1' }, { path: '/short/media' })
+    await closed
+    const lasted = Date.now() - startedAt
+    assert.ok(lasted >= 190 && lasted < 1500, `it lasted ${lasted} ms`)
+    assert.throws(
+      () => twilioVoice({ publicBaseUrl: ORIGIN, maxSeconds: 0 })({}, 'x'),
+      /more than 0/,
+    )
+  })
+
+  test('says a voice only if the channel has one', async () => {
+    const open = await stream({ from: '+1' }, { path: '/open/media' })
+    await waitUntil(async () => calls.length === 1, 2000, 5)
+    const short = await stream({ from: '+1' }, { path: '/short/media' })
+    await waitUntil(async () => calls.length === 2, 2000, 5)
+    assert.deepEqual(
+      calls.map(({ voice }) => voice),
+      [undefined, 'marin'],
+    )
+    open.ws.terminate()
+    short.ws.terminate()
   })
 
   test('hangs up when the call cannot be answered', async () => {

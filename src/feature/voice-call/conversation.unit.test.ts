@@ -247,6 +247,25 @@ test.describe('interruptions', () => {
     assert.deepEqual(quick.did(), ['clear', 'cancel', 'unheard 10000'])
   })
 
+  test('a click that stops the bot does not leave the caller in silence', async (t) => {
+    const { on, botSays, line, did } = await call(t, { interruptAfterMs: 0 })
+    botSays(10_000)
+    line(VOICE, 20)
+    on.started()
+    line(NOTHING, 700)
+    on.stopped()
+    assert.deepEqual(did(), ['clear', 'cancel', 'unheard 9980', 'answer'])
+
+    // With the bot silent there is nothing to go on with.
+    t.mock.timers.tick(1000)
+    on.done()
+    line(VOICE, 20)
+    on.started()
+    line(NOTHING, 700)
+    on.stopped()
+    assert.ok(!did().includes('answer'))
+  })
+
   test('a tool that ends while the caller speaks waits for them to finish', async (t) => {
     const { on, line, endTool, did } = await call(t)
     on.tool({ callId: 't', name: 'search', arguments: '{}' })
@@ -527,5 +546,10 @@ test.describe('silence', () => {
     assert.deepEqual(never.did(), [])
     t.mock.timers.reset()
     await assert.rejects(call(t, undefined, 0), /silenceSeconds must be more than 0/)
+    // Before opening the engine, which nobody would close.
+    const open = t.mock.fn(async () => assert.fail('opened'))
+    const options = { engine: { open }, silenceSeconds: 0 } as any
+    await assert.rejects(RealtimeVoiceSession.start(options), /silenceSeconds/)
+    assert.equal(open.mock.callCount(), 0)
   })
 })

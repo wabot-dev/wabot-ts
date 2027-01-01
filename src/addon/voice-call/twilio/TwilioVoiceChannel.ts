@@ -12,6 +12,7 @@ import {
   OutboundCallIntents,
   VoiceSocket,
 } from '@/feature/voice-call'
+import { limitCall } from '@/feature/voice-call/limitCall'
 import { TwilioAccountRegistry } from './TwilioAccountRegistry'
 import { TwilioVoiceConfig } from './TwilioVoiceConfig'
 import { ITwilioStreamStart } from './TwilioVoiceMediaStream'
@@ -114,6 +115,7 @@ export class TwilioVoiceChannel implements IVoiceChannel {
     if (this.config.verifySignature && !this.isOfSignedCall(start)) {
       throw new Error('it is not of a call that Twilio announced')
     }
+    if (this.config.maxSeconds) limitCall(media, this.config.maxSeconds)
 
     // Outbound calls dialed via TwilioCallService carry an intent token that
     // holds the per-call greeting (e.g. the reminder message).

@@ -215,7 +215,8 @@ For **one account, the app's**. If each customer connects a number of their own 
 | --------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `publicBaseUrl`             | `string \| ConfigReference<string>`     | Builds the webhook + `wss://` media URL.                                                                                                                                                                         |
 | `webhookPath` / `mediaPath` | `string \| ConfigReference<string>`     | Default `/voice/twilio/incoming` and `/voice/twilio/media`. Give each channel distinct paths if you register more than one.                                                                                      |
-| `voice`                     | `string \| ConfigReference<string>`     | Provider voice name.                                                                                                                                                                                             |
+| `voice`                     | `string \| ConfigReference<string>`     | The voice for the models of the mindset that do not say one. Without it, the provider chooses.                                                                                                                   |
+| `maxSeconds`                | `number \| ConfigReference<number>`     | The app hangs up after it. **By default there is no limit**, and the model charges by the minute: set one (`maxSeconds: 600`).                                                                                   |
 | `verifySignature`           | `boolean \| ConfigReference<boolean>`   | Validate `X-Twilio-Signature` (invalid/missing → 403) and accept only audio streams of calls Twilio announced. Off by default: **turn it on in production**, or anyone can talk to the bot as any caller number. |
 | `authToken`                 | `string \| ConfigReference<string>`     | Token used to verify; multi-account routes also try the token of the account owning your number: `To` inbound, `From` outbound (see below).                                                                      |
 | `numbers`                   | `string[] \| ConfigReference<string[]>` | Caller-ID numbers Twilio routes to this webhook. Lets **outbound** calls pick this channel by `from` — only needed to disambiguate when you declare several channels.                                            |
@@ -336,7 +337,7 @@ export default island(CallButton)
 - A page with a `csp` on the same origin needs nothing more. From another origin, it adds yours: `connect-src wss://app.example.com` and `script-src https://app.example.com`. If the site sends `Permissions-Policy`, it must allow `microphone`.
 - **Interruptions.** When a sound comes while the bot speaks, it lowers its voice at once, and stops only if it was a voice of 250 ms or more, at the end of the syllable and fading out; the model is told how much of the answer was heard. After a shorter sound it goes on as before. `answer(call, { turnDetection: { interruptAfterMs: 500 } })` asks for more voice, so that an "aha" does not stop it. On the phone it does not lower its voice, and stops at once when it is sure.
 - **When the caller has finished** is decided by what they say, so the bot waits longer for who stops to think ("umm…", "let me see…"). `turnDetection: { eagerness: 'low' }` waits even more, and `'high'` less. `silenceMs`, `threshold` or `prefixPaddingMs` go back to deciding it only by the silence. If they only hesitated, the model has the built-in `wait_for_user` to go on listening without a word; say in `workflow` when to be silent, such as "If they are only thinking aloud, say nothing and wait". A click without a voice is not answered.
-- **When nobody speaks** for 10 seconds, the bot asks if they are still there; after 10 more it says goodbye and hangs up. If the conversation was already over, it hangs up without asking. `answer(call, { silenceSeconds: 30 })` changes how long, and `false` turns it off: then only the limit of the call (`maxSeconds`) ends it. What the bot or a tool takes does not count, and a caller who asks for a moment gets about two minutes.
+- **When nobody speaks** for 10 seconds, the bot asks if they are still there; after 10 more it says goodbye and hangs up. If the conversation was already over, it hangs up without asking. `answer(call, { silenceSeconds: 30 })` changes how long, and `false` turns it off: then only the limit of the call (`maxSeconds`) ends it, and `@twilioVoice` has none unless you set it. What the bot or a tool takes does not count, and a caller who asks for a moment gets about two minutes.
 - **When the model does not answer** in 20 seconds the call ends, as when the provider fails: nobody is left listening to silence.
 - **If the bot stops and nobody spoke**, its microphone heard a noise, or the bot itself in the loudspeakers. `DEBUG=wabot:realtime-voice-session:debug` logs each interruption with what was left unheard (`unheardMs`), and each turn of the caller with how much voice it had (`voiceMs`) and if it was answered. `noiseReduction` is `far_field` by default, for laptops; `near_field` is for headsets and `false` turns it off.
 - A phone that locks its screen may stop the microphone; without audio for 20 seconds, the app ends the call.
@@ -457,7 +458,6 @@ const { callId } = await TwilioCalls.initiate({
   to: '+573001112233', // E.164 with country code; formatting is stripped, no country assumed
   from: '+15551112222', // caller-ID; selects both the account and the channel
   greeting: 'Recuérdale la cita de mañana y despídete.',
-  bot: 'PhoneAssistantMindset', // optional: a name or a Mindset class; else the controller decides
 })
 ```
 
@@ -521,7 +521,7 @@ runVoiceControllers([VoiceController])
 
 ## Chat voice notes (unrelated to Twilio)
 
-A **chat** mindset that declares `speechToText` / `textToSpeech` in `models()` will transcribe inbound audio messages and reply with synthesized voice — handled by `ChatBot`, with the audio adapters auto-loaded by the runner. The voice is `voice` in `textToSpeech`: `[{ provider: 'elevenlabs', model: 'eleven_flash_v2_5', voice }]`, or any other of the providers above. This is separate from the phone-call channel above. See `wabot-chat` / `wabot-mindset`.
+A **chat** mindset that declares `speechToText` / `textToSpeech` in `models()` will transcribe inbound audio messages and reply with synthesized voice — handled by `ChatBot`, with the audio adapters auto-loaded by the runner. Only Telegram and `@socket` send the audio: in the other channels the text goes alone. The voice is `voice` in `textToSpeech`: `[{ provider: 'elevenlabs', model: 'eleven_flash_v2_5', voice }]`, or any other of the providers above. This is separate from the phone-call channel above. See `wabot-chat` / `wabot-mindset`.
 
 ## Rules
 

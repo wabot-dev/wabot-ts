@@ -121,6 +121,8 @@ export class RealtimeVoiceSession {
   private ducked = false
   /** The caller has the turn: they are answered when they finish. */
   private callerSpeaking = false
+  /** What is heard cut the bot short: it goes on when it ends, whatever it was. */
+  private cutTheBot = false
 
   private constructor(
     private media: IVoiceMediaStream,
@@ -131,13 +133,14 @@ export class RealtimeVoiceSession {
     // An engine that does not say when they finish does not say that they speak either.
     const canTell = options.endCall !== false && engineSession.onSpeechStopped !== undefined
     const { silenceSeconds = canTell && SILENCE_SECONDS } = options
-    if (silenceSeconds !== false && !(silenceSeconds > 0)) {
-      throw new Error(`silenceSeconds must be more than 0, or false (got ${silenceSeconds})`)
-    }
     this.silence = new Silence(silenceSeconds === false ? Infinity : silenceSeconds * 1000)
   }
 
   static async start(options: IRealtimeVoiceSessionOptions): Promise<RealtimeVoiceSession> {
+    const { silenceSeconds } = options
+    if (silenceSeconds !== undefined && silenceSeconds !== false && !(silenceSeconds > 0)) {
+      throw new Error(`silenceSeconds must be more than 0, or false (got ${silenceSeconds})`)
+    }
     const engineSession = await openFirst(options)
 
     const session = new RealtimeVoiceSession(options.media, engineSession, options)
@@ -198,10 +201,10 @@ export class RealtimeVoiceSession {
     engine.onSpeechStopped?.(() => {
       const { callId } = this.options.connection
       const { turnMs: voiceMs } = this.voice
-      const wasOnlyAClick = this.hearing && voiceMs <= CLICK_MS
+      const wasOnlyAClick = this.hearing && voiceMs <= CLICK_MS && !this.cutTheBot
       // It was noise, or an "aha": the bot goes on.
       const wasNotForTheBot = !this.callerSpeaking && this.botHasTheTurn && !this.leaving
-      this.hearing = this.callerSpeaking = false
+      this.hearing = this.callerSpeaking = this.cutTheBot = false
       this.duck(false)
       const isAnswered = !wasOnlyAClick && !wasNotForTheBot
       this.logger.debug('the caller finished', { callId, voiceMs, isAnswered })
@@ -348,6 +351,7 @@ export class RealtimeVoiceSession {
   private interrupt() {
     const engine = this.engineSession
     this.callerSpeaking = engine.onSpeechStopped !== undefined
+    this.cutTheBot ||= this.botHasTheTurn
     this.leaving = undefined
     this.saidGoodbye = false
     const unheardMs = Math.round(this.soundsUntil - Date.now())
