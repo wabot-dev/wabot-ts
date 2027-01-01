@@ -9,6 +9,7 @@ import {
   isNotEmpty,
   isNumber,
   isOptional,
+  isString,
   max,
   maxLength,
   min,
@@ -61,7 +62,7 @@ test('the schema says it, and @min and @max only for numbers', () => {
   assert.deepEqual([properties.order!.minimum, properties.order!.maximum], [1, 9])
 })
 
-test('@max on a text warns that it does not limit it', () => {
+function warningsOf(work: () => void): string[] {
   const warnings: string[] = []
   const previous = Logger.getMonitor()
   Logger.setMonitor({
@@ -69,14 +70,35 @@ test('@max on a text warns that it does not limit it', () => {
     captureMessage: (message) => void warnings.push(message),
   })
   try {
+    work()
+  } finally {
+    Logger.setMonitor(previous!)
+  }
+  return warnings
+}
+
+test('@max on a list of texts warns once, when its schema is made', () => {
+  class Order {
+    @isArray() @isString() @max(3) items!: string[]
+    @isArray() @isNumber() @max(3) sizes!: number[]
+    @isArray({ maxLength: 3 }) @isString() tags!: string[]
+  }
+  const descriptionStore = container.resolve(DescriptionMetadataStore)
+  const warnings = warningsOf(() => {
+    for (let i = 0; i < 2; i++) buildModelSchema(modelInfo(Order), { descriptionStore })
+  })
+  assert.equal(warnings.length, 1, warnings.join('|'))
+  assert.match(warnings[0]!, /^Order\.items .*@isArray\({ minLength, maxLength }\)/)
+})
+
+test('@max on a text warns that it does not limit it', () => {
+  const warnings = warningsOf(() => {
     class Wrong {
       @max(10) name!: string
       @max(10) size!: number
     }
     assert.ok(Wrong)
-  } finally {
-    Logger.setMonitor(previous!)
-  }
+  })
   assert.equal(warnings.length, 1, warnings.join('|'))
   assert.match(warnings[0]!, /^Wrong\.name .*@maxLength\(10\)/)
 })
