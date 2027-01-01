@@ -358,7 +358,8 @@ async function inParallel(
   await Promise.all(Array.from({ length: limit }, work))
 }
 
-function reasonOf(error: unknown): string {
+/** Why something failed, for the user of the app to read. */
+export function reasonOf(error: unknown): string {
   if (error instanceof CustomError && error.humanMessage) return error.humanMessage
   return toError(error).message.slice(0, 500)
 }

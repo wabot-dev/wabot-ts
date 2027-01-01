@@ -4,6 +4,7 @@ import { runDetached } from '@/core/async-scope'
 import { DescriptionMetadataStore } from '@/core/description'
 import { container, singleton } from '@/core/injection'
 import { Locker } from '@/core/lock'
+import { Logger } from '@/core/logger'
 import { Secret } from '@/core/secrets'
 import { modelInfo, validateModel } from '@/core/validation'
 import { IToolOption, ToolCatalog } from '@/feature/agent'
@@ -24,12 +25,14 @@ import {
   BehaviorVersionRepository,
 } from './BehaviorRepository'
 import { BehaviorTest } from './BehaviorTest'
-import { BehaviorTester, IBehaviorTestPlan, newCaseResults } from './BehaviorTester'
+import { BehaviorTester, IBehaviorTestPlan, newCaseResults, reasonOf } from './BehaviorTester'
 import { expectedCalls, IBehaviorCase, problemOf } from './behaviorTests'
 import { BehaviorUserCase } from './BehaviorUserCase'
 import { BehaviorVersion } from './BehaviorVersion'
 import { CurrentBehavior } from './CurrentBehavior'
 import { openTrial, signatureOf } from './openTrial'
+
+const logger = new Logger('wabot:behavior')
 
 /** What to show to who changes a behavior. */
 export interface IBehaviorForm {
@@ -76,6 +79,11 @@ export interface IBehaviorVersionStatus {
   needsTest: boolean
   /** Whether `publish` accepts it. */
   canPublish: boolean
+  /**
+   * Why it cannot be tested now: `models()` or the tools of the mindset fail,
+   * for example because its user gave no key. For them to read.
+   */
+  problem?: string
 }
 
 /**
@@ -302,14 +310,22 @@ export class Behaviors {
       number,
     )
     const metadata = this.store.require(behavior.of)
-    const signature = await this.signatureOf(metadata, this.loader.draft(behavior, version))
-    const needsTest = test?.signature !== signature
+    let signature: string | undefined
+    let problem: string | undefined
+    try {
+      signature = await this.signatureOf(metadata, this.loader.draft(behavior, version))
+    } catch (error) {
+      problem = reasonOf(error)
+      logger.warn(`The behavior ${id} (version ${number}) cannot be tested: ${problem}`)
+    }
+    const needsTest = !signature || test?.signature !== signature
     return {
       version,
       isPublished: behavior.publishedVersion === number,
       test: test ?? undefined,
       needsTest,
       canPublish: !needsTest && test?.status === 'passed',
+      problem,
     }
   }
 
@@ -430,10 +446,11 @@ function invalidCases(problem: string): CustomError {
 
 /** A version cannot be published: its last test did not pass, or is worth no more. */
 export class BehaviorNotPassedError extends CustomError {
-  constructor({ version: { version }, test, needsTest }: IBehaviorVersionStatus) {
+  constructor({ version: { version }, test, needsTest, problem }: IBehaviorVersionStatus) {
     const status = needsTest ? undefined : test?.status
-    const why =
-      status === 'running'
+    const why = problem
+      ? `it cannot be tested: ${problem}`
+      : status === 'running'
         ? 'its test has not ended'
         : status
           ? 'it did not pass its last test'

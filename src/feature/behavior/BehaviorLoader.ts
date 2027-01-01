@@ -53,14 +53,18 @@ export class BehaviorLoader {
 
   /** As the class of the app has them today, which may ask for more than when they were saved. */
   private valuesOf({ values: Values }: IBehaviorMetadata, stored: object, which: string): object {
-    const { value, error } = validateModel<object>(stored, modelInfo<object>(Values))
+    const info = modelInfo<object>(Values)
+    const { value, error } = validateModel<object>(stored, info)
     if (!error) return value
     const issues = flattenValidationError(error).map(({ path }) => path)
     logger.warn(
       `The behavior ${which} does not have what ${Values.name} asks for now ` +
         `(${issues.join(', ')}): it goes on as it was saved`,
     )
-    return Object.assign(new Values(), stored)
+    // The rest as always: a date is a `Date`, though another field is missing.
+    const valid = Object.entries(info.properties).filter(([name]) => !(name in error.properties))
+    const rest = validateModel<object>(stored, { ...info, properties: Object.fromEntries(valid) })
+    return Object.assign(new Values(), stored, rest.value)
   }
 }
 

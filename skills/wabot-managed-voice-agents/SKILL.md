@@ -230,12 +230,13 @@ export class AgentsController {
   @onGet('/:id/:version')
   async status({ id, version }: VersionRequest) {
     await this.own(id)
-    const { test, needsTest, canPublish, isPublished } = await this.behaviors.status(
+    const { test, needsTest, problem, canPublish, isPublished } = await this.behaviors.status(
       id,
       Number(version),
     )
     return {
       needsTest,
+      problem,
       canPublish,
       isPublished,
       test: test && { status: test.status, error: test.error, cases: test.cases },
@@ -295,6 +296,7 @@ export class VersionRequest {
 - **There is no way to publish without passing.** When something goes wrong, `restore` does not depend on the models.
 - `test.status` is `running`, `passed`, `failed` (it behaved badly) or `error` (it could not be known: the provider did not answer, the key does not work, a tool has no simulation). Each case has its `conversations`, with `lines`, `failures` and the judge's reason: show them.
 - `needsTest` says that it was not tested, or that you changed your cases, the model or the tools since. What is published goes on answering. **A change in the fixed text of `describe()` is not noticed**: run the same cases in your CI (see `wabot-testing`).
+- `problem` says why it cannot be tested now, for example what `models()` throws when the user gave no key: show it instead of the button to test.
 - `tests(id, version)` gives every attempt, and `test.usage` the tokens of each one. The user's key pays: one test at a time for each behavior, with three conversations at once.
 - The tests are **by text**, with the model of the calls. The voice, the noise and the interruptions are tried by talking: `testCall` needs a `@webVoice` in the controller of that mindset, and does not run real tools either.
 - `CurrentBehavior` can be injected in the controller too: `isTest` says that somebody is trying a version, `id` and `version` which one it is.

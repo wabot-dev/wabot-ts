@@ -128,6 +128,7 @@ class BillingAgent implements IAgent {
 }
 
 let voiceModel = 'voice-1'
+let needsKey = false
 const seenCalls: (string | undefined)[] = []
 
 @mindset({
@@ -176,6 +177,7 @@ class ReceptionMindset implements IMindset {
   }
   async models() {
     const { keyId } = await this.behavior.metadata()
+    if (needsKey && !keyId) throw new Error('Connect your OpenAI key first')
     return {
       realtime: [{ provider: 'fake', model: voiceModel, keyId, voice: 'marin' }],
       llm: [{ model: 'judge-1' }],
@@ -342,6 +344,7 @@ beforeEach(() => {
   sessions.length = requests.length = seenCalls.length = 0
   realTools = 0
   voiceModel = 'voice-1'
+  needsKey = false
   opening = async () => {}
   verdict = () => [callTool('submitVerdict', { pass: true, reasoning: 'It did.' })]
   speak = (who, turn) => (turn === 0 ? [says(`${who} speaking`)] : [callTool('hangUp')])
@@ -506,6 +509,39 @@ test.describe('Behaviors', () => {
     voiceModel = 'voice-1'
     await behaviors.setMetadata(id, { keyId: 'k9' })
     assert.equal((await behaviors.status(id, 1)).needsTest, false)
+  })
+
+  test('its status says why it cannot be tested, and what is published stays so', async () => {
+    const { id } = await create()
+    await behaviors.testNow(id, 1)
+    await behaviors.publish(id, 1)
+    needsKey = true
+    const { version: _, test: last, ...status } = await behaviors.status(id, 1)
+    assert.equal(last?.status, 'passed')
+    assert.deepEqual(status, {
+      isPublished: true,
+      needsTest: true,
+      canPublish: false,
+      problem: 'Connect your OpenAI key first',
+    })
+    await assert.rejects(behaviors.publish(id, 1), /cannot be tested: Connect your OpenAI key/)
+
+    await behaviors.setMetadata(id, { keyId: 'k1' })
+    const { needsTest, problem } = await behaviors.status(id, 1)
+    assert.deepEqual([needsTest, problem], [false, undefined])
+  })
+
+  test('a field that is missing now does not change how the others come', async () => {
+    const { id } = await create({ values: { ...values, since: new Date(0) } })
+    const repository = container.resolve(BehaviorRepository)
+    const stored = await repository.findOrThrow(id)
+    // As it was saved before the app asked for a tone.
+    const saved = { name: 'Lola', since: '1970-01-01T00:00:00.000Z' }
+    stored.publish({ version: 1, values: saved, tools: [] } as any)
+    await repository.update(stored)
+    const current = await container.resolve(BehaviorLoader).published(id)
+    const { name, tone, since } = (await current.values()) as Reception
+    assert.deepEqual([name, tone, since], ['Lola', undefined, new Date(0)])
   })
 
   test('is forgotten with its versions and tests', async () => {
