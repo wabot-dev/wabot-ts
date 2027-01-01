@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { downloadFile } from '@/feature/http/downloadFile'
 import { MindsetOperator } from '@/feature/mindset'
 import { AudioSpeechSynthesizer } from './AudioSpeechSynthesizer'
 import { AudioTranscriber } from './AudioTranscriber'
@@ -23,9 +24,7 @@ async function audioToBuffer(audio: IChatMessageAudio): Promise<Buffer> {
     return Buffer.from(base64, 'base64')
   }
   if (!audio.publicUrl) throw new Error('audio has neither base64Url nor publicUrl')
-  const res = await fetch(audio.publicUrl)
-  if (!res.ok) throw new Error(`failed to fetch audio: ${res.status} ${res.statusText}`)
-  return Buffer.from(await res.arrayBuffer())
+  return downloadFile(audio.publicUrl)
 }
 
 const MAX_CONSECUTIVE_INVALID_ARGS = 2

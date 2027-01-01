@@ -166,6 +166,10 @@ It is Express's `trust proxy`: a hop count, addresses or subnets (`loopback`, `u
 
 Links the app hands out (upload links, `Uploads` in `wabot-mcp`) need the address people reach, not the one the process listens on. Set `WABOT_PUBLIC_URL=https://app.example.com` (the ngrok URL in development). Without it the framework uses `MCP_TEAMS_URL`, else `http://localhost:<PORT>`. Read it in your own code with `publicUrl()`.
 
+### Files of messages — `WABOT_PRIVATE_FILE_HOSTS`
+
+A voice note to transcribe, and the images and documents for Gemini, are downloaded by the app from their `publicUrl`. A client of `@socket` can write any address there, so those of a private network are refused, except the app itself. If your files are in a server of yours without a public address, name it: `WABOT_PRIVATE_FILE_HOSTS=minio,files.internal`.
+
 ## `CustomError`
 
 ```typescript
