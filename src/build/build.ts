@@ -303,7 +303,8 @@ export interface IBuildConfig {
 }
 
 const FRAMEWORK_PACKAGE = '@wabot-dev/framework'
-const MANIFEST_DIRNAME = '.wabot'
+// Its own folder, which is deleted: in development `.wabot` has the data of the app.
+const MANIFEST_DIRNAME = '.wabot/build'
 
 async function readJsonIfExists<T = unknown>(path: string): Promise<T | null> {
   if (!existsSync(path)) return null
