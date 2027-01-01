@@ -96,6 +96,8 @@ interface IChatMessage {
 
 The `reply` callback comes from the channel — for `@cmd` it writes to stdout of the connected `cmd:channel` client; for `@socket` it emits a Socket.IO event; for `@telegram`/`@whatsApp`/`@wasender` it calls the provider's send API. You always pass an `IChatMessage` (with `text`, `images`, or `documents`); never raw strings.
 
+A file comes as `base64Url` or as a `publicUrl`. The app only downloads it from public addresses, see `WABOT_PRIVATE_FILE_HOSTS` in `wabot-ops`.
+
 ## Channels — what each decorator needs
 
 | Decorator                   | Config                                                                                                                                                  | Notes                                                                                                                                                                                                      |
