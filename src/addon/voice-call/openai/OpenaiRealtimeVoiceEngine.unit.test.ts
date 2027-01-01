@@ -297,6 +297,8 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     session.appendAudio('zzz')
     session.submitToolResult('c1', 'ok')
     session.createResponse('di hola')
+    socket.emitMessage({ type: 'response.created' })
+    socket.emitMessage({ type: 'response.done' })
     session.createResponse()
 
     const msgs = socket.parsed()
@@ -341,7 +343,7 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     assert.equal(socket.sent.length, 0)
     socket.emitMessage({ type: 'response.done' })
     const response = { instructions: 'next', tool_choice: 'none' } // it can only speak
-    assert.deepEqual(socket.last(), { type: 'response.create', response })
+    assert.deepEqual(socket.last().response, response)
     socket.emitMessage({ type: 'response.done' })
     assert.equal(socket.sent.length, 1)
   })
@@ -360,6 +362,60 @@ test.describe('OpenaiRealtimeVoiceEngineSession', () => {
     socket.emitMessage({ type: 'response.done' })
     assert.equal(socket.sent.length, 2)
     assert.deepEqual(errors, [])
+  })
+
+  test('what they interrupt before it starts is cancelled when it does', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    const got: string[] = []
+    session.onAudio((audio) => got.push(audio))
+    const types = () => socket.parsed().map(({ type }) => type)
+
+    session.createResponse()
+    session.cancelResponse()
+    assert.deepEqual(types(), ['response.create'])
+    session.createResponse('next') // they finished, before OpenAI started the first
+    socket.emitMessage({ type: 'response.created' })
+    socket.emitMessage({ type: 'response.output_audio.delta', delta: 'not wanted' })
+    assert.deepEqual(types(), ['response.create', 'response.cancel'])
+    socket.emitMessage({ type: 'response.done', response: { status: 'cancelled' } })
+    assert.equal(socket.last().response.instructions, 'next')
+    socket.emitMessage({ type: 'response.created' })
+    socket.emitMessage({ type: 'response.output_audio.delta', delta: 'heard' })
+    assert.deepEqual(got, ['heard'])
+    assert.equal(socket.sent.length, 3)
+  })
+
+  test('a response that OpenAI refuses does not hold the next one', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    const errors: any[] = []
+    session.onError((error) => errors.push(error))
+    session.createResponse()
+    session.cancelResponse()
+    session.createResponse('next')
+    socket.emitMessage({ type: 'error', error: { code: 'other', event_id: 'another' } })
+    assert.equal(socket.sent.length, 1)
+    const { event_id } = socket.last()
+    socket.emitMessage({ type: 'error', error: { code: 'invalid', event_id } })
+    assert.deepEqual(
+      errors.map(({ code }) => code),
+      ['other', 'invalid'],
+    )
+    assert.equal(socket.last().response.instructions, 'next')
+    socket.emitMessage({ type: 'response.created' })
+    assert.equal(socket.sent.length, 2) // that one is not cancelled
+  })
+
+  test('two interruptions leave nothing waiting', () => {
+    const socket = new FakeSocket()
+    const session = new OpenaiRealtimeVoiceEngineSession(socket, config())
+    socket.emitMessage({ type: 'response.created' })
+    session.cancelResponse()
+    session.createResponse()
+    session.cancelResponse() // they go on, before the first one ends
+    socket.emitMessage({ type: 'response.done' })
+    assert.equal(socket.sent.length, 1)
   })
 
   test('when the caller interrupts, forgets the response that was waiting', () => {

@@ -1,5 +1,6 @@
 import type { WebSocket } from 'ws'
 import { Logger } from '@/core/logger'
+import { closeSocket, onSocketMessage } from './onSocketMessage'
 
 /** The WebSocket by which a provider sends and gets the audio of a call. */
 export interface IVoiceSocket {
@@ -12,7 +13,6 @@ export interface IVoiceSocket {
   close(code?: number): void
 }
 
-const CLOSE_TIMEOUT_MS = 1000
 /** Far more than what arrives while it is found who the call is for. */
 const MAX_WAITING_MESSAGES = 500
 const POLICY_VIOLATION = 1008
@@ -27,8 +27,7 @@ export class VoiceSocket implements IVoiceSocket {
   private closed = false
 
   constructor(private ws: WebSocket) {
-    ws.on('message', (data, isBinary) => {
-      const message = isBinary ? (data as Buffer) : data.toString()
+    onSocketMessage(ws, (message) => {
       if (this.listener) return this.listener(message)
       if (this.waiting.length < MAX_WAITING_MESSAGES) this.waiting.push(message)
       else this.close(POLICY_VIOLATION)
@@ -55,8 +54,6 @@ export class VoiceSocket implements IVoiceSocket {
   }
 
   close(code?: number): void {
-    this.ws.close(code)
-    // One that does not answer to the close would hold the shutdown.
-    setTimeout(() => this.ws.terminate(), CLOSE_TIMEOUT_MS).unref?.()
+    closeSocket(this.ws, code)
   }
 }

@@ -144,6 +144,11 @@ export class OpenaiRealtimeVoiceEngine implements IRealtimeVoiceEngine {
   }
 }
 
+interface IResponseRequest {
+  instructions?: string
+  options?: { tools?: false }
+}
+
 export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSession {
   private audioListener?: (audioBase64: string) => void
   private textListener?: (delta: string) => void
@@ -165,7 +170,10 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   /** The message that the text arriving now is part of. */
   private textItem?: string
   /** A response asked for while another was active: OpenAI takes one at a time. */
-  private queuedResponse?: { instructions?: string; options?: { tools?: false } }
+  private queuedResponse?: IResponseRequest
+  /** The one asked for that OpenAI has not started yet. */
+  private requested?: IResponseRequest & { eventId: string }
+  private requests = 0
 
   constructor(
     private socket: IRealtimeSocket,
@@ -216,24 +224,31 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
   }
 
   createResponse(instructions?: string, options?: { tools?: false }) {
-    if (this.responseActive) {
+    if (this.responseActive || this.requested) {
       this.queuedResponse = { instructions, options }
       return
     }
+    const eventId = `response-${++this.requests}`
+    this.requested = { eventId, instructions, options }
     const response = {
       ...(instructions ? { instructions } : {}),
       ...(options?.tools === false ? { tool_choice: 'none' } : {}),
     }
-    this.socket.send(JSON.stringify({ type: 'response.create', response }))
+    this.socket.send(JSON.stringify({ type: 'response.create', event_id: eventId, response }))
   }
 
   cancelResponse() {
-    // No response in flight — nothing to cancel. Skip the send so the API
-    // doesn't reject it with `response_cancel_not_active`.
-    if (!this.responseActive || this.cancelling) return
-    this.cancelling = true
     // The caller is talking: the model answers when they finish.
     this.queuedResponse = undefined
+    // No response in flight — nothing to cancel. Skip the send so the API
+    // doesn't reject it with `response_cancel_not_active`.
+    if (this.cancelling || !(this.responseActive || this.requested)) return
+    this.cancelling = true
+    // For the same reason, one that has not started waits until it does.
+    if (this.responseActive) this.sendCancel()
+  }
+
+  private sendCancel() {
     this.socket.send(JSON.stringify({ type: 'response.cancel' }))
   }
 
@@ -340,8 +355,9 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
       // A response is now generating — barge-in may cancel it from here on.
       case 'response.created':
         this.responseActive = true
-        this.cancelling = false
+        this.requested = undefined
         this.textItem = undefined
+        if (this.cancelling) this.sendCancel()
         break
       // Audio chunk event name varies across API versions; handle both. What was
       // on its way when the caller interrupted is not for them to hear.
@@ -387,14 +403,25 @@ export class OpenaiRealtimeVoiceEngineSession implements IRealtimeVoiceEngineSes
         this.sendQueuedResponse()
         break
       case 'error':
-        // Ours crossed with one the model started: ask again when that one ends.
-        if (msg.error?.code === 'conversation_already_has_active_response') {
-          this.responseActive = true
-          this.queuedResponse ??= {}
-          break
-        }
-        this.errorListener?.(msg.error ?? msg)
+        this.handleError(msg.error ?? msg)
         break
     }
+  }
+  private handleError(error: Record<string, any>) {
+    const { requested } = this
+    // Ours crossed with one the model started: ask again when that one ends.
+    if (error.code === 'conversation_already_has_active_response') {
+      this.responseActive = true
+      this.requested = undefined
+      if (this.cancelling) this.sendCancel()
+      else this.queuedResponse ??= requested ?? {}
+      return
+    }
+    this.errorListener?.(error)
+    if (!requested || error.event_id !== requested.eventId) return
+    // It was refused: nothing will come that says that it ended.
+    this.requested = undefined
+    this.cancelling = false
+    this.sendQueuedResponse()
   }
 }

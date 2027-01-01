@@ -8,6 +8,7 @@ import { Logger } from '@/core/logger'
 import { ExpressProvider } from '@/feature/express'
 import { WebSocketRoutes } from '@/feature/http'
 import { IIncomingVoiceCall, IVoiceChannel } from '@/feature/voice-call'
+import { onSocketMessage } from '@/feature/voice-call/onSocketMessage'
 import { IWebVoiceGrant, WebVoiceCalls, WebVoiceLinkError } from './WebVoiceCalls'
 import { webVoiceChannelName } from './webVoiceChannelName'
 import { WebVoiceConfig } from './WebVoiceConfig'
@@ -77,10 +78,10 @@ export class WebVoiceChannel implements IVoiceChannel {
     const media = new WebVoiceMediaStream(socket, this.config.noiseReduction)
     const silent = setTimeout(() => media.hangup('lost'), SILENT_PAGE_MS)
     let limit: ReturnType<typeof setTimeout> | undefined
-    ws.on('message', (data, isBinary) => {
-      if (!isBinary) return media.handleText(data.toString())
+    onSocketMessage(ws, (data) => {
+      if (typeof data === 'string') return media.handleText(data)
       silent.refresh()
-      media.handleAudio(data as Buffer)
+      media.handleAudio(data)
     })
     ws.on('close', () => media.handleClose())
     ws.on('error', (error) => this.logger.warn('web call socket error', { message: error.message }))

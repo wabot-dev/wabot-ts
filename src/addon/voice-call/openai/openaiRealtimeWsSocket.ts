@@ -1,4 +1,5 @@
-import WebSocket, { RawData } from 'ws'
+import WebSocket from 'ws'
+import { onSocketMessage } from '@/feature/voice-call/onSocketMessage'
 import { IRealtimeSocket } from './IRealtimeSocket'
 
 export interface IOpenaiRealtimeWsOptions {
@@ -13,7 +14,7 @@ export function openaiRealtimeWsSocket(options: IOpenaiRealtimeWsOptions): IReal
     send: (data) => ws.send(data),
     close: () => ws.close(),
     onOpen: (listener) => ws.on('open', listener),
-    onMessage: (listener) => ws.on('message', (data: RawData) => listener(data.toString())),
+    onMessage: (listener) => onSocketMessage(ws, (data) => listener(data.toString())),
     onClose: (listener) => ws.on('close', () => listener()),
     onError: (listener) => ws.on('error', (error) => listener(withStatus(error))),
   }

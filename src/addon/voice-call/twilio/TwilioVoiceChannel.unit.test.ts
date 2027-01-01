@@ -120,6 +120,15 @@ test.describe('TwilioVoiceChannel', () => {
     assert.equal(calls.length, 0)
   })
 
+  test('a stranger cannot stop the app with a message', async () => {
+    const ws = new WebSocket(`ws://${base}/voice/twilio/media`)
+    await once(ws, 'open')
+    ws.send('null')
+    ws.close()
+    await once(ws, 'close')
+    assert.equal(calls.length, 0)
+  })
+
   test('refuses a webhook that Twilio did not sign', async () => {
     assert.equal((await announce(ana, 'guess')).status, 403)
   })

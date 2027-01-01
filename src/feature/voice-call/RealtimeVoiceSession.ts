@@ -64,6 +64,10 @@ const GREETING_GUARD_TIMEOUT_MS = 15000
  * `response.done` can't leave the bot silent. */
 const RESPONSE_DONE_TIMEOUT_MS = 5000
 
+/** An answer takes a second or two to be heard. After this it is not coming, and
+ * the caller would be left in silence. */
+const ANSWER_TIMEOUT_MS = 20_000
+
 /** How much voice stops the bot when the app does not say. A noise lasts less. */
 const INTERRUPT_AFTER_MS = 250
 /** Up to here there was no voice, only a click: nobody says anything so short. */
@@ -109,6 +113,7 @@ export class RealtimeVoiceSession {
   private soundsUntil = 0
   /** An answer was asked for, and nothing of it has been heard. */
   private awaitingAnswer = false
+  private awaitingSince = 0
   private voice: CallerVoice
   /** The engine hears something, and has not said that it ended. */
   private hearing = false
@@ -123,7 +128,9 @@ export class RealtimeVoiceSession {
     private options: IRealtimeVoiceSessionOptions,
   ) {
     this.voice = new CallerVoice(media.format)
-    const { silenceSeconds = options.endCall !== false && SILENCE_SECONDS } = options
+    // An engine that does not say when they finish does not say that they speak either.
+    const canTell = options.endCall !== false && engineSession.onSpeechStopped !== undefined
+    const { silenceSeconds = canTell && SILENCE_SECONDS } = options
     if (silenceSeconds !== false && !(silenceSeconds > 0)) {
       throw new Error(`silenceSeconds must be more than 0, or false (got ${silenceSeconds})`)
     }
@@ -253,8 +260,13 @@ export class RealtimeVoiceSession {
     return this.botHasTheTurn || this.leaving !== undefined
   }
 
-  private answer(instructions?: string) {
+  private awaitAnswer() {
     this.awaitingAnswer = true
+    this.awaitingSince = Date.now()
+  }
+
+  private answer(instructions?: string) {
+    this.awaitAnswer()
     this.engineSession.createResponse(instructions)
   }
 
@@ -269,7 +281,7 @@ export class RealtimeVoiceSession {
   private sayGoodbye(reason: 'bot-ended' | 'silence') {
     this.leaving = reason
     this.goodbyes++
-    this.awaitingAnswer = true
+    this.awaitAnswer()
     const instructions = lastWords(this.options.instructions, reason !== 'silence')
     this.engineSession.createResponse(instructions, { tools: false })
     // Whatever happens with it, the call ends.
@@ -278,11 +290,15 @@ export class RealtimeVoiceSession {
 
   /** Something that happened, for the model to answer. */
   private tell(event: string) {
-    this.awaitingAnswer = true
+    this.awaitAnswer()
     this.engineSession.sendUserText(event)
   }
 
   private watchSilence() {
+    if (this.awaitingAnswer && Date.now() - this.awaitingSince >= ANSWER_TIMEOUT_MS) {
+      this.logger.error('the model does not answer', { callId: this.options.connection.callId })
+      return this.close('engine-closed')
+    }
     const callerSpeaks = this.callerSpeaking && this.voice.turnMs > CLICK_MS
     if (this.greetingActive || callerSpeaks || this.botHasTheTurn) {
       this.idleSince = Date.now()
@@ -314,7 +330,8 @@ export class RealtimeVoiceSession {
   private listen() {
     if (this.callerSpeaking) return
     const { soundMs, quietMs } = this.voice
-    if (this.botIsHeard && soundMs >= this.interruptAfterMs) return this.interrupt()
+    // The bot may have finished meanwhile: then the turn is theirs already.
+    if (!this.botIsHeard || soundMs >= this.interruptAfterMs) return this.interrupt()
     this.duck(this.botHasTheTurn && quietMs < PAUSE_MS)
   }
 

@@ -21,6 +21,7 @@ async function call(
   t: TestContext,
   turnDetection?: ITurnDetectionConfig,
   silenceSeconds?: number | false,
+  { saysWhenTheyFinish = true } = {},
 ) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 })
   const done: string[] = []
@@ -54,7 +55,7 @@ async function call(
     close: () => {},
     onAudio: listen('bot'),
     onSpeechStarted: listen('started'),
-    onSpeechStopped: listen('stopped'),
+    onSpeechStopped: saysWhenTheyFinish ? listen('stopped') : undefined,
     onResponseDone: listen('done'),
     onFunctionCall: listen('tool'),
     onClose: () => {},
@@ -143,6 +144,19 @@ test.describe('interruptions', () => {
     assert.deepEqual(did(), ['answer'])
   })
 
+  test('who starts over its last word has the turn when it ends', async (t) => {
+    const { on, line, botSays, did } = await call(t)
+    botSays(1000)
+    line(NOTHING, 860)
+    line(VOICE, 80)
+    on.started()
+    assert.deepEqual(did(), ['lower'])
+    line(VOICE, 15_000) // without a pause, and nobody asks if they are there
+    assert.deepEqual(did(), ['clear', 'cancel'])
+    on.stopped()
+    assert.deepEqual(did(), ['answer'])
+  })
+
   test('the pause between two words does not make it wait more', async (t) => {
     const { on, line, botSays, did } = await call(t)
     botSays(10_000)
@@ -200,7 +214,7 @@ test.describe('interruptions', () => {
     on.started()
     line(NOTHING, 700)
     on.stopped()
-    assert.deepEqual(did(), ['lower', 'raise', 'answer'])
+    assert.deepEqual(did(), ['lower', 'clear', 'cancel', 'answer'])
   })
 
   test('a noise does not drop the answer that is being prepared', async (t) => {
@@ -481,6 +495,26 @@ test.describe('silence', () => {
     phone.line(NOTHING, 1500)
     await settle()
     assert.deepEqual(phone.did(), ['result', 'hang up: bot-ended'])
+  })
+
+  test('an engine that does not say when they finish does not hang up on them', async (t) => {
+    const { on, line, did } = await call(t, undefined, undefined, { saysWhenTheyFinish: false })
+    on.started()
+    did()
+    line(VOICE, 60_000)
+    assert.deepEqual(did(), [])
+  })
+
+  test('if the model never answers, the call ends', async (t) => {
+    const { on, line, did } = await call(t)
+    line(VOICE, 600)
+    on.started()
+    on.stopped()
+    assert.equal(did().at(-1), 'answer')
+    line(NOTHING, 19_000)
+    assert.deepEqual(did(), [])
+    line(NOTHING, 2000)
+    assert.deepEqual(did(), ['hang up: failed'])
   })
 
   test('the app says how long, or never', async (t) => {

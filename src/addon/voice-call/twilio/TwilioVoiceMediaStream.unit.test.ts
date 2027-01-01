@@ -57,6 +57,23 @@ test.describe('TwilioVoiceMediaStream', () => {
     assert.deepEqual(got, ['AAAA', 'BBBB'])
   })
 
+  test('keeps some seconds of audio at most, and none before the start', () => {
+    const media = new TwilioVoiceMediaStream(new FakeSocket())
+    const second = 'A'.repeat(10_668) // 8000 bytes
+    media.handleMessage(mediaMessage(second)) // it could be anybody
+    media.handleMessage(startMessage())
+    for (let i = 0; i < 100; i++) media.handleMessage(mediaMessage(second))
+
+    let kept = 0
+    media.onAudio(() => kept++)
+    assert.equal(kept, 14)
+  })
+
+  test('ignores what is not a message of Twilio', () => {
+    const media = new TwilioVoiceMediaStream(new FakeSocket())
+    for (const raw of ['null', '5', '"start"', '[]', '{}', 'hello']) media.handleMessage(raw)
+  })
+
   test('forwards DTMF digits', () => {
     const media = new TwilioVoiceMediaStream(new FakeSocket())
     const digits: string[] = []
