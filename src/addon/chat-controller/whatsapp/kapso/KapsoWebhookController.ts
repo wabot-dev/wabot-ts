@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { IncomingMessage } from 'node:http'
+import { readRawBody } from '../../webhook/readRawBody'
 import { Logger } from '@/core/logger'
 import { onPost } from '@/feature/rest-controller/metadata'
 import type { IKapsoEvent, IKapsoMessageReceivedEvent } from './IKapsoEvent'
@@ -20,7 +21,7 @@ export class KapsoWebhookController {
 
   @onPost({ disableJsonParser: true, disableUrlEncodedParser: true })
   async handleWebhook(req: IncomingMessage) {
-    const rawBody = await this.getRawBody(req)
+    const rawBody = await readRawBody(req)
 
     if (!this.verifySignature(req, rawBody)) {
       this.logger.warn('rejected webhook with invalid signature')
@@ -93,16 +94,5 @@ export class KapsoWebhookController {
       return false
     }
     return timingSafeEqual(expectedBuf, providedBuf)
-  }
-
-  private getRawBody(req: IncomingMessage): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      let data = ''
-      req.on('data', (chunk) => {
-        data += chunk
-      })
-      req.on('end', () => resolve(data))
-      req.on('error', (err) => reject(err))
-    })
   }
 }

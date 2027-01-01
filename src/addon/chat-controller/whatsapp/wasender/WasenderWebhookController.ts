@@ -4,6 +4,7 @@ import type { Wasender, WebhookRequestAdapter } from 'wasenderapi'
 import type { IWasenderEvent, IWasenderMessageReceivedData } from './IWasenderEvent'
 import { extractNumberFromWasenderMessageKey } from './extractNumberFromWasenderKey'
 import { IncomingMessage } from 'node:http'
+import { readRawBody } from '../../webhook/readRawBody'
 import { IWasenderChatMessage } from './IWasenderChatMessage'
 
 export type IWasenderChannelMessageListener = (
@@ -21,7 +22,7 @@ export class WasenderWebhookController {
 
   @onPost({ disableJsonParser: true, disableUrlEncodedParser: true })
   async handleWebhook(req: IncomingMessage) {
-    const rawBody = await this.getRawBody(req)
+    const rawBody = await readRawBody(req)
     const event = await this.parseEvent(req, rawBody)
     this.logger.trace(`received event ${event.event}`)
 
@@ -71,23 +72,5 @@ export class WasenderWebhookController {
 
     const event = await this.wasender.handleWebhookEvent(adapter)
     return event as unknown as IWasenderEvent
-  }
-
-  private getRawBody(req: IncomingMessage): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      let data = ''
-
-      req.on('data', (chunk) => {
-        data += chunk
-      })
-
-      req.on('end', () => {
-        resolve(data)
-      })
-
-      req.on('error', (err) => {
-        reject(err)
-      })
-    })
   }
 }

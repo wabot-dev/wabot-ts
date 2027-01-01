@@ -9,6 +9,7 @@ import {
   IHubSpotWebhookEvent,
   IHubSpotWebhookEventBatch,
 } from './IHubSpotWebhookEvent'
+import { readRawBody } from '../webhook/readRawBody'
 import { IHubSpotMessagePayload } from './IHubSpotMessagePayload'
 import { downloadHubSpotAttachments } from './downloadHubSpotAttachments'
 import { verifyHubSpotSignatureV3 } from './verifyHubSpotSignatureV3'
@@ -129,15 +130,4 @@ function headerValue(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name]
   if (Array.isArray(value)) return value[0]
   return value
-}
-
-function readRawBody(req: IncomingMessage): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    let data = ''
-    req.on('data', (chunk: Buffer | string) => {
-      data += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
-    })
-    req.on('end', () => resolve(data))
-    req.on('error', (err) => reject(err))
-  })
 }
