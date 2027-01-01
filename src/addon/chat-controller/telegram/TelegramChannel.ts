@@ -16,6 +16,7 @@ import {
 } from '@/feature/chat-bot'
 import { ITelegramChannelMessage } from './ITelegramChannelMessage'
 import { markdownToTelegramHtml } from './markdownToTelegramHtml'
+import { safeTelegramError } from './safeTelegramError'
 import { telegramChannelName } from './telegramChannelName'
 
 @injectable()
@@ -63,13 +64,17 @@ export class TelegramChannel implements IChatChannel {
         chatConnection,
         message,
         reply: async (replyMessage: IChatMessage) => {
-          if (replyMessage.text) {
-            await ctx.reply(markdownToTelegramHtml(replyMessage.text), {
-              parse_mode: 'HTML',
-            })
+          try {
+            if (replyMessage.text) {
+              await ctx.reply(markdownToTelegramHtml(replyMessage.text), {
+                parse_mode: 'HTML',
+              })
+            }
+            const voice = replyMessage.audios?.[0]
+            if (voice) await this.sendReplyAudio(ctx, voice)
+          } catch (error) {
+            throw safeTelegramError(error)
           }
-          const voice = replyMessage.audios?.[0]
-          if (voice) await this.sendReplyAudio(ctx, voice)
         },
       })
     })
