@@ -15,6 +15,7 @@ export class OpenaiClients {
     if (apiKey) {
       return new OpenAI({
         apiKey: apiKey.reveal(),
+        defaultHeaders: withoutThoseOfTheApp(`Bearer ${apiKey.reveal()}`),
         // By default they come from the app's environment, and are not of this key.
         organization: null,
         project: null,
@@ -26,4 +27,18 @@ export class OpenaiClients {
     }
     return this.own
   }
+}
+
+/**
+ * The client adds the headers of `OPENAI_CUSTOM_HEADERS` (a line for each one)
+ * to whatever it sends: `null` takes one off.
+ */
+function withoutThoseOfTheApp(authorization: string): Record<string, string | null> {
+  const names = (process.env.OPENAI_CUSTOM_HEADERS ?? '')
+    .split('\n')
+    .filter((line) => line.includes(':'))
+    .map((line) => line.slice(0, line.indexOf(':')).trim().toLowerCase())
+  return Object.fromEntries(
+    names.map((name) => [name, name === 'authorization' ? authorization : null]),
+  )
 }

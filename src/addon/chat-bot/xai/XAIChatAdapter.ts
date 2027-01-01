@@ -10,7 +10,7 @@ import {
   IFunctionCall,
   ILanguageModelUsage,
   isChatMessageEmpty,
-  isRetryableError,
+  isWorthAnotherModel,
 } from '@/feature/chat-bot'
 import { Logger } from '@/core/logger'
 import { IMindsetTool } from '@/feature/mindset'
@@ -58,9 +58,9 @@ export class XAIChatAdapter implements IChatAdapter {
         })
         return this.mapResponse(result, ref.model)
       } catch (err) {
-        if (!isRetryableError(err)) throw err
+        if (!isWorthAnotherModel(err)) throw err
         this.logger.warn(
-          `xAI model '${ref.model}' failed with retryable error, trying next`,
+          `xAI model '${ref.model}' failed, trying next`,
           err instanceof Error ? { message: err.message } : { err },
         )
         lastError = err

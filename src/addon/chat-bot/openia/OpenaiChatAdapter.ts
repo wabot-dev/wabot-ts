@@ -9,7 +9,7 @@ import {
   ILanguageModelUsage,
   extractChatMessageText,
   isChatMessageEmpty,
-  isRetryableError,
+  isWorthAnotherModel,
 } from '@/feature/chat-bot'
 import { Logger } from '@/core/logger'
 import { type OpenAI } from 'openai'
@@ -51,9 +51,9 @@ export class OpenaiChatAdapter implements IChatAdapter {
         })
         return this.mapResponse(response, ref.model)
       } catch (err) {
-        if (!isRetryableError(err)) throw err
+        if (!isWorthAnotherModel(err)) throw err
         this.logger.warn(
-          `OpenAI model '${ref.model}' failed with retryable error, trying next`,
+          `OpenAI model '${ref.model}' failed, trying next`,
           err instanceof Error ? { message: err.message } : { err },
         )
         lastError = err

@@ -22,6 +22,7 @@ const APP = {
   OPENAI_ORG_ID: 'org-of-the-app',
   OPENAI_PROJECT_ID: 'proj-of-the-app',
   OPENAI_BASE_URL: 'https://gateway.app.test/openai',
+  OPENAI_CUSTOM_HEADERS: 'X-Gateway-Token: token-of-the-app\nAuthorization: Basic sk-app-gateway',
   ANTHROPIC_API_KEY: 'sk-app-anthropic',
   ANTHROPIC_AUTH_TOKEN: 'token-of-the-app',
   ANTHROPIC_BASE_URL: 'https://gateway.app.test/anthropic',
@@ -84,6 +85,18 @@ describe('a request with the key of a user', () => {
     }
   })
 
+  test('goes on with the next model if the key may not use the first one', async () => {
+    const answers = [
+      Response.json({ error: { message: 'no access', code: 'model_not_found' } }, { status: 403 }),
+      openaiReply(),
+    ]
+    answer = () => answers.shift()!
+    const models = [{ model: 'new' }, { model: 'old' }]
+    const { usage } = await new OpenaiChatAdapter().nextItems(req({ apiKey, models }))
+    assert.ok(usage)
+    assert.equal(requests.length, 2)
+  })
+
   test('a voice that fails says if it is for the key', async () => {
     answer = () =>
       Response.json({ error: { message: 'no', code: 'invalid_api_key' } }, { status: 401 })
@@ -108,7 +121,8 @@ describe('a request with the key of a user', () => {
     await new AnthropicChatAdapter(new Env()).nextItems(req())
     const [openai, anthropic] = requests
     assert.equal(openai.url, 'https://gateway.app.test/openai/responses')
-    assert.equal(openai.headers.get('authorization'), 'Bearer sk-app-openai')
+    assert.equal(openai.headers.get('authorization'), 'Basic sk-app-gateway')
+    assert.equal(openai.headers.get('x-gateway-token'), 'token-of-the-app')
     assert.equal(openai.headers.get('openai-organization'), 'org-of-the-app')
     assert.match(anthropic.url, /^https:\/\/gateway\.app\.test\/anthropic/)
     assert.equal(anthropic.headers.get('x-api-key'), 'sk-app-anthropic')

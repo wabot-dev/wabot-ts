@@ -5,7 +5,7 @@ import { ProviderKeyFailedError } from '@/feature/provider-key'
 import { adapterForKey, ProviderKeyring } from '@/feature/provider-key/ProviderKeyring'
 import { ChatAdapterRegistry } from './ChatAdapterRegistry'
 import { IChatAdapter, IChatAdapterNextItemsReq, IChatAdapterNextItemsRes } from './IChatAdapter'
-import { isRetryableError } from './isRetryableError'
+import { isWorthAnotherModel } from './isWorthAnotherModel'
 
 /** Models in a row of the same provider and key: one request to its adapter. */
 interface IProviderGroup {
@@ -44,7 +44,7 @@ export class UnionChatAdapter implements IChatAdapter {
         return await this.request(group, req)
       } catch (err) {
         // Another model may have another key, or be of the app.
-        if (!isRetryableError(err) && !(err instanceof ProviderKeyFailedError)) {
+        if (!isWorthAnotherModel(err) && !(err instanceof ProviderKeyFailedError)) {
           throw err
         }
         this.logger.warn(

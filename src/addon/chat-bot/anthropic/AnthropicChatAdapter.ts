@@ -15,7 +15,7 @@ import {
   IFunctionCall,
   ILanguageModelUsage,
   isChatMessageEmpty,
-  isRetryableError,
+  isWorthAnotherModel,
   safeJsonParse,
 } from '@/feature/chat-bot'
 import { IMindsetTool } from '@/feature/mindset'
@@ -85,9 +85,9 @@ export class AnthropicChatAdapter implements IChatAdapter {
         const response = await anthropic.messages.create(request)
         return this.mapResponse(response, ref.model)
       } catch (err) {
-        if (!isRetryableError(err)) throw err
+        if (!isWorthAnotherModel(err)) throw err
         this.logger.warn(
-          `Anthropic model '${ref.model}' failed with retryable error, trying next`,
+          `Anthropic model '${ref.model}' failed, trying next`,
           err instanceof Error ? { message: err.message } : { err },
         )
         lastError = err

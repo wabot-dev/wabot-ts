@@ -161,7 +161,7 @@ The same check is due wherever a `keyId` is chosen: a team that sends the id of 
 
 `WABOT_SECRETS_KEY` (`openssl rand -base64 32`) seals the keys; without it nobody can connect one. Losing it means asking every user for theirs again: `wabot-ops` explains how to rotate it. The keys are in `wabot.provider_key`, managed by the framework.
 
-A request with the key of a user carries nothing of the app's account: neither its organization and project, nor the address of `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL`. It goes to the provider itself.
+A request with the key of a user carries nothing of the app's account: neither its organization and project, nor the address of `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL`, nor the headers of `OPENAI_CUSTOM_HEADERS`. It goes to the provider itself.
 
 ## Another provider
 

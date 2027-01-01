@@ -14,7 +14,7 @@ import {
   IFunctionCall,
   ILanguageModelUsage,
   isChatMessageEmpty,
-  isRetryableError,
+  isWorthAnotherModel,
   safeJsonParse,
 } from '@/feature/chat-bot'
 import { downloadFile } from '@/feature/http/downloadFile'
@@ -82,9 +82,9 @@ export class GoogleChatAdapter implements IChatAdapter {
         )
         return this.mapResponse(response, ref.model)
       } catch (err) {
-        if (!isRetryableError(err)) throw err
+        if (!isWorthAnotherModel(err)) throw err
         this.logger.warn(
-          `Google model '${ref.model}' failed with retryable error, trying next`,
+          `Google model '${ref.model}' failed, trying next`,
           err instanceof Error ? { message: err.message } : { err },
         )
         lastError = err
