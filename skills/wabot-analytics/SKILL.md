@@ -134,11 +134,26 @@ The click id (`gclid`, `gbraid`, `wbraid`, `fbclid`) says the platform; the camp
 
 Ads that open a WhatsApp chat have no page: their leads are not traced yet.
 
+## Name the clicks that matter — `data-track`
+
+Clicks on links and buttons are recorded by themselves. Give the ones the business asks about a name of their own:
+
+```tsx
+<button data-track="book-appointment">Book an appointment</button>
+<div data-track="plan-pro">…</div>
+```
+
+- **Don't create an `id` to measure something.** An `id` belongs to styles and labels, and whoever renames it breaks the count without knowing.
+- Keep the name when the text changes or is translated. Without `data-track` the name is the destination of the link, or else the `id`, or else the text: a new text starts a new count.
+- In a page with middlewares the text is never stored: a button there with neither `data-track` nor `id` is not recorded.
+- Anything that is not a link nor a button (a card, an image) counts only with `data-track`. On a container, it names every click inside it that has no name of its own.
+- The name is stored as written: nothing about a person in it (`call-client`, not `call-ana`).
+- It is an attribute that nobody sees. It measures clicks, not whether something was seen.
+
 ## In the pages
 
 All optional:
 
-- `<button data-track="buy">` names a click. Without it: the destination of the link, or the `id`, or the text.
 - `<PageData category={product.category} />` (from `@wabot-dev/framework/ui`) stores it with the visits to that page, to ask `visits({ page: { category: 'shoes' } })`. It goes through the browser: nothing private.
 - `analytics: false` in `@uiController` or `@view` leaves pages out (and, in the controller, its actions). Pages with `SensitivePageGuard` are already out; `analytics: true` brings one in.
 

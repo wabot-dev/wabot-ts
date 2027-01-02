@@ -47,7 +47,7 @@ Y lo que toda aplicación necesita alrededor: API REST, tiempo real, páginas we
 - **Conversaciones:** [personalidad y acciones del bot](skills/wabot-mindset/SKILL.md), [canales de chat](skills/wabot-chat/SKILL.md), [voz por teléfono y web](skills/wabot-voice/SKILL.md), [agentes para tu propio código](skills/wabot-agents/SKILL.md)
 - **Lo que configuran tus usuarios:** [sus canales](skills/wabot-connected-channels/SKILL.md), [sus llaves de IA](skills/wabot-user-keys/SKILL.md), [sus asistentes](skills/wabot-user-assistants/SKILL.md), [sus agentes de voz con pruebas](skills/wabot-managed-voice-agents/SKILL.md)
 - **Conexión con otros agentes:** [servidores MCP](skills/wabot-mcp/SKILL.md), [MCP para equipos](skills/wabot-mcp-teams/SKILL.md)
-- **Aplicación:** [páginas web](skills/wabot-ui/SKILL.md), [sistema de diseño](skills/wabot-design/SKILL.md), [API REST](skills/wabot-rest/SKILL.md), [tiempo real](skills/wabot-socket/SKILL.md), [correo](skills/wabot-email/SKILL.md), [tareas en segundo plano](skills/wabot-async/SKILL.md)
+- **Aplicación:** [páginas web](skills/wabot-ui/SKILL.md), [visitas y campañas](skills/wabot-analytics/SKILL.md), [sistema de diseño](skills/wabot-design/SKILL.md), [API REST](skills/wabot-rest/SKILL.md), [tiempo real](skills/wabot-socket/SKILL.md), [correo](skills/wabot-email/SKILL.md), [tareas en segundo plano](skills/wabot-async/SKILL.md)
 - **Base:** [datos y migraciones](skills/wabot-persistence/SKILL.md), [sesiones y llaves de API](skills/wabot-auth/SKILL.md), [validación](skills/wabot-validation/SKILL.md), [configuración](skills/wabot-di-config/SKILL.md), [producción](skills/wabot-ops/SKILL.md), [pruebas](skills/wabot-testing/SKILL.md)
 
 Necesitas Node.js 22. La aplicación compilada también corre en Bun.
