@@ -25,6 +25,7 @@ import {
   runChatControllers,
   stopChatControllers,
 } from '@/feature/chat-controller'
+import { AnalyticsMetadataStore, AnalyticsWriter, mountAnalytics } from '@/feature/analytics'
 import { startConnectedChannels } from '@/feature/connected-channel'
 import { checkBehaviors } from '@/feature/behavior'
 import { ProviderKeyKindStore } from '@/feature/provider-key'
@@ -61,6 +62,7 @@ import {
   UiRendererRegistry,
   IslandRegistry,
   IRegisterUiControllersOptions,
+  IUiAnalytics,
 } from '@/feature/ui-controller'
 // Type-only: the bundler is imported dynamically (it pulls in esbuild), and a
 // type import is erased, so naming this here costs nothing at runtime.
@@ -582,6 +584,7 @@ export class ProjectRunner {
     // so a client can never connect to a namespace that is not registered yet.
     const httpServerProvider = container.resolve(HttpServerProvider)
     httpServerProvider.deferListen()
+    let analytics: IUiAnalytics | undefined
 
     // A @socket chat channel (started by runChatControllers below) creates the
     // Socket.IO server. engine.io only delegates non-socket.io HTTP requests to
@@ -595,6 +598,8 @@ export class ProjectRunner {
       components.mcpServers.length > 0 ||
       components.voiceControllers.length > 0
     ) {
+      // First of all: the routes that come after can tell whose visit they serve.
+      analytics = mountAnalytics(container.resolve(ExpressProvider).getExpress())
       // The route upload links point to (Uploads.create), for any tool or page.
       mountUploads(container.resolve(ExpressProvider).getExpress())
     }
@@ -624,7 +629,7 @@ export class ProjectRunner {
     }
 
     if (components.uiControllers.length > 0) {
-      await this.startUiControllers(components.uiControllers, files)
+      await this.startUiControllers(components.uiControllers, files, analytics)
     }
 
     if (components.commandHandlers.length > 0) {
@@ -777,7 +782,17 @@ export class ProjectRunner {
     // close — release resources
     if (this.pool) {
       const pool = this.pool
-      shutdown.register({ name: 'pg-pool', phase: 'close', run: () => pool.end() })
+      shutdown.register({
+        name: 'pg-pool',
+        phase: 'close',
+        run: async () => {
+          // Once nobody can do anything else.
+          if (container.resolve(AnalyticsMetadataStore).active()) {
+            await container.resolve(AnalyticsWriter).flush()
+          }
+          await pool.end()
+        },
+      })
     }
     for (const { name, pool } of this.additionalPools) {
       shutdown.register({ name: `pg-pool-${name}`, phase: 'close', run: () => pool.end() })
@@ -789,6 +804,7 @@ export class ProjectRunner {
   private async startUiControllers(
     uiControllers: IConstructor<any>[],
     files: string[],
+    analytics: IUiAnalytics | undefined,
   ): Promise<void> {
     const rendererRegistry = container.resolve(UiRendererRegistry)
     if (!rendererRegistry.hasDefault()) {
@@ -813,7 +829,7 @@ export class ProjectRunner {
     }
 
     logger.info(`Starting ${uiControllers.length} UI controller(s)`)
-    runUiControllers(uiControllers, { pageAssets })
+    runUiControllers(uiControllers, { pageAssets, analytics })
 
     // Last, so the routes registered just above — the plain-CSS asset registry
     // among them — are reached before an asset URL is called missing.

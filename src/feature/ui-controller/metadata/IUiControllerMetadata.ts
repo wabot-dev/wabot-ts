@@ -17,4 +17,6 @@ export interface IUiControllerMetadata {
   lang?: string
   /** Content-Security-Policy sources of the controller's pages. */
   csp?: IContentSecurityPolicy
+  /** Whether its pages are measured; undefined: unless they are sensitive. */
+  analytics?: boolean
 }

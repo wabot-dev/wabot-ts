@@ -5,6 +5,7 @@ import { container, Container, DependencyContainer } from '@/core/injection'
 import { Logger, runWithLogContext } from '@/core/logger'
 import { withSpan } from '@/core/observability'
 import { validateModel, ValidationMetadataStore } from '@/core/validation'
+import { enterHandler } from '@/feature/analytics/requestVisit'
 import { ExpressProvider } from '@/feature/express'
 import { Request, json, urlencoded } from 'express'
 import path from 'node:path'
@@ -59,6 +60,7 @@ export function registerRestControllers(
             requestContainer.register(Container, { useValue: requestContainer })
             requestContainer.register(EXPRESS_REQ, { useValue: req })
             requestContainer.register(EXPRESS_RES, { useValue: res })
+            enterHandler(req, requestContainer)
             try {
               const middlewares = endPoint.middlewares.map((x) =>
                 requestContainer.resolve(x.middlewareConstructor),

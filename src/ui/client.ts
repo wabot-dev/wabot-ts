@@ -8,6 +8,19 @@ export { actionUrl, callAction } from '@/feature/ui-controller/actions'
 export type { ICallActionOptions } from '@/feature/ui-controller/actions'
 export { Outlet } from '@/addon/ui/preact/outlet'
 
+// For a page measured by @analytics: when it starts, and what its visitor is remembered by.
+export {
+  rememberVisitor,
+  startVisits,
+  stopVisits,
+  visitHeaders,
+} from '@/feature/analytics/browser/visitClient'
+
+/** `<PageData>` acts while the server renders the page, as `<Head>`. */
+export function PageData(_data: Record<string, string | number | boolean>): null {
+  return null
+}
+
 /**
  * `<Head>` acts while the server renders the page; in the browser (a
  * component shared with an island) it renders nothing and changes nothing.

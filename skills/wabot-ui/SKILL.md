@@ -68,11 +68,11 @@ export class BoardController {
 }
 ```
 
-- **`@uiController(path | { path, middlewares?, app?, layout?, head?, lang?, csp? })`** — `path` is the base every view/action mounts under. `lang` is the `<html lang>` of its pages (default `en`); `csp` its Content-Security-Policy (see Middlewares / guards).
-- **`@view(subpath | { path?, title?, meta?, lang?, csp?, static?, swr? })`** → `GET <controllerPath>/<path>`. Returns a JSX node (SSR'd) or `redirect(...)`. `title`/`meta`/`lang` fill the document `<head>` with fixed values; for values from the request, use `<Head>` (below). `static` serves the route as a cached statically generated page (see below).
+- **`@uiController(path | { path, middlewares?, app?, layout?, head?, lang?, csp?, analytics? })`** — `path` is the base every view/action mounts under. `lang` is the `<html lang>` of its pages (default `en`); `csp` its Content-Security-Policy (see Middlewares / guards). `analytics: false`, here or in a view, leaves pages out of what `@analytics` measures (`wabot-analytics`).
+- **`@view(subpath | { path?, title?, meta?, lang?, csp?, static?, swr?, analytics? })`** → `GET <controllerPath>/<path>`. Returns a JSX node (SSR'd) or `redirect(...)`. `title`/`meta`/`lang` fill the document `<head>` with fixed values; for values from the request, use `<Head>` (below). `static` serves the route as a cached statically generated page (see below).
 - **`@action(subpath | { path? })`** → `POST <controllerPath>/_action/<path>` (path defaults to the method name). Returns a JSON-serializable value (circular refs stripped) or `redirect(...)`. A thrown error answers `{ error: { message, … } }`. In production only a 4xx `CustomError` shows its message; anything else shows `Internal error` (plus its `humanMessage`) and never the stack (see `CustomError` in `wabot-ops`).
 - **Handler args:** at most **one** parameter — a class the framework validates exactly like a rest-controller request DTO (see `wabot-validation`). The request object is `body`, `query`, and route `params` merged. Omit the parameter for handlers that need no input.
-- **`redirect(location, status = 302)`** — return it from a view or action to send an HTTP redirect instead of rendering.
+- **`redirect(location, status = 302 | { status?, keepCampaign? })`** — return it from a view or action to send an HTTP redirect instead of rendering. `keepCampaign` adds to `location` what an ad wrote in the address that is left (`gclid`, `utm_*`); without it `location` goes as written.
 
 ### The page's own `<head>` — `<Head>`
 

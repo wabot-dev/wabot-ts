@@ -54,6 +54,9 @@ export function isSameOriginRequest(req: Request, origin?: string): boolean {
  */
 @injectable()
 export class SensitivePageGuard implements IMiddleware {
+  /** Its pages are not measured by `@analytics`, unless they ask for it. */
+  static readonly sensitivePage = true
+
   async handle(req: Request, res: Response): Promise<void> {
     setSensitivePageHeaders(res)
     if (req.method !== 'GET' && req.method !== 'HEAD' && !isSameOriginRequest(req)) {

@@ -4,6 +4,10 @@ import { IConstructor } from '@/core/generics'
 import { container, Container, DependencyContainer } from '@/core/injection'
 import { Logger } from '@/core/logger'
 import { validateModel, ValidationMetadataStore } from '@/core/validation'
+import { withCampaignOf } from '@/feature/analytics/origin/campaignUrl'
+import type { IVisitPageInfo } from '@/feature/analytics/browser/visitClient'
+import { PAGE_INFO_ID } from '@/feature/analytics/browser/visitScript'
+import { enterHandler } from '@/feature/analytics/requestVisit'
 import { ExpressProvider } from '@/feature/express'
 import { EXPRESS_REQ, EXPRESS_RES, IMiddleware } from '@/feature/rest-controller'
 import { json, urlencoded, Request, Response } from 'express'
@@ -14,9 +18,10 @@ import { UiControllerMetadataStore } from './metadata'
 import type { IControllerHead } from './metadata/IUiControllerConfig'
 import { contentSecurityPolicy } from './document/contentSecurityPolicy'
 import { collectPageHead, type IHeadMeta, type IPageHead, mergeMeta } from './document/pageHead'
+import type { IUiAnalytics } from './IUiAnalytics'
 import type { IViewConfig } from './metadata/IViewConfig'
 import { IRenderedIsland, UiRendererRegistry } from './renderer'
-import { isRedirect, renderDocument, escapeHtml } from './document'
+import { isRedirect, renderDocument, escapeHtml, type UiRedirect } from './document'
 import { IStaticPage, StaticPageCache, StaticVariant } from './StaticPageCache'
 
 function buildRequest(req: Request): any {
@@ -82,22 +87,20 @@ function buildFullDocument(
   rendered: any,
   assets: IPageAssets,
   head: ReturnType<typeof pageHeadOf>,
+  visit: { script: string; info: IVisitPageInfo } | undefined,
 ): string {
   const styles = [...(rendered.styles ?? []), ...(assets.styles ?? [])]
-  const scripts = [...(assets.scripts ?? [])]
+  // First, so the islands find it.
+  const scripts = [...(visit ? [visit.script] : []), ...(assets.scripts ?? [])]
   let headHtml = assets.headHtml
+  if (visit) headHtml = (headHtml ?? '') + jsonBlock(PAGE_INFO_ID, visit.info)
   // Inline the collected `*.module.css` so scoped class names (views and
   // islands) are styled server-side, matching the hydrated markup.
   if (rendered.moduleCss) {
     headHtml = (headHtml ?? '') + `<style>${rendered.moduleCss}</style>`
   }
   if (view.controller.app === true && assets.navScript) {
-    // Data, not code: a JSON block runs nothing, so a page with a CSP needs no
-    // inline script. `<` escaped so a route can never close the element.
-    const bootstrap = `<script type="application/json" id="${APP_BOOTSTRAP_ID}">${JSON.stringify({
-      routes: appRoutes,
-    }).replace(/</g, '\\u003c')}</script>`
-    headHtml = (headHtml ?? '') + bootstrap
+    headHtml = (headHtml ?? '') + jsonBlock(APP_BOOTSTRAP_ID, { routes: appRoutes })
     scripts.push(assets.navScript)
   }
   return renderDocument({
@@ -113,6 +116,15 @@ function buildFullDocument(
     headHtml,
     bodyEndHtml: assets.bodyEndHtml,
   })
+}
+
+/**
+ * Data, not code: a JSON block runs nothing, so a page with a CSP needs no inline
+ * script. `<` escaped so nothing in it can close the element.
+ */
+function jsonBlock(id: string, data: unknown): string {
+  const json = JSON.stringify(data).replace(/</g, '\\u003c')
+  return `<script type="application/json" id="${id}">${json}</script>`
 }
 
 /**
@@ -141,6 +153,7 @@ function buildFragmentPayload(
   rendered: any,
   assets: IPageAssets,
   head: ReturnType<typeof pageHeadOf>,
+  visit: IVisitPageInfo | undefined,
 ): string {
   const styles = [...(rendered.styles ?? []), ...(assets.styles ?? [])]
   // The browser updates `name=` tags on navigation; `property=` ones are for
@@ -154,6 +167,7 @@ function buildFragmentPayload(
     scripts: assets.scripts ?? [],
     styles,
     maxAge: view.config?.swr?.maxAge ?? 0,
+    ...(visit && { visit }),
   })
 }
 
@@ -208,6 +222,8 @@ export interface IRegisterUiControllersOptions {
   expressProvider?: ExpressProvider
   /** Hook used by the bundler/dev server to inject island client bundles + CSS. */
   pageAssets?: (islands: IRenderedIsland[]) => IPageAssets
+  /** What `mountAnalytics` gives, in an app that measures its visits. */
+  analytics?: IUiAnalytics
 }
 
 export function registerUiControllers(
@@ -255,6 +271,31 @@ export function registerUiControllers(
         ...view.middlewares.map((m) => m.middlewareConstructor),
       ]
       const staticCfg = normalizeStatic(view.config?.static)
+      const measured =
+        options.analytics && isMeasured(view.config?.analytics, view, middlewareCtors)
+      // A page that not everybody sees goes by its route: its path can say whose it is.
+      const visitInfo = {
+        ...(middlewareCtors.length > 0 && !staticCfg && { path: route }),
+        auto: options.analytics?.auto ?? false,
+      }
+      const sendRedirect = async (
+        req: Request,
+        res: Response,
+        { status, location, keepCampaign }: UiRedirect,
+      ): Promise<void> => {
+        if (keepCampaign) {
+          res.redirect(
+            status,
+            withCampaignOf(location, new URL(req.originalUrl, 'http://x').searchParams),
+          )
+          return
+        }
+        if (measured) {
+          const path = middlewareCtors.length > 0 && !staticCfg ? route : req.path
+          await options.analytics!.redirected(req, path, location)
+        }
+        res.redirect(status, location)
+      }
       const cspLayers = [view.controller.csp, view.config?.csp]
       const csp = contentSecurityPolicy(cspLayers)
       // The live-reload client (dev server only) is an inline script reaching
@@ -286,31 +327,31 @@ export function registerUiControllers(
         requestContainer: DependencyContainer,
         req: any,
         softNav: boolean,
-      ): Promise<
-        | { redirect: { status: number; location: string } }
-        | { contentType: string; body: string; etag: string }
-      > {
+      ): Promise<{ redirect: UiRedirect } | { contentType: string; body: string; etag: string }> {
         const instance = requestContainer.resolve(view.controllerConstructor)
         const args = resolveHandlerArgs(view.paramsTypes, req, validationStore)
         const result = await (instance[view.functionName] as Function).apply(instance, args)
         if (isRedirect(result)) {
-          return { redirect: { status: result.status, location: result.location } }
+          return { redirect: result }
         }
         // Full loads render inside the controller's layout (the persistent shell);
         // boosted-nav fragments render just the view (the outlet body).
-        const { result: rendered, head: declared } = await collectPageHead(() =>
+        const collected = await collectPageHead(() =>
           rendererRegistry.get().renderToString(result, {
             dev,
             layout: softNav ? undefined : view.controller.layout,
           }),
         )
-        const head = pageHeadOf(view, declared)
+        const { result: rendered, data } = collected
+        const head = pageHeadOf(view, collected.head)
+        const info = measured ? { ...visitInfo, ...(data && { data }) } : undefined
         const assets = options.pageAssets?.(rendered.islands) ?? {}
         if (softNav) {
-          const body = buildFragmentPayload(view, rendered, assets, head)
+          const body = buildFragmentPayload(view, rendered, assets, head, info)
           return { contentType: 'application/json', body, etag: etagFor(body) }
         }
-        const body = buildFullDocument(view, appRoutes, rendered, assets, head)
+        const visit = info && { script: options.analytics!.script, info }
+        const body = buildFullDocument(view, appRoutes, rendered, assets, head, visit)
         return { contentType: 'text/html', body, etag: etagFor(body) }
       }
 
@@ -379,10 +420,7 @@ export function registerUiControllers(
         }
         const input = buildRequest(req)
         const built = await produce(requestContainer, req, softNav)
-        if ('redirect' in built) {
-          res.redirect(built.redirect.status, built.redirect.location)
-          return
-        }
+        if ('redirect' in built) return sendRedirect(req, res, built.redirect)
         const page: IStaticPage = {
           body: built.body,
           contentType: built.contentType,
@@ -452,7 +490,7 @@ export function registerUiControllers(
 
           const built = await produce(requestContainer, req, softNav)
           if ('redirect' in built) {
-            res.redirect(built.redirect.status, built.redirect.location)
+            await sendRedirect(req, res, built.redirect)
             return
           }
 
@@ -489,10 +527,12 @@ export function registerUiControllers(
         ...action.controller.middlewares,
         ...action.middlewares.map((m) => m.middlewareConstructor),
       ]
+      const measured = options.analytics && isMeasured(undefined, action, middlewareCtors)
       logger.info(`action POST ${route}`)
 
       expressApp.post(route, json(), urlencoded({ extended: true }), async (req, res) => {
         const requestContainer = newRequestContainer(baseContainer, req, res)
+        enterHandler(req, requestContainer)
         try {
           if (await runMiddlewares(middlewareCtors, requestContainer, req, res)) return
 
@@ -500,11 +540,9 @@ export function registerUiControllers(
           const args = resolveHandlerArgs(action.paramsTypes, req, validationStore)
           const result = await (instance[action.functionName] as Function).apply(instance, args)
 
-          if (isRedirect(result)) {
-            res.redirect(result.status, result.location)
-            return
-          }
-          res.status(200).json(removeCircular(result ?? null))
+          if (isRedirect(result)) res.redirect(result.status, result.location)
+          else res.status(200).json(removeCircular(result ?? null))
+          if (measured) await options.analytics!.action(action.functionName, action.controller.path)
         } catch (err) {
           sendJsonError(res, err, logger, `POST ${route}`, dev)
         } finally {
@@ -536,6 +574,16 @@ export function runUiControllers(
 ) {
   const expressProvider = registerUiControllers(controllers, options)
   expressProvider.listen()
+}
+
+/** What the page says, or else its controller, or else whether anything in it is sensitive. */
+function isMeasured(
+  own: boolean | undefined,
+  { controller }: { controller: { analytics?: boolean } },
+  middlewares: IConstructor<IMiddleware>[],
+): boolean {
+  const sensitive = middlewares.some((ctor) => (ctor as { sensitivePage?: boolean }).sensitivePage)
+  return own ?? controller.analytics ?? !sensitive
 }
 
 function newRequestContainer(

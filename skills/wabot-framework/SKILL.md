@@ -95,6 +95,7 @@ Load the skill that matches the task:
 | Let a team use the MCP servers from their own agents: invitations, passkeys, roles per server          | `wabot-mcp-teams`            |
 | Expose Socket.IO namespaces with custom realtime events                                                | `wabot-socket`               |
 | Server-render web pages, forms, and interactive islands                                                | `wabot-ui`                   |
+| Know the visits, clicks and the ad campaign of each lead                                               | `wabot-analytics`            |
 | Send email (SMTP, a person's own mailbox, tests)                                                       | `wabot-email`                |
 | Background commands, cron schedules, DB transactions                                                   | `wabot-async`                |
 | Protect endpoints/sockets with JWT or API key                                                          | `wabot-auth`                 |
