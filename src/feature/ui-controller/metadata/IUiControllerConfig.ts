@@ -70,4 +70,10 @@ export interface IUiControllerConfig {
    * A view's `csp` adds to it. Without one, the framework sends none.
    */
   csp?: IContentSecurityPolicy
+  /**
+   * Whether `@analytics` measures the pages and actions of the controller, where
+   * the app has one. Default `true`, except with `SensitivePageGuard`. A view's
+   * own `analytics` wins.
+   */
+  analytics?: boolean
 }

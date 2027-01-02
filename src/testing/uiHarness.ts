@@ -2,17 +2,38 @@ import { Server } from 'node:http'
 
 import { IConstructor } from '@/core/generics'
 import { container, Container, DependencyContainer } from '@/core/injection'
+import { AnalyticsMetadataStore, mountAnalytics } from '@/feature/analytics'
 import { ExpressProvider } from '@/feature/express'
 import { HttpServerProvider } from '@/feature/http'
 import { registerUiControllers, UiRendererRegistry } from '@/feature/ui-controller'
 import { PreactRenderer } from '@/addon/ui/preact'
+import { PAGE_INFO_ID, VISIT_ROUTE } from '@/feature/analytics/browser/visitScript'
 import { registerTestDefaults } from './testDefaults'
 
 export interface IUiHarnessOptions {
   controllers: IConstructor<any>[]
   /** Extra DI registrations visible to middlewares and controllers: [token, instance]. */
   register?: [any, any][]
+  /** The class with `@analytics`, to test what it measures with `visit()`. Needs `useMemoryRepositories()`. */
+  analytics?: IConstructor<any>
 }
+
+export interface IUiVisitOptions {
+  /** The page that had the link: another site, or one of this same one. */
+  referrer?: string
+  /** Of whoever visits: a session cookie, another `User-Agent`. */
+  headers?: Record<string, string>
+}
+
+/** A page that somebody has open. */
+export interface IUiVisit {
+  page: IUiResponse
+  /** What its browser sends with the next requests: `ui.action(path, body, { headers: visit.headers })`. */
+  headers: Record<string, string>
+}
+
+const A_BROWSER =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'
 
 export interface IUiRequestOptions {
   body?: unknown
@@ -60,7 +81,12 @@ export class UiHarness {
 
     const httpServerProvider = new HttpServerProvider()
     const expressProvider = new ExpressProvider(httpServerProvider)
-    registerUiControllers(options.controllers, { baseContainer: child, expressProvider })
+    if (options.analytics) child.resolve(AnalyticsMetadataStore).choose(options.analytics)
+    registerUiControllers(options.controllers, {
+      baseContainer: child,
+      expressProvider,
+      analytics: options.analytics && mountAnalytics(expressProvider.getExpress(), child),
+    })
     this.server = httpServerProvider.getHttpServer()
   }
 
@@ -97,6 +123,45 @@ export class UiHarness {
   /** POST to an @action route (e.g. "/my/ui/_action/addTodo"). */
   action(path: string, body?: unknown, options: IUiRequestOptions = {}): Promise<IUiResponse> {
     return this.request('POST', path, { ...options, body })
+  }
+
+  /**
+   * Open a page as a browser does, with what it measures (there is no JavaScript
+   * here): `await ui.visit('/promo?gclid=abc')`.
+   */
+  async visit(path: string, options: IUiVisitOptions = {}): Promise<IUiVisit> {
+    const headers = { 'User-Agent': A_BROWSER, ...options.headers }
+    const response = await fetch(new URL(path, this.baseUrl), { headers })
+    const text = await response.text()
+    const page: IUiResponse = {
+      status: response.status,
+      text,
+      headers: response.headers,
+      json: () => (text ? JSON.parse(text) : null),
+    }
+    const info = new RegExp(`id="${PAGE_INFO_ID}">(.*?)</script>`).exec(text)?.[1]
+    if (!info) return { page, headers }
+    const measured = await fetch(new URL(VISIT_ROUTE, this.baseUrl), {
+      method: 'POST',
+      headers: { ...headers, 'Sec-Fetch-Site': 'same-origin' },
+      body: JSON.stringify({
+        page: { ...JSON.parse(info), url: response.url, referrer: options.referrer ?? '' },
+      }),
+    })
+    const answer = measured.status === 200 ? await measured.json() : {}
+    const cookies = [headers, ...measured.headers.getSetCookie().map(cookieOf)]
+    const cookie = cookies
+      .map((some: any) => some.Cookie ?? some.cookie)
+      .filter(Boolean)
+      .join('; ')
+    return {
+      page,
+      headers: {
+        ...headers,
+        ...(answer.visit && { 'X-Wabot-Visit': answer.visit }),
+        ...(cookie && { Cookie: cookie }),
+      },
+    }
   }
 
   async request(
@@ -136,6 +201,10 @@ export class UiHarness {
       this.server.close((err) => (err ? reject(err) : resolve()))
     })
   }
+}
+
+function cookieOf(header: string): { Cookie: string } {
+  return { Cookie: header.split(';')[0]! }
 }
 
 export function createUiHarness(options: IUiHarnessOptions): Promise<UiHarness> {

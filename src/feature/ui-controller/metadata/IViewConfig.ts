@@ -18,6 +18,8 @@ export interface IViewConfig {
    * (and to the controller's `csp`), e.g. `{ 'img-src': ['https:'] }`.
    */
   csp?: IContentSecurityPolicy
+  /** Whether `@analytics` measures this page. Default, what its controller says. */
+  analytics?: boolean
   /**
    * Serve this route as a statically generated page: render it once and cache
    * the full HTML, then serve the cached bytes for every request without running

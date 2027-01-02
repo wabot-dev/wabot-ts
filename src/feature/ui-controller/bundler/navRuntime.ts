@@ -11,6 +11,8 @@
 // a 200 swaps only the changed fragment. Any failure falls back to a hard load,
 // so navigation is always a progressive enhancement over normal links.
 
+import { visitArrived, type IVisitPageInfo } from '@/feature/analytics/browser/visitClient'
+
 export interface INavHooks {
   /** Hydrate not-yet-mounted island hosts in the current DOM. */
   hydrateAll(): void
@@ -26,6 +28,8 @@ interface IFragment {
   scripts?: string[]
   styles?: string[]
   maxAge?: number
+  /** For @analytics; null if the page is not measured. */
+  visit?: IVisitPageInfo | null
 }
 
 interface ICacheEntry extends IFragment {
@@ -148,6 +152,7 @@ export function startNavigation(hooks: INavHooks): void {
     if (cached) {
       apply(cached, { scroll: push })
       if (push) history.pushState({ __wabot: true }, '', href)
+      visitArrived(cached.visit)
       const fresh = (cached.maxAge ?? 0) > 0 && Date.now() - cached.ts < (cached.maxAge ?? 0) * 1000
       if (!fresh) revalidate(key, href, cached)
       return
@@ -159,6 +164,7 @@ export function startNavigation(hooks: INavHooks): void {
       cache.set(key, result)
       apply(result, { scroll: push })
       if (push) history.pushState({ __wabot: true }, '', href)
+      visitArrived(result.visit)
     } catch {
       hardNav(href)
     }

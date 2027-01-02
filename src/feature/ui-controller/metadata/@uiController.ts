@@ -15,6 +15,7 @@ export function uiController(config: string | IUiControllerConfig) {
       head: typeof config === 'string' ? undefined : config.head,
       lang: typeof config === 'string' ? undefined : config.lang,
       csp: typeof config === 'string' ? undefined : config.csp,
+      analytics: typeof config === 'string' ? undefined : config.analytics,
     })
     injectable()(target)
   }

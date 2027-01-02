@@ -315,7 +315,7 @@ assert.deepEqual(res.json().messages.at(-1).text, 'hi')
 await harness.close()
 ```
 
-`get(path, opts?)` renders a view; `action(path, body?, opts?)` POSTs to an action route. Options: `body`, `headers`, `query`, `redirect: 'follow' | 'manual'`. Always `await harness.close()` — it owns a listening server.
+`get(path, opts?)` renders a view; `action(path, body?, opts?)` POSTs to an action route. Options: `body`, `headers`, `query`, `redirect: 'follow' | 'manual'`. Always `await harness.close()` — it owns a listening server. With `analytics: ShopAnalytics`, `visit(path, { referrer })` opens a page as a browser does, to test which campaign a lead gets: see `wabot-analytics`.
 
 Every harness that mounts the app (`createUiHarness`, `createRestHarness`, `createMcpHarness`, `createSocketHarness`) brings its own in-memory `RateLimiter`, so `@rateLimit` and middlewares that use the limiter work as under the runner. Pass `register: [[RateLimiter, mine]]` to use another one.
 

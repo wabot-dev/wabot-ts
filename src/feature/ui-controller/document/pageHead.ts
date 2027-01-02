@@ -13,7 +13,10 @@ export interface IPageHead {
   meta?: IHeadMeta[]
 }
 
-const current = new AsyncLocalStorage<IPageHead>()
+/** What the app says of a page, for `@analytics` (`<PageData>`). */
+export type IPageData = Record<string, string | number | boolean>
+
+const current = new AsyncLocalStorage<{ head: IPageHead; data?: IPageData }>()
 
 /**
  * Run a render collecting what its `<Head>` elements declare. Works with sync
@@ -21,10 +24,16 @@ const current = new AsyncLocalStorage<IPageHead>()
  */
 export async function collectPageHead<T>(
   render: () => T | Promise<T>,
-): Promise<{ result: T; head: IPageHead }> {
-  const head: IPageHead = {}
-  const result = await current.run(head, render)
-  return { result, head }
+): Promise<{ result: T; head: IPageHead; data?: IPageData }> {
+  const page: { head: IPageHead; data?: IPageData } = { head: {} }
+  const result = await current.run(page, render)
+  return { result, ...page }
+}
+
+/** Add to what is stored with each visit to the page being rendered. Called by `<PageData>`. */
+export function declarePageData(data: IPageData): void {
+  const page = current.getStore()
+  if (page) page.data = { ...page.data, ...data }
 }
 
 /**
@@ -33,7 +42,7 @@ export async function collectPageHead<T>(
  * Called by `<Head>`; a renderer other than Preact can call it from its own.
  */
 export function declarePageHead(declared: IPageHead): void {
-  const head = current.getStore()
+  const head = current.getStore()?.head
   if (!head) return
   if (declared.title !== undefined) head.title = declared.title
   if (declared.lang !== undefined) head.lang = declared.lang

@@ -17,6 +17,8 @@ export const TEAM_PAGE_LOCAL = 'wabotTeamPage'
  */
 @injectable()
 export class McpTeamPageGuard implements IMiddleware {
+  static readonly sensitivePage = true
+
   constructor(private readonly config: McpTeamConfig) {}
 
   async handle(req: Request, res: Response): Promise<void> {

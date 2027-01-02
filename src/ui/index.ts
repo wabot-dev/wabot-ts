@@ -20,6 +20,16 @@ export { Outlet } from '@/addon/ui/preact/outlet'
 // <Head> declares the page's title, lang and meta tags from inside a view.
 export { Head } from '@/addon/ui/preact/Head'
 
+// <PageData> says something of the page for @analytics; the functions act on its
+// visitor from an island.
+export { PageData } from '@/addon/ui/preact/PageData'
+export {
+  rememberVisitor,
+  startVisits,
+  stopVisits,
+  visitHeaders,
+} from '@/feature/analytics/browser/visitClient'
+
 // Plain-CSS assets registered by `import href from './x.css'`. Also published
 // as `@wabot-dev/framework/ui/css-runtime`, which is what the generated CSS
 // modules import; re-exported here so app code has a typed path to it.

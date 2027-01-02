@@ -1,3 +1,5 @@
+import { visitHeaders } from '@/feature/analytics/browser/visitClient'
+
 // Client-safe helpers for calling @action endpoints. No Node imports so these
 // can be bundled into islands.
 
@@ -31,7 +33,12 @@ export async function callAction<T = unknown>(
 ): Promise<T> {
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options.headers },
+    headers: {
+      'Content-Type': 'application/json',
+      // Only to this same site: another one has nothing to do with the visit.
+      ...(url.startsWith('/') && !url.startsWith('//') && visitHeaders()),
+      ...options.headers,
+    },
     body: data === undefined ? undefined : JSON.stringify(data),
     signal: options.signal,
   })
